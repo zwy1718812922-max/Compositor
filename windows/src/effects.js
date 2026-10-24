@@ -1,3 +1,4 @@
+import {gradientSampler,gradientStops,gradientPosition} from './gradient-model.mjs';
 import { hasEffects, defaultEffect, effectPadding } from './effect-model.mjs';
 const bitmap = (w, h) => { const c = typeof document==='undefined' ? new OffscreenCanvas(w,h) : document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const rgb = color => color.slice(1).match(/../g).map(v => parseInt(v, 16));
@@ -73,16 +74,17 @@ export function applyEffects(raw, layer,region) {
   const inside = bitmap(w, h), insideCtx = inside.getContext('2d'), pixels = new Uint8ClampedArray(src.data);
   for (let i = 0; i < alpha.length; i++) pixels[i * 4 + 3] *= layer.fillOpacity ?? 1;
   const overlay = (e, colorAt, strengthAt = () => 1) => {
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const n = y * w + x; if (!alpha[n]) continue; const color = colorAt(x + left, y + top), s = clamp(e.opacity * strengthAt(n, x, y)), b = pixels[n*4+3]/255/alpha[n], a=s+b*(1-s); if (!a) continue; for (let c = 0; c < 3; c++) { const cb=pixels[n*4+c]/255,cs=color[c]/255; pixels[n*4+c]=255*(s*(1-b)*cs+s*b*blend(cb,cs,e.blend)+b*(1-s)*cb)/a; } pixels[n*4+3]=alpha[n]*a*255; }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const n = y * w + x; if (!alpha[n]) continue; const color = colorAt(x + left, y + top), s = clamp(e.opacity * strengthAt(n, x, y)*(color[3]??1)), b = pixels[n*4+3]/255/alpha[n], a=s+b*(1-s); if (!a) continue; for (let c = 0; c < 3; c++) { const cb=pixels[n*4+c]/255,cs=color[c]/255; pixels[n*4+c]=255*(s*(1-b)*cs+s*b*blend(cb,cs,e.blend)+b*(1-s)*cb)/a; } pixels[n*4+3]=alpha[n]*a*255; }
   };
   for (const key of ['colorOverlay', 'gradientOverlay', 'patternOverlay']) {
-    const e = effect(key); if (!e) continue; const c1 = rgb(e.color), c2 = rgb(e.color2 || e.color);
+    const e = effect(key); if (!e) continue; const c1 = rgb(e.color), c2 = rgb(e.color2 || e.color),sample=e.gradient?gradientSampler(gradientStops(e.gradient)):null;
     overlay(e, (x, y) => {
       if (key === 'colorOverlay') return c1;
       if (key === 'patternOverlay') { const px = x / Math.max(1, e.size), py = y / Math.max(1, e.size), a = e.pattern === 'stripes' ? (Math.floor(px + py) % 2) : e.pattern === 'dots' ? (Math.hypot(px % 1 - .5, py % 1 - .5) < .25 ? 1 : 0) : ((Math.floor(px) + Math.floor(py)) % 2); return a ? c1 : c2; }
       const rad = e.angle * Math.PI / 180, dx = x - originX - inkWidth / 2, dy = y - originY - inkHeight / 2;
-      let t = e.gradientType === 'radial' ? Math.hypot(dx, dy) / Math.max(1, Math.hypot(inkWidth, inkHeight) / 2) : .5 + (dx * Math.cos(rad) - dy * Math.sin(rad)) / Math.max(1, Math.abs(inkWidth * Math.cos(rad)) + Math.abs(inkHeight * Math.sin(rad)));
-      t = clamp(t); if (e.reverse) t = 1 - t; return c1.map((c, i) => c + (c2[i] - c) * t);
+      let t = (e.gradient?.type||e.gradientType) === 'radial' ? Math.hypot(dx, dy) / Math.max(1, Math.hypot(inkWidth, inkHeight) / 2) : .5 + (dx * Math.cos(rad) - dy * Math.sin(rad)) / Math.max(1, Math.abs(inkWidth * Math.cos(rad)) + Math.abs(inkHeight * Math.sin(rad)));
+      if(e.gradient&&!['linear','radial'].includes(e.gradient.type)){const radius=Math.max(1,Math.hypot(inkWidth,inkHeight)/2),u=(dx*Math.cos(rad)-dy*Math.sin(rad))/radius,v=(dx*Math.sin(rad)+dy*Math.cos(rad))/radius;t=gradientPosition(e.gradient.type,u,v);}
+      t = clamp(t); if (e.reverse) t = 1 - t; return sample?sample(t):c1.map((c, i) => c + (c2[i] - c) * t);
     });
   }
   for (const key of ['innerShadow', 'innerGlow', 'satin']) {

@@ -1,3 +1,4 @@
+const {gradientStops}=require('./src/gradient-model.mjs');
 const { defaultEffect } = require('./src/effect-model.mjs');
 const blendMap = { normal: 'source-over', multiply: 'multiply', screen: 'screen', overlay: 'overlay', darken: 'darken', lighten: 'lighten', difference: 'difference', 'soft light': 'soft-light', 'hard light': 'hard-light' };
 const reverseBlend = Object.fromEntries(Object.entries(blendMap).map(([a, b]) => [b, a]));
@@ -34,7 +35,8 @@ function importEffects(effects, resolution, warnings, name) {
       const stops = e.gradient?.colorStops;
       if (!stops?.length || e.gradient.type !== 'solid') { warnings.add(`「${name}」的噪点渐变无法编辑，原始定义保留。`); out.enabled = false; }
       else Object.assign(out, { color: colorHex(stops[0].color), color2: colorHex(stops.at(-1).color, '#ffffff'), gradientType: e.type === 'radial' ? 'radial' : 'linear', reverse: Boolean(e.reverse) });
-      if (stops?.length > 2 || e.type && !['linear', 'radial'].includes(e.type)) warnings.add(`「${name}」的复杂渐变以双端渐变近似预览。`);
+      if(stops?.length>=2&&stops.length<=32&&stops.every(s=>Number.isFinite(s.location))&&(!e.type||['linear','radial','angle','reflected','diamond'].includes(e.type))){const opacity=e.gradient.opacityStops||[],aligned=opacity.length===stops.length&&opacity.every((s,i)=>s.location===stops[i].location),at=position=>{if(!opacity.length)return 1;let a=opacity[0],b=a;for(const stop of opacity){if(stop.location<=position)a=stop;else{b=stop;break;}b=a;}const t=a===b?0:clamp((position-a.location)/(b.location-a.location),0,1);return clamp(a.opacity+(b.opacity-a.opacity)*t,0,1);};if(stops.length>2||opacity.some(s=>s.opacity!==1)||![undefined,'linear','radial'].includes(e.type))out.gradient={type:e.type||out.gradientType,stops:stops.map((s,i)=>({position:clamp(s.location,0,1),color:colorHex(s.color),opacity:aligned?clamp(opacity[i].opacity,0,1):at(s.location)}))};if(opacity.some(s=>!stops.some(c=>c.location===s.location))||[...stops,...opacity].some(s=>s.midpoint!==undefined&&s.midpoint!==.5))warnings.add(`「${name}」的独立透明度节点或中点以颜色节点近似预览，原始定义保留。`);}
+      else if (stops?.length > 2 || e.type && !['linear', 'radial'].includes(e.type)) warnings.add(`「${name}」的复杂渐变以双端渐变近似预览。`);
     }
     styles[key] = out;
   }
@@ -53,7 +55,7 @@ function exportEffects(layer) {
     if (key === 'innerGlow') { out.source = e.source; out.technique = 'softer'; }
     if (key === 'satin') out.invert = e.invert;
     if (key === 'bevel') Object.assign(out, { style: 'inner bevel', technique: 'smooth', strength: e.depth / 100, direction: e.direction, altitude: e.altitude, highlightBlendMode: 'screen', shadowBlendMode: 'multiply', highlightColor: color(e.color), shadowColor: color(e.color2), highlightOpacity: e.opacity, shadowOpacity: e.shadowOpacity, soften: units(0), useTexture: false, useShape: false });
-    if (key === 'gradientOverlay') Object.assign(out, { type: e.gradientType, reverse: e.reverse, align: true, scale: 1, gradient: { name: 'Compositor 渐变', type: 'solid', smoothness: 1, colorStops: [{ color: color(e.color), location: 0, midpoint: .5 }, { color: color(e.color2), location: 1, midpoint: .5 }], opacityStops: [{ opacity: 1, location: 0, midpoint: .5 }, { opacity: 1, location: 1, midpoint: .5 }] } });
+    if (key === 'gradientOverlay') Object.assign(out, { type: e.gradient?.type||e.gradientType, reverse: e.reverse, align: true, scale: 1, gradient: { name: 'Compositor 渐变', type: 'solid', smoothness: 1, colorStops: e.gradient?gradientStops(e.gradient).map(s=>({color:color(s.color),location:s.position,midpoint:.5})):[{ color: color(e.color), location: 0, midpoint: .5 }, { color: color(e.color2), location: 1, midpoint: .5 }], opacityStops: e.gradient?gradientStops(e.gradient).map(s=>({opacity:s.opacity,location:s.position,midpoint:.5})):[{ opacity: 1, location: 0, midpoint: .5 }, { opacity: 1, location: 1, midpoint: .5 }] } });
     result[sourceKey] = ['solidFill','gradientOverlay','stroke','dropShadow','innerShadow'].includes(sourceKey) ? [out] : out;
   }
   return result;

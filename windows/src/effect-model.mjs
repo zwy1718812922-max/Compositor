@@ -1,3 +1,4 @@
+import {validateGradient} from './gradient-model.mjs';
 export const effectNames = { bevel: '斜面和浮雕', stroke: '描边', innerShadow: '内阴影', innerGlow: '内发光', satin: '光泽', colorOverlay: '颜色叠加', gradientOverlay: '渐变叠加', patternOverlay: '图案叠加', outerGlow: '外发光', dropShadow: '投影' };
 export const effectBlends = ['source-over', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'difference', 'soft-light', 'hard-light'];
 export function defaultEffect(type) {
@@ -17,7 +18,8 @@ export function effectPadding(layer){return layer.stylesEnabled===false?2:Math.c
 export function validateStyles(styles) {
   if (!styles || typeof styles !== 'object' || Array.isArray(styles) || Object.keys(styles).some(k => !effectNames[k])) throw new Error('图层样式类型无效。');
   const ranges = { opacity: [0, 1], shadowOpacity: [0, 1], size: [0, 250], angle: [-360, 360], distance: [0, 1000], spread: [0, 100], depth: [0, 1000], altitude: [0, 90], textureDepth: [0, 100] };
-  for (const effect of Object.values(styles)) {
+  for (const [kind,effect] of Object.entries(styles)) {
+    if(effect?.gradient!==undefined){if(kind!=='gradientOverlay')throw new Error('渐变节点需要渐变叠加样式。');validateGradient(effect.gradient);}
     if (!effect || typeof effect !== 'object' || Array.isArray(effect) || typeof effect.enabled !== 'boolean') throw new Error('图层样式设置无效。');
     for (const [key, [min, max]] of Object.entries(ranges)) if (effect[key] !== undefined && (!Number.isFinite(effect[key]) || effect[key] < min || effect[key] > max)) throw new Error('图层样式参数超出范围。');
     for (const key of ['color', 'color2']) if (effect[key] !== undefined && !/^#[\da-f]{6}$/i.test(effect[key])) throw new Error('图层样式颜色无效。');

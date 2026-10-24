@@ -14,10 +14,17 @@ async function drag(x,y,xx,yy){const a=await point(x,y),b=await point(xx,yy);awa
 const pixel=(x,y)=>page.locator('#canvas').evaluate((c,p)=>Array.from(c.getContext('2d').getImageData(Math.floor((p.x-Number(c.dataset.originX||0))*c.width/Number(c.dataset.worldWidth||c.width)),Math.floor((p.y-Number(c.dataset.originY||0))*c.height/Number(c.dataset.worldHeight||c.height)),1,1).data),{x,y});
 const image=async()=>{const data=await displayImage();return require('node:crypto').createHash('sha256').update(require('pngjs').PNG.sync.read(Buffer.from(data.slice(22),'base64')).data).digest('hex');};
 async function shape(){await page.locator('[data-tool=rect]').click();await drag(100,100,200,200);await page.locator('[data-tool=move]').click();}
-async function save(file){await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file});},file);await command('save');}
+async function save(file){await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file});},file);await command('saveAs');}
+
+// Transform and snapping fixtures use exact raster bounds. Vector rasterization
+// deliberately includes stroke padding and is covered by the shape tool suite.
+async function rasterScene(positions){
+ const data=await page.evaluate(async positions=>{const e=await import('./editor.js'),background=e.rasterLayer('Background',1280,800,'transparent'),layers=[background,...positions.map(({x,y,mask})=>{const l=e.rasterLayer('Rectangle',100,100,document.getElementById('color').value);l.x=x;l.y=y;if(mask){const c=e.canvas(1280,800);c.getContext('2d').fillStyle='#fff';c.getContext('2d').fillRect(0,0,1280,800);l.mask={canvas:c,x:0,y:0,scale:1,scaleY:1,skew:0,rotation:0,defaultColor:255,density:1,feather:0,enabled:true,linked:true};}return l;})];return e.serialize({width:1280,height:800,layers,activeId:layers.at(-1).id});},positions);
+ const file=test.info().outputPath('raster-fixture.ccomp');await fs.writeFile(file,JSON.stringify(data));await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},file);await command('open');await page.locator('[data-tool=move]').click();
+}
 
 test('实际缩放手柄、旋转、链接蒙版及 Esc 取消保持单步撤销',async()=>{
-  await shape();await command('addMask');await page.locator('.layer-row.active [data-target=image]').click();
+  await rasterScene([{x:100,y:100}]);await command('addMask');await page.locator('.layer-row.active [data-target=image]').click();
   const handle=page.locator('[data-handle=se]');await expect(handle).toBeVisible();
   await drag(200,200,300,300);await expect(page.locator('#layer-scale')).toHaveValue('200');expect((await pixel(280,280))[3]).toBe(255);expect((await pixel(310,310))[3]).toBe(0);
   const file=test.info().outputPath('transform.ccomp');await save(file);const p=JSON.parse(await fs.readFile(file,'utf8'));expect(p.layers[1].mask.scale).toBeCloseTo(2);expect(p.layers[1].mask.x).toBeCloseTo(-100);
@@ -58,7 +65,7 @@ test('转换报告默认提供保留图层，复杂 PSD 在界面仍打开为多
 });
 
 test('移动吸附到图层与画布，显示真实间距，Ctrl 绕过、关闭、取消及撤销',async()=>{
-  await shape();await page.locator('[data-tool=rect]').click();await drag(320,300,420,400);await page.locator('[data-tool=move]').click();
+  await rasterScene([{x:100,y:100},{x:320,y:300}]);
   const a=await point(350,330),b=await point(135,331);await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:8});
   await expect(page.locator('#smart-guides')).toBeVisible();await expect(page.locator('#smart-guides [data-distance="100"]')).toBeVisible();await expect(page.locator('#status')).toContainText('已吸附');
   await page.screenshot({path:path.join(__dirname,'..','snap-preview.png')});await page.mouse.up();await expect(page.locator('#smart-guides')).toBeHidden();await expect(page.locator('#layer-x')).toHaveValue('100');
@@ -97,7 +104,7 @@ test('拖动图层时静止素材保持在快速预览，松开后恢复清晰�
 });
 
 test('多选作为整体移动及吸附，链接蒙版跟随，锁定成员阻止整组移动',async()=>{
-  await shape();await command('addMask');await page.locator('.layer-row.active [data-target=image]').click();await page.locator('[data-tool=rect]').click();await drag(320,100,420,200);await page.locator('[data-tool=move]').click();
+  await rasterScene([{x:100,y:100,mask:true},{x:320,y:100}]);
   await page.locator('.layer-row').nth(1).click({modifiers:['Control']});await page.locator('#auto-select').check();await drag(150,150,527,353);
   const file=test.info().outputPath('multi.ccomp');await save(file);let p=JSON.parse(await fs.readFile(file,'utf8'));expect(p.layers[1].x).toBe(480);expect(p.layers[2].x).toBe(700);expect(p.layers[1].mask.x).toBe(380);expect(p.layers[1].y).toBe(300);expect(p.layers[2].y).toBe(300);
   await command('undo');await page.locator('.layer-row').nth(0).click();await page.locator('.layer-row').nth(1).click({modifiers:['Control']});await command('group');await command('addMask');await page.locator('.layer-row.active [data-target=image]').click();await drag(150,150,527,353);await save(file);p=JSON.parse(await fs.readFile(file,'utf8'));expect(p.layers.find(l=>l.type==='group').mask.x).toBe(380);

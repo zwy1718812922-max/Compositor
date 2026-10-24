@@ -1,3 +1,4 @@
+import {desktop} from './platform/desktop-bootstrap.js';
 const $ = id => document.getElementById(id);
 const menus = {
   '文件(F)': [['新建…', 'new', 'Ctrl+N'], ['打开项目或 PSD…', 'open', 'Ctrl+O'], ['导入图片…', 'import', 'Ctrl+I'], null, ['保存项目', 'save', 'Ctrl+S'], ['项目另存为…', 'saveAs', 'Ctrl+Shift+S'], ['导出 PNG / JPEG / PSD…', 'export', 'Ctrl+Shift+E'], null, ['关闭当前项目', 'closeDocument', 'Ctrl+W'], ['退出', 'close']],
@@ -13,9 +14,10 @@ const menus = {
 };
 menus['图层(L)'].splice(5,0,['自由变换','freeTransform','Ctrl+T'],['图层样式…','layerStyles'],['清除图层样式','clearStyles'],null);
 export function showPanel(panel) {
-  const detached=$(panel+'-panel')?.closest('.floating-panel');
-  for (const name of ['swatches', 'properties', 'mask']) {const element=$(name+'-panel');if(panel===name)element.hidden=false;else if(!detached&&!element.closest('.floating-panel'))element.hidden=true;}
-  document.querySelectorAll('[data-panel]').forEach(b => b.classList.toggle('active', b.dataset.panel === panel));
+  const target=$(panel+'-panel');if(!target)return;
+  const group=panel==='swatches'?['swatches']:['properties','mask'];
+  for(const name of group){const element=$(name+'-panel');if(element===target)element.hidden=false;else if(element.parentElement===target.parentElement)element.hidden=true;}
+  document.querySelectorAll('[data-panel]').forEach(b=>{if(group.includes(b.dataset.panel))b.classList.toggle('active',b.dataset.panel===panel);});
   document.dispatchEvent(new CustomEvent('compositor:show-panel',{detail:panel}));
 }
 export function colorSwatches() { $('foreground-swatch').style.background = $('tool-color').style.background = $('color').value; $('background-swatch').style.background = $('gradient-color').value; }
@@ -50,7 +52,7 @@ export function setupShell(command, setTool, refresh) {
   }
   document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu-bar,.app-menu')) closeMenu(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
-  document.querySelectorAll('[data-window]').forEach(b => b.onclick = () => window.desktop.windowAction(b.dataset.window));
+  document.querySelectorAll('[data-window]').forEach(b => b.onclick = () => desktop.windowAction(b.dataset.window));
   document.querySelectorAll('[data-panel]').forEach(b => b.onclick = () => showPanel(b.dataset.panel));
   const families = { RGB: ['#000000','#ffffff','#c29a72','#d89784','#45413d','#9ba1a3','#decda0','#f2e6cc','#203642','#178291','#246de2','#bc3750'], 中性色: ['#222222','#444444','#666666','#888888','#aaaaaa','#cccccc','#ffffff'], 浅色: ['#e4dcec','#e1e5ee','#d0dede','#e9d5c2','#f0e5c9','#f1e1e4','#a9c4ff'] };
   function swatch(color, family) { const b = document.createElement('button'); b.className = 'swatch'; b.style.background = color; b.title = family + ' ' + color; b.setAttribute('aria-label', b.title); b.onclick = () => { $('color').value = color; $('color').dispatchEvent(new Event('input',{bubbles:true})); colorSwatches(); }; return b; }

@@ -28,7 +28,8 @@ export function setupSnapping(state) {
     const boxes = originals.filter(i=>maskOnly || (i.layer.type !== 'group'||i.layer.artboard) && isVisible(p,i.layer)).map(i=>worldBox(maskOnly ? i.layer.mask : i.layer)).filter(Boolean);
     const guides=(p.ruler?.guidesVisible===false?[]:p.guides||[]).map(g=>({axis:g.axis,x:g.axis==='x'?g.position:0,y:g.axis==='y'?g.position:0,width:g.axis==='x'?0:p.width,height:g.axis==='y'?0:p.height,canvas:true,guide:true}));
     const targets = [...guides,{x:0,y:0,width:p.width,height:p.height,canvas:true},...p.layers.filter(l=>(l.type!=='group'||l.artboard) && !moving.has(l) && isVisible(p,l)).map(worldBox).filter(Boolean)];
-    return {kind:'move',start:point,maskOnly,originals,copy,roots,activeId:p.activeId,selected:[...state.selected()],box:boxes.length ? union(boxes) : null,targets,before:state.snapshot(),dirty:state.dirty(),undo:[...state.history.undoStack],redo:[...state.history.redoStack],committed:false};
+    const layers=[...p.layers],restoreLayout=!maskOnly&&originals.some(i=>i.layer.artboard)?state.captureLayout():null,before=state.snapshot(),g={kind:'move',start:point,maskOnly,originals,copy,roots,activeId:p.activeId,selected:[...state.selected()],box:boxes.length ? union(boxes) : null,targets,before,committed:false};
+    g.edit=state.beginDeferred({before,restore:()=>{restoreLayout?.();p.layers=[...layers];for(const i of originals){for(const key of Object.keys(i.layer))if(!Object.hasOwn(i.original,key))delete i.layer[key];Object.assign(i.layer,i.original);}p.activeId=g.activeId;state.selected().clear();g.selected.forEach(id=>state.selected().add(id));}});return g;
   }
   function move(g, point, bypass) {
     let dx = Math.round(point.x-g.start.x), dy = Math.round(point.y-g.start.y);
@@ -46,21 +47,19 @@ export function setupSnapping(state) {
       const next = {...o,mask:o.mask ? {...o.mask} : undefined};
       if (g.maskOnly) { next.mask.x += dx; next.mask.y += dy; }
       else if (o.type === 'group') { if(o.artboard){next.x+=dx;next.y+=dy;} if (next.mask?.linked) { next.mask.x += dx; next.mask.y += dy; } }
-      else transformLayer(next,{x:o.x+dx,y:o.y+dy});
+      else if(dx||dy)transformLayer(next,{x:o.x+dx,y:o.y+dy});
       for (const t of [next,next.mask].filter(Boolean)) if (Math.abs(t.x)>100000 || Math.abs(t.y)>100000) throw new Error('位置超出限制。');
       return {layer,next};
     });
-    if (!g.committed && (dx || dy)) { state.history.push(g.before); g.committed = true; }
+    if (!g.committed && (dx || dy)) g.committed = true;
     if (!g.committed) return;
     for (const {layer,next} of plans) Object.assign(layer,next);
     state.render(); draw(snap); state.status(`移动：${Math.round(dx)} / ${Math.round(dy)} 像素${snap?.hits.length ? ' · 已吸附' : ''} · Ctrl 暂停吸附 · Alt 拖动复制 · Esc 取消`);
   }
   function cancel(g) {
-    g.originals.forEach(i=>Object.assign(i.layer,i.original));
-    if (g.committed) { state.history.undoStack=g.undo;state.history.redoStack=g.redo; }
-    if(g.copies){const p=state.project();p.layers=p.layers.filter(l=>!g.copies.includes(l));p.activeId=g.activeId;state.selected().clear();g.selected.forEach(id=>state.selected().add(id));}
-    clear();state.setDirty(g.dirty);state.render();state.refresh();state.status('已取消移动');
+    finish(g,true);state.status('已取消移动');
   }
+  function finish(g,cancelled=false){try{return g.edit.finish(cancelled,()=>state.changed('已移动图层'));}finally{clear();state.render();state.refresh();}}
   function draw(snap) {
     clear(); if (!snap?.hits.length) return; element.removeAttribute('hidden');
     const {pan,zoom}=state.view(), b=snap.box, color='#ff43df';
@@ -79,5 +78,5 @@ export function setupSnapping(state) {
       if(hit.pair){outline(hit.pair);distance(hit.pair,t,hit.axis);distance(b,t,hit.axis);distance(b,hit.pair,hit.axis);}
     }
   }
-  return {begin,move,cancel,clear,toggle:()=>{toggle.checked=!toggle.checked;toggle.onchange();}};
+  return {begin,move,cancel,finish,clear,toggle:()=>{toggle.checked=!toggle.checked;toggle.onchange();}};
 }

@@ -42,15 +42,10 @@ Section "Compositor" SEC_MAIN
   SetOutPath "$INSTDIR"
   File /r /x __pycache__ "..\dist\lite-unpacked\*"
   WriteUninstaller "$INSTDIR\卸载.exe"
-  ${GetParameters} $R0
-  ClearErrors
-  ${GetOptions} $R0 "/NOSHORTCUT" $R1
-  IfErrors 0 skip_shortcut
-  CreateShortCut "$DESKTOP\Compositor 中文版（轻量版）.lnk" "$INSTDIR\Compositor 中文版.exe"
+  CreateShortCut "$DESKTOP\Compositor 中文版（轻量版）.lnk" "$INSTDIR\Compositor 中文版.exe" "" "$INSTDIR\Compositor 中文版.exe" 0 SW_SHOWNORMAL "" "Compositor 中文图像编辑器"
   CreateDirectory "$SMPROGRAMS\Compositor 中文版（轻量版）"
-  CreateShortCut "$SMPROGRAMS\Compositor 中文版（轻量版）\Compositor 中文版.lnk" "$INSTDIR\Compositor 中文版.exe"
+  CreateShortCut "$SMPROGRAMS\Compositor 中文版（轻量版）\Compositor 中文版.lnk" "$INSTDIR\Compositor 中文版.exe" "" "$INSTDIR\Compositor 中文版.exe" 0 SW_SHOWNORMAL
   CreateShortCut "$SMPROGRAMS\Compositor 中文版（轻量版）\卸载.lnk" "$INSTDIR\卸载.exe"
-  skip_shortcut:
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Lite" "DisplayName" "Compositor 中文版（轻量版）"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Lite" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Lite" "Publisher" "Compositor contributors"

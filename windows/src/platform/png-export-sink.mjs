@@ -1,0 +1,6 @@
+function encode(bytes){let value='';for(let at=0;at<bytes.length;at+=16384)value+=String.fromCharCode(...bytes.subarray(at,at+16384));return btoa(value);}
+export function createPNGExportSink(api,session){
+ let sequence=0,bytes=0,closed=false,pending=Promise.resolve();
+ async function invoke(method,payload){const response=await api[method](payload);if(!response?.ok)throw new Error(response?.error||'导出写入失败。');return response.value;}
+ return {write(data){if(closed)return Promise.reject(new Error('导出会话已关闭。'));const result=pending.then(async()=>{for(let at=0;at<data.length;at+=session.maxChunkBytes){if(closed)throw new Error('导出会话已关闭。');const part=data.subarray(at,at+session.maxChunkBytes);await invoke('writePNGExport',{sessionId:session.sessionId,sequence,data:encode(part)});sequence++;bytes+=part.length;}});pending=result.catch(()=>{});return result;},async close(){await pending;if(closed)throw new Error('导出会话已关闭。');const file=await invoke('commitPNGExport',{sessionId:session.sessionId,sequence,bytes});closed=true;return file;},async abort(){if(closed)return;closed=true;await pending;await invoke('abortPNGExport',{sessionId:session.sessionId});},stats:()=>({sequence,bytes,closed})};
+}

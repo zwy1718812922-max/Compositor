@@ -1,3 +1,4 @@
+import {validateGradient} from './gradient-model.mjs';
 import {applyCurves,applyLUT,validateCurves,validateLUT} from './filter-color.mjs';
 export const fillNames={solid:'纯色',gradient:'渐变',pattern:'图案'};
 // Each adjustment has editable controls; the same model is used for preview and export.
@@ -45,6 +46,7 @@ export function adjustPixels(data,kind,p={}) {
  return data;
 }
 export function validateFill(layer) {
+ if(layer.fill?.gradient!==undefined){if(layer.fill.kind!=='gradient')throw new Error('只有渐变填充可包含渐变节点。');validateGradient(layer.fill.gradient,true);}
  const f=layer.fill;if(!f||!Object.hasOwn(fillNames,f.kind)||!/^#[\da-f]{6}$/i.test(f.color)||!/^#[\da-f]{6}$/i.test(f.color2)||!Number.isFinite(f.angle)||Math.abs(f.angle)>36000||!Number.isFinite(f.scale)||f.scale<1||f.scale>1000||!['checker','dots','stripes','image'].includes(f.pattern))throw new Error('填充参数无效。');
  for(const n of [layer.width,layer.height])if(!Number.isInteger(n)||n<1||n>16384)throw new Error('填充尺寸无效。');
 }

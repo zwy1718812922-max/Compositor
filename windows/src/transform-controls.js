@@ -37,7 +37,8 @@ export function setupTransformControls(state) {
     const before = state.snapshot(), originals = moving.map(i => ({ ...i, original: { ...i.layer, mask:i.layer.mask ? {...i.layer.mask} : undefined } }));
     const [hx,hy] = positions[key], centered = event.altKey || key === 'rotate', pivot = transformPoint(frame,{ x:(centered ? .5 : 1-hx)*frame.width, y:(centered ? .5 : 1-hy)*frame.height });
     const handle = key === 'rotate' ? state.point(event) : transformPoint(frame,{x:hx*frame.width,y:hy*frame.height});
-    state.begin(event,{kind:'transform',key,pivot,handle,frame:{...frame},start:state.point(event),originals,before,dirty:state.dirty(),undo:[...state.history.undoStack],redo:[...state.history.redoStack],committed:false});
+    const g={kind:'transform',key,pivot,handle,frame:{...frame},start:state.point(event),originals,before,committed:false};
+    g.edit=state.beginDeferred({before,restore:()=>restore(g)});state.begin(event,g);
   }
   for (const [key,[x,y]] of Object.entries(positions)) {
     const b = document.createElement('button'); b.type = 'button'; b.dataset.handle = key; b.style.left = x*100+'%'; b.style.top = y*100+'%'; b.setAttribute('aria-label',key === 'rotate' ? '旋转图层手柄' : names[key]+'缩放手柄'); b.title = key === 'rotate' ? '拖动旋转；Shift 按 15° 对齐' : '自由缩放；Shift 等比 · Alt 围绕中心';
@@ -50,17 +51,20 @@ export function setupTransformControls(state) {
     let fx = 1, fy = 1, angle = 0, matrix;
     if (g.key === 'rotate') { angle = (Math.atan2(point.y-g.pivot.y,point.x-g.pivot.x)-Math.atan2(g.handle.y-g.pivot.y,g.handle.x-g.pivot.x))*180/Math.PI; angle = (angle+540)%360-180; if (shift) angle = Math.round(angle/15)*15; }
     else {
-      const basis=affine(g.frame), inv=inverse(basis), from=vector(inv,{x:g.handle.x-g.pivot.x,y:g.handle.y-g.pivot.y}), to=vector(inv,{x:point.x-g.pivot.x,y:point.y-g.pivot.y});
+      const basis=affine(g.frame), inv=inverse(basis), from=vector(inv,{x:g.handle.x-g.pivot.x,y:g.handle.y-g.pivot.y}), to=vector(inv,{x:g.handle.x+point.x-g.start.x-g.pivot.x,y:g.handle.y+point.y-g.start.y-g.pivot.y});
       if (shift) fx=fy=Math.max(.001,(to.x*from.x+to.y*from.y)/Math.max(.0001,from.x*from.x+from.y*from.y));
       else { if (!['n','s'].includes(g.key)) fx=Math.max(.001,to.x/from.x); if (!['e','w'].includes(g.key)) fy=Math.max(.001,to.y/from.y); }
       matrix=multiply(multiply(basis,[fx,0,0,fy]),inv);
     }
     if (!g.committed && Math.abs(fx-1)<.00001 && Math.abs(fy-1)<.00001 && Math.abs(angle)<.001) return;
     if (g.key==='rotate') { const r=angle*Math.PI/180;matrix=[Math.cos(r),Math.sin(r),-Math.sin(r),Math.cos(r)]; }
-    const plans = g.originals.map(i => { const o = i.original, v=vector(matrix,{x:o.x-g.pivot.x,y:o.y-g.pivot.y}), next = {...o,mask:o.mask ? {...o.mask} : undefined}; transformLayer(next,{x:g.pivot.x+v.x,y:g.pivot.y+v.y,...decompose(multiply(matrix,affine(o)))}); if (Math.abs(next.x)>100000 || Math.abs(next.y)>100000) throw new Error('变换超出允许范围。'); return {layer:i.layer,next}; });
-    if (!g.committed) { state.history.push(g.before); g.committed = true; }
-    plans.forEach(i => Object.assign(i.layer,i.next)); state.render(); state.status(`宽 ${Math.round(fx*100)}% · 高 ${Math.round(fy*100)}% · Shift 等比 · Esc 取消`);
+    const identity=Math.abs(fx-1)<1e-10&&Math.abs(fy-1)<1e-10&&Math.abs(angle)<1e-10;
+    const plans = g.originals.map(i => { const o = i.original, v=vector(matrix,{x:o.x-g.pivot.x,y:o.y-g.pivot.y}), next = {...o,mask:o.mask ? {...o.mask} : undefined}; if(!identity)transformLayer(next,{x:g.pivot.x+v.x,y:g.pivot.y+v.y,...decompose(multiply(matrix,affine(o)))}); if (Math.abs(next.x)>100000 || Math.abs(next.y)>100000) throw new Error('变换超出允许范围。'); return {layer:i.layer,next}; });
+    g.committed = true;
+    plans.forEach(i=>{for(const key of Object.keys(i.layer))if(!key.startsWith('_')&&!Object.hasOwn(i.next,key))delete i.layer[key];Object.assign(i.layer,i.next);}); state.render(); state.status(`宽 ${Math.round(fx*100)}% · 高 ${Math.round(fy*100)}% · Shift 等比 · Esc 取消`);
   }
-  function cancel(g) { for (const i of g.originals) {for(const key of Object.keys(i.layer))if(!Object.hasOwn(i.original,key))delete i.layer[key];Object.assign(i.layer,i.original);} if (g.committed) { state.history.undoStack=g.undo;state.history.redoStack=g.redo; } state.setDirty(g.dirty); state.render(); state.refresh(); state.status('已取消变换'); }
-  return { update, move, cancel };
+  function restore(g){for(const i of g.originals){for(const key of Object.keys(i.layer))if(!Object.hasOwn(i.original,key))delete i.layer[key];Object.assign(i.layer,i.original);}}
+  function finish(g,cancelled=false){try{return g.edit.finish(cancelled,()=>state.changed('已变换图层'));}finally{state.render();state.refresh();}}
+  function cancel(g){finish(g,true);state.status('已取消变换');}
+  return { update, move, cancel,finish };
 }

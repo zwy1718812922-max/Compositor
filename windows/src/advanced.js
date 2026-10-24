@@ -1,3 +1,4 @@
+import {clonePixelCanvas,createPixelCanvas,disposePixelCanvas,isPagedCanvas} from './raster-canvas.js';
 import {applyMaskDefaults} from './property-defaults.js';
 import {normalizeShapeTransform} from './shape-model.mjs';
 import { hasEffects } from './effect-model.mjs';
@@ -14,9 +15,9 @@ export function expandMask(project, layer, capacity) {
   const x = Math.floor(Math.min(0, ...points.map(p => p.x))), y = Math.floor(Math.min(0, ...points.map(p => p.y)));
   const width = Math.ceil(Math.max(project.width, ...points.map(p => p.x))) - x, height = Math.ceil(Math.max(project.height, ...points.map(p => p.y))) - y;
   checkSize(width, height); capacity(width * height - m.canvas.width * m.canvas.height, 1, 0);
-  const pixels = canvas(width, height), ctx = pixels.getContext('2d');
+  const pixels = createPixelCanvas(width, height), ctx = pixels.getContext('2d');
   const gray = m.defaultColor; ctx.fillStyle = `rgb(${gray},${gray},${gray})`; ctx.fillRect(0, 0, width, height);
-  ctx.translate(-x, -y); layerTransform(ctx, m); ctx.drawImage(m.canvas, 0, 0);
+  ctx.save();try{ctx.translate(-x, -y); layerTransform(ctx, m); ctx.drawImage(m.canvas, 0, 0);}finally{ctx.restore();}
   Object.assign(m, { canvas: pixels, x, y, scale: 1, scaleY:1, skew:0, rotation: 0 }); invalidatePixels(m);
 }
 export function grayColor(color) {
@@ -45,20 +46,19 @@ export function moveLayer(project, layer, dx, dy, maskOnly = false) {
   for (const l of groupMasks) if (l.mask?.linked) { l.mask.x += dx; l.mask.y += dy; invalidatePixels(l.mask); }
 }
 export function cloneLayer(layer, idMap) {
-  const copy = { ...layer, id: idMap.get(layer.id), parentId: idMap.get(layer.parentId) || layer.parentId, locked: false };
-  if (layer.canvas) { copy.canvas = canvas(layer.canvas.width, layer.canvas.height); copy.canvas.getContext('2d').drawImage(layer.canvas, 0, 0); }
+  const copy = { ...layer, id: idMap.get(layer.id), parentId: idMap.get(layer.parentId) || layer.parentId, locked: false, _surface:undefined };
+  if(layer.canvas)copy.canvas=clonePixelCanvas(layer.canvas);
   if (layer.mask) {
-    copy.mask = { ...layer.mask, canvas: canvas(layer.mask.canvas.width, layer.mask.canvas.height), _surface: undefined };
-    copy.mask.canvas.getContext('2d').drawImage(layer.mask.canvas, 0, 0);
+    copy.mask={...layer.mask,canvas:clonePixelCanvas(layer.mask.canvas),_surface:undefined};
   }
   if(layer.shape)copy.shape=structuredClone(layer.shape);if(layer.artboard)copy.artboard=structuredClone(layer.artboard);if(layer.paragraph)copy.paragraph=structuredClone(layer.paragraph);
   if(layer.fill)copy.fill=structuredClone(layer.fill);if(layer.adjustment)copy.adjustment=structuredClone(layer.adjustment);delete copy._fill;
   if (layer.styles) copy.styles = structuredClone(layer.styles);
   return copy;
 }
+export const advancedActions=Object.freeze(['addMask','hideMask','toggleMask','linkMask','invertMask','deleteMask','applyMask','clipping','group','ungroup','duplicate','deleteLayer','raise','lower']);
 export function advancedCommand(action, state) {
-  const actions = ['addMask', 'hideMask', 'toggleMask', 'linkMask', 'invertMask', 'deleteMask', 'applyMask', 'clipping', 'group', 'ungroup', 'duplicate', 'deleteLayer', 'raise', 'lower'];
-  if (!actions.includes(action)) return false;
+  if (!advancedActions.includes(action)) return false;
   const { project, checkpoint, changed, toast, capacity, selected, target, setTarget } = state;
   const layer = project.layers.find(l => l.id === project.activeId);
   const guard = () => { if (isLocked(project, layer)) throw new Error('当前图层或所属组已锁定，请先解锁。'); };
@@ -66,7 +66,7 @@ export function advancedCommand(action, state) {
   if (action === 'addMask' || action === 'hideMask') {
     if (layer.mask) { setTarget('mask'); toast('已选择现有蒙版。'); return true; }
     capacity(project.width, project.height, 0); checkpoint();
-    const pixels = canvas(project.width, project.height), ctx = pixels.getContext('2d'), sel = state.selection;
+    const pixels = createPixelCanvas(project.width, project.height), ctx = pixels.getContext('2d'), sel = state.selection;
     const hide = action === 'hideMask'; ctx.fillStyle = hide&&sel?'#ffffff':hide || sel ? '#000000' : '#ffffff'; ctx.fillRect(0, 0, pixels.width, pixels.height);
     if (sel) { ctx.fillStyle = hide ? '#000000' : '#ffffff';if(sel.canvas){if(hide){const temp=canvas(sel.width,sel.height),c=temp.getContext('2d');c.drawImage(sel.canvas,0,0);c.globalCompositeOperation='source-in';c.fillStyle='black';c.fillRect(0,0,temp.width,temp.height);ctx.drawImage(temp,sel.x,sel.y);}else ctx.drawImage(sel.canvas,sel.x,sel.y);}else ctx.fillRect(sel.x, sel.y, sel.width, sel.height); }
     layer.mask = { canvas: pixels, x: 0, y: 0, scale: 1, scaleY:1,skew:0, rotation: 0, defaultColor: hide || sel ? 0 : 255, density: 1, feather: 0, enabled: true, linked: true };applyMaskDefaults(layer.mask);
@@ -80,11 +80,9 @@ export function advancedCommand(action, state) {
     if (action === 'toggleMask') m.enabled = !m.enabled;
     else if (action === 'linkMask') m.linked = !m.linked;
     else if (action === 'invertMask') {
-      const ctx = m.canvas.getContext('2d'), image = ctx.getImageData(0, 0, m.canvas.width, m.canvas.height);
-      for (let i = 0; i < image.data.length; i += 4) { image.data[i] = image.data[i + 1] = image.data[i + 2] = 255 - image.data[i]; image.data[i + 3] = 255; }
-      ctx.putImageData(image, 0, 0); m.defaultColor = 255 - m.defaultColor; invalidatePixels(m);
+      const pixels=clonePixelCanvas(m.canvas),ctx=pixels.getContext('2d');try{const regions=isPagedCanvas(pixels)?pixels.tiles():[{x:0,y:0,width:pixels.width,height:pixels.height}];for(const r of regions){const image=ctx.getImageData(r.x,r.y,r.width,r.height);for(let i=0;i<image.data.length;i+=4){image.data[i]=image.data[i+1]=image.data[i+2]=255-image.data[i];image.data[i+3]=255;}ctx.putImageData(image,r.x,r.y);}m.canvas=pixels;}catch(error){disposePixelCanvas(pixels);throw error;}m.defaultColor = 255 - m.defaultColor; invalidatePixels(m);
     } else if (action === 'applyMask') {
-      const next = { ...layer, type: 'raster', canvas: layerSurface(project, layer), x: 0, y: 0, scale: 1, scaleY:1,skew:0, rotation: 0,flipX:false,flipY:false };
+      const next = { ...layer, type: 'raster', canvas: clonePixelCanvas(layerSurface(project, layer)), x: 0, y: 0, scale: 1, scaleY:1,skew:0, rotation: 0,flipX:false,flipY:false };
       for (const key of ['shape','paragraph','fill','width','height','_fill','_pattern','mask', 'text', 'font', 'fontSize', 'bold', 'color', 'data', 'styles', 'psdEffects', 'textRasterCache', 'psdTextSource', 'textMode', 'fillOpacity']) delete next[key];
       project.layers[project.layers.indexOf(layer)] = next; setTarget('image');
     } else { delete layer.mask; setTarget('image'); }

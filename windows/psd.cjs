@@ -1,6 +1,7 @@
 const {decompose}=require('./src/affine.mjs');
 const {exportAdjustment,importAdjustment,exportFill,importFill}=require('./psd-adjustments.cjs');
 const crypto = require('node:crypto');
+const {PROJECT_FORMAT,CURRENT_PROJECT_VERSION}=require('./src/persistence/project-format.mjs');
 const { PNG } = require('pngjs');
 const { readPsd, writePsdBuffer, getLayerImageData, getLayerMaskImageData, getCompositeImageData, initializeCanvas } = require('ag-psd');
 // The pinned decoder has CMYK channel support; our adapter supplies ICC conversion.
@@ -50,8 +51,10 @@ function header(buffer) {
   }
 }
 function readPsdPreview(buffer,profile) {
-  header(buffer);const psd=readPsd(buffer,{useImageData:true,useRawData:true,skipLayerImageData:true,skipThumbnail:true,skipLinkedFilesData:true,totalMemoryLimit:Infinity});
-  if(profile)require('./cmyk-psd.cjs').correctComposite(psd,buffer,profile);const pixels=profile?psd.imageData:getCompositeImageData(psd);if(!pixels)throw new Error('PSD 没有保存合成预览。');return{width:psd.width,height:psd.height,pixels};
+  // Decode RGB in the original reader so its global-alpha flag removes the white matte.
+  // CMYK retains the raw path and its separate ICC composite correction.
+  header(buffer);const psd=readPsd(buffer,{useImageData:true,useRawData:Boolean(profile),skipLayerImageData:true,skipThumbnail:true,skipLinkedFilesData:true,totalMemoryLimit:Infinity});
+  if(profile)require('./cmyk-psd.cjs').correctComposite(psd,buffer,profile);const pixels=psd.imageData;if(!pixels)throw new Error('PSD 没有保存合成预览。');return{width:psd.width,height:psd.height,pixels};
 }
 function readPsdDocument(buffer,profile,options = {}) {
   header(buffer);
@@ -94,7 +97,7 @@ function readPsdDocument(buffer,profile,options = {}) {
   let resolution = psd.imageResources?.resolutionInfo?.horizontalResolution || 72;
   if (psd.imageResources?.resolutionInfo?.horizontalResolutionUnit === 'PPCM') resolution *= 2.54;
   resolution = Math.max(1, Math.min(9600, resolution));
-  const project = { format: 'com.compositor.windows', version: 10,colorMode:psd.colorMode===4?'CMYK':'RGB',...(profile?{colorProfile:{name:profile.name,data:Buffer.from(profile.bytes).toString('base64')}}:{}), width: psd.width, height: psd.height, resolution, colorSpace: 'sRGB', guides:(psd.imageResources?.gridAndGuidesInformation?.guides||[]).slice(0,200).map(g=>({id:crypto.randomUUID(),axis:g.direction==='vertical'?'x':'y',position:g.location})), layers: [], activeId: '' };
+  const project = { format: PROJECT_FORMAT, version: CURRENT_PROJECT_VERSION,colorMode:psd.colorMode===4?'CMYK':'RGB',...(profile?{colorProfile:{name:profile.name,data:Buffer.from(profile.bytes).toString('base64')}}:{}), width: psd.width, height: psd.height, resolution, colorSpace: 'sRGB', guides:(psd.imageResources?.gridAndGuidesInformation?.guides||[]).slice(0,200).map(g=>({id:crypto.randomUUID(),axis:g.direction==='vertical'?'x':'y',position:g.location})), layers: [], activeId: '' };
   if (!count) {
     const pixels = (profile?psd.imageData:getCompositeImageData(psd));
     if (!pixels) throw new Error('PSD 包含未支持的内容，且没有可用的合成预览。请先栅格化相关图层。');

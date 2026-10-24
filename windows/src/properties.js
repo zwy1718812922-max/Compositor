@@ -1,7 +1,9 @@
+import {setupImageProperties} from './image-properties.js';
 import {bounds} from './editor.js';
 import {transformLayer} from './advanced.js';
 import {clearTextCache} from './type-editor.js';
 import {isLocked} from './layer-tree.js';
+import {scaleCurve} from './curve-model.mjs';
 
 export function setupProperties(state) {
   const $=id=>document.getElementById(id),panel=$('properties-panel'),grid=panel.querySelector('.property-grid');
@@ -18,7 +20,7 @@ export function setupProperties(state) {
     if(l.artboard){state.artboards().resize(l,{[axis]:Math.round(value)},linked);return;}
     if(l.type==='group'||l.type==='adjustment')return;
     edit(layer=>{const b=bounds(layer),sx=layer.scale,sy=layer.scaleY??sx,ratio=value/(b[axis]*(axis==='width'?sx:sy));
-      if(layer.type==='shape'){const s=layer.shape;s[axis]=value/(axis==='width'?sx:sy);if(linked)s[axis==='width'?'height':'width']*=ratio;s.radii=s.radii.map(r=>Math.min(r,Math.min(s.width,s.height)/2));if(s.vertexRadii)s.vertexRadii=s.vertexRadii.map(r=>Math.min(r,Math.min(s.width,s.height)/2));}
+      if(layer.type==='shape'){if(layer.shape.kind==='path')layer.shape=scaleCurve(layer.shape,axis==='width'||linked?ratio:1,axis==='height'||linked?ratio:1);else{const s=layer.shape;s[axis]=value/(axis==='width'?sx:sy);if(linked)s[axis==='width'?'height':'width']*=ratio;s.radii=s.radii.map(r=>Math.min(r,Math.min(s.width,s.height)/2));if(s.vertexRadii)s.vertexRadii=s.vertexRadii.map(r=>Math.min(r,Math.min(s.width,s.height)/2));}}
       else if(layer.type==='text'&&layer.textMode==='paragraph'){layer[axis==='width'?'boxWidth':'boxHeight']=value/(axis==='width'?sx:sy);if(linked)layer[axis==='width'?'boxHeight':'boxWidth']*=ratio;}
       else transformLayer(layer,axis==='width'?{scale:sx*ratio,scaleY:linked?sy*ratio:sy}:{scale:linked?sx*ratio:sx,scaleY:sy*ratio});
     },true);
@@ -40,8 +42,9 @@ export function setupProperties(state) {
   $('text-uppercase').onclick=()=>edit(l=>{if(l.type==='text')l.text=l.text.toUpperCase();});$('text-lowercase').onclick=()=>edit(l=>{if(l.type==='text')l.text=l.text.toLowerCase();});
   $('text-convert-mode').onclick=()=>edit(l=>{if(l.type!=='text')return;const b=bounds(l);l.textMode=l.textMode==='paragraph'?'point':'paragraph';if(l.textMode==='paragraph'){l.boxWidth=Math.max(l.fontSize,b.width);l.boxHeight=Math.max(l.fontSize*1.35,b.height);}});
   $('text-rasterize').onclick=()=>state.command('rasterize');$('text-edit-inline').onclick=()=>state.command('editText');
+  const imageProperties=setupImageProperties(state);
   let lastType;
-  function update(){const l=state.active(),target=state.target();if(!l)return;const b=bounds(target);$('property-width').value=Number((b.width*target.scale).toFixed(2));$('property-height').value=Number((b.height*(target.scaleY??target.scale)).toFixed(2));
+  function update(){imageProperties.update();const l=state.active(),target=state.target();if(!l)return;const b=bounds(target);$('property-width').value=Number((b.width*target.scale).toFixed(2));$('property-height').value=Number((b.height*(target.scaleY??target.scale)).toFixed(2));
     const type=l.artboard?'画板':l.type==='shape'?'形状':l.type==='text'?'文字':l.type==='group'?'图层组':l.type==='adjustment'?'调整':l.type==='fill'?'填充':'像素';$('property-name').textContent=l.name||'图层';$('property-name').title=l.name||'图层';$('property-icon').textContent=l.type==='text'?'T':l.type==='shape'?'■':l.artboard?'▣':l.type==='group'?'▤':'▧';$('property-icon').dataset.type=l.artboard?'artboard':l.type;$('layer-type').textContent=type;transformSummary.textContent=Number((b.width*target.scale).toFixed(0))+' × '+Number((b.height*(target.scaleY??target.scale)).toFixed(0))+' px · '+Math.round(target.rotation)+'°';if(type!==lastType){transform.open=l.type!=='text';lastType=type;}
     const disabled=isLocked(state.project(),l)||target===l&&(l.type==='group'&&!l.artboard||l.type==='adjustment');for(const id of ['property-width','property-height','property-reset','property-flip-x','property-flip-y'])$(id).disabled=disabled;
     if(l.artboard){$('layer-x').disabled=$('layer-y').disabled=isLocked(state.project(),l);}

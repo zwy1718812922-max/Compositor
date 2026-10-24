@@ -1,3 +1,24 @@
+import {configurePixelPaging} from './pixel-page.mjs';
+import {createRasterDisk} from './raster-disk.js';
+import {desktop} from './platform/desktop-bootstrap.js';
+import {createTransactionCoordinator} from './app/transaction-coordinator.mjs';
+import {createAutomationService,planAutomationOperations,automationError} from './app/automation-service.mjs';
+import {createPNGExportSink} from './platform/png-export-sink.mjs';
+import {createPixelCanvas,clonePixelCanvas,bindRasterOwner,releaseRasterOwner,retainPixelCanvas,isPagedCanvas} from './raster-canvas.js';
+import {importRasterPixels} from './raster-import.js';
+import {drawRaster} from './raster-access.js';
+import {serializeForSave} from './editor.js';
+import {setupRecoveryUI} from './app/recovery-ui.js';
+import {documentSessionSnapshot} from './app/document-session.mjs';
+import {setupGradientTool} from './gradient-tool.js';
+import {createDocumentState} from './app/document-state.mjs';
+import {createHistoryTransaction} from './app/history-transaction.mjs';
+import {createDeferredTransaction} from './app/deferred-transaction.mjs';
+import {createPixelEdit} from './app/pixel-edit.mjs';
+import {canvasGradient} from './gradient-model.mjs';
+import {setupEyedropper} from './eyedropper.js';
+import {setupImageCorners} from './image-corners.js';
+import {setupPen} from './pen.js';
 import {applyDefaults,rememberDefaults,setupPropertyDefaults} from './property-defaults.js';
 import {shapeKinds,shapeSettings,paintShape} from './shape-model.mjs';
 import {setupShapes} from './shapes.js';
@@ -11,13 +32,14 @@ import { setupColors, rememberColor, lastTextColor } from './colors.js';
 import { setupViewMotion } from './view-motion.js';
 import { copySelectionLayer } from './selection-copy.js';
 import { setupLayerMenu } from './layer-menu.js';
+import {setupUIWorkspaces} from './ui-workspaces.js';
 import { setupPanels } from './panels.js';
 import { setupWorkspace } from './workspace.js';
 import { setupPreferences } from './preferences.js';
 import { initColorProfile } from './color-engine.mjs';
 import { setupBlur } from './blur.js';
 import {setupFilterEditor} from './filter-editor.js';
-import {prepareFilterAssets,hasFilters} from './filter-renderer.js';
+import {prepareFilterAssets,hasFilters,releaseFilterSource} from './filter-renderer.js';
 import { setupSelections,selectionPath,selectionOutline } from './selections.js';
 import { setupNumericScrubbing } from './numeric-scrubber.js';
 import { setupBrushCursor } from './brush-cursor.js';
@@ -25,12 +47,12 @@ import { setupCutout } from './cutout.js';
 import { setupRulers } from './rulers.js';
 import { setupFillEditor } from './fill-editor.js';
 import { setupFonts } from './fonts.js';
-import { transformPoint, baseLayer, groupLayer, hitLayer, invalidatePixels, invalidateAppearance, rasterLayer, textLayer, canvas, bounds, layerTransform, localPoint, renderInto, composite, serialize, deserialize, decodeImage, History, MAX_PIXELS } from './editor.js';
-import {inheritHistoryPixels} from './history-pixels.js';
+import { transformPoint, baseLayer, groupLayer, hitLayer, invalidatePixels, invalidateAppearance, pixelRevision, rasterLayer, textLayer, canvas, bounds, layerTransform, localPoint, renderInto, composite, serialize, deserialize, decodeImage, History, MAX_PIXELS } from './editor.js';
+import {inheritHistoryPixels,captureHistoryPixels,drawHistoryPixels} from './history-pixels.js';
 import {takeSurface,returnSurface} from './render-surfaces.js';
 import { preparePsd } from './psd-export.js';
-import { renderPreview } from './render-preview.js';
-import { advancedCommand, pixelCount, grayColor, moveLayer, transformLayer, expandMask } from './advanced.js';
+import { renderPreview,preparePreviewFilters,releasePreview } from './render-preview.js';
+import { advancedCommand,advancedActions,pixelCount,grayColor,moveLayer,transformLayer,expandMask } from './advanced.js';
 import { childrenOf, descendants, ancestors, panelLayers, canonicalize, moveToGroup, isLocked, isVisible } from './layer-tree.js';
 import { setupShell, showPanel, colorSwatches, drawRulers } from './ui-shell.js';
 import { setupNewDocument } from './new-document.js';
@@ -41,16 +63,20 @@ import { setupLayerStyles } from './layer-styles.js';
 import { hasEffects } from './effect-model.mjs';
 import { expandRasterRect, rectangle, clipSelection, checkSize, resizeCanvasProject, cropProject, resizeImageProject, rasterize } from './operations.js';
 const $ = id => document.getElementById(id);
-const api = window.desktop;
-let project, name = '未命名', dirty = false, tool = 'move', busy = false, space = false, gesture = null;
+const api = desktop;
+if(api.capabilities.createRasterStore)configurePixelPaging(createRasterDisk(api));
+let project, name = '未命名', tool = 'move', busy = false, space = false, gesture = null;
+let documentState=createDocumentState();
+let recoveryUI;
+const transactions=createTransactionCoordinator({onRecovery:entry=>recoveryUI?.offer(entry)});
 let zoom = 1, pan = { x: 0, y: 0 }, toastTimer;
 let selection = null, cropRect = null, sizeMode = 'image', adjustment = null, adjustmentFrame = null;
 let history = new History(),workspace,path=null,sourcePath=null;
 let editTarget = 'image'; const selectedIds = new Set();
-let propertiesUI,shapes,artboardUI,imageSize,colorTransaction=null;
+let propertiesUI,shapes,imageCorners,artboardUI,imageSize,pen,eyedropper,gradientUI,colorTransaction=null;
 let savedColors = null, selectionAnchor=null,viewMotion,layerMenu,panels,toolGroups,preferencesUI;
 let typeEditor, transformUI, snapping, fonts, brushCursor, rulers,selections, numericTransaction=null, documentOpen=true, transformSelected=true;
-const toolShortcuts={w:'objectSelect',v:'move',m:'select',c:'crop',g:'gradient',b:'brush',e:'eraser',t:'text',u:'rect',o:'ellipse',i:'eyedropper',h:'hand'};
+const toolShortcuts={p:'penInterpolate',w:'objectSelect',v:'move',m:'select',c:'crop',g:'gradient',b:'brush',e:'eraser',t:'text',u:'rect',o:'ellipse',i:'eyedropper',h:'hand'};
 let shortcutPress=null,pendingShortcutRestore=null;
 const editSurface = () => editTarget === 'mask' && active().mask ? active().mask : active();
 function setTarget(target) {
@@ -64,6 +90,9 @@ function setTarget(target) {
   editTarget = target; colorSwatches();
 }
 function selectLayer(layer, target = 'image', multiple = false, range = false) {
+  gradientUI?.beforeSelection();
+  if(eyedropper?.sampling){eyedropper.cancel(true);if(document.querySelector('dialog[open]'))return;}
+  if(pen&&!pen.beforeSelection(layer))return;
   transformSelected=true;
   if (typeEditor?.editing && !typeEditor.owns(layer)) typeEditor.finish();
   if(range){const rows=[...$('layer-list').querySelectorAll('.layer-row')].map(row=>row.dataset.id),from=rows.indexOf(rows.includes(selectionAnchor)?selectionAnchor:project.activeId),to=rows.indexOf(layer.id);if(!multiple)selectedIds.clear();if(from>=0&&to>=0)rows.slice(Math.min(from,to),Math.max(from,to)+1).forEach(id=>selectedIds.add(id));else selectedIds.add(layer.id);}
@@ -71,37 +100,69 @@ function selectLayer(layer, target = 'image', multiple = false, range = false) {
   project.activeId = selectedIds.has(layer.id) ? layer.id : [...selectedIds].at(-1); setTarget(target); refresh(false); drawOverlay();
 }
 const viewport = $('viewport'), display = $('canvas'), overlay = $('overlay'),recentPreview=canvas(1,1);
-const toolNames = { move: '移动工具', select: '矩形选区工具',objectSelect:'对象选择工具',quickSelect:'快速选择工具',wand:'魔棒工具', crop: '裁剪工具', gradient: '渐变工具', brush: '画笔工具', eraser: '橡皮擦工具', text: '文字工具', artboard:'画板工具',triangle:'三角形工具',polygon:'多边形工具',line:'直线工具', rect: '矩形工具', ellipse: '椭圆工具', eyedropper: '吸管工具', hand: '抓手工具' };
+const toolNames = { penInterpolate:'内插点曲线',penControl:'控制点曲线',move: '移动工具', select: '矩形选区工具',objectSelect:'对象选择工具',quickSelect:'快速选择工具',wand:'魔棒工具', crop: '裁剪工具', gradient: '渐变工具', brush: '画笔工具', eraser: '橡皮擦工具', text: '文字工具', artboard:'画板工具',triangle:'三角形工具',polygon:'多边形工具',line:'直线工具', rect: '矩形工具', ellipse: '椭圆工具', eyedropper: '吸管工具', hand: '抓手工具' };
 const active = () => project.layers.find(layer => layer.id === project.activeId);
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 function setBusy(value) {
   busy = value; document.body.setAttribute('aria-busy', String(value));
-  document.querySelectorAll('.topbar,.optionsbar,main,.floating-panel').forEach(element => { element.inert = value; });
+  document.querySelectorAll('.topbar,.optionsbar,main,.floating-panel,#auxiliary-panel-dock').forEach(element => { element.inert = value; });
 }
 function toast(message) {
   $('toast').textContent = message; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 5500);
   $('status').textContent = message;
 }
-function setDirty(value) { dirty = value; updateTitle();api.setDirty(workspace?workspace.hasDirty():value); }
+function syncDocumentStatus(){if(project){project._revision=documentState.revision;project._documentId=documentState.id;document.body.dataset.sourceBackend=project.layers.some(l=>isPagedCanvas(l.canvas)||isPagedCanvas(l.mask?.canvas))?'paged':'canvas';}updateTitle();api.setDirty(workspace?workspace.hasDirty():documentState.dirty);}
+function setDirty(value) { documentState.setDirty(value);syncDocumentStatus(); }
 function updateTitle() {
   $('document-name').textContent = name; $('tab-name').textContent = name;
-  $('dirty-dot').hidden = !dirty;
-  document.title = (dirty ? '● ' : '') + name + ' — Compositor 中文版';
+  $('dirty-dot').hidden = !documentState.dirty;
+  document.title = (documentState.dirty ? '● ' : '') + name + ' — Compositor 中文版';
   workspace?.capture();workspace?.render();
 }
 function snapshot() {
-  return serialize(project,true);
+  return documentState.rememberSnapshot(serialize(project,true));
 }
-function checkpoint() { if(colorTransaction){if(!colorTransaction.pushed){history.push(colorTransaction.before);colorTransaction.pushed=true;}return;} if(numericTransaction){if(!numericTransaction.pushed){history.push(numericTransaction.before);numericTransaction.pushed=true;}return;} history.push(snapshot()); }
+function checkpoint() { if(colorTransaction){colorTransaction.edit.checkpoint();return;} if(numericTransaction){numericTransaction.edit.checkpoint();return;} history.push(snapshot()); }
+function beginHistoryPreview(){
+  const owner=documentState,ownerHistory=history,valid=()=>documentState===owner&&history===ownerHistory;
+  const restore=async before=>{const restored=await deserialize(before);if(valid()){viewMotion?.release(project);project=restored;}else viewMotion?.release(restored);};
+  const edit=createHistoryTransaction({capture:snapshot,history:ownerHistory,documentState:owner,valid,restore});
+  return transactions.track(edit,{owner,before:edit.before,history:ownerHistory});
+}
+function beginDeferred(options){
+  const owner=documentState,ownerHistory=history;
+  return transactions.track(createDeferredTransaction({read:snapshot,commit:()=>changed(),...options,history:ownerHistory,valid:()=>documentState===owner&&history===ownerHistory&&(options.valid?.()??true),restoreState:before=>{if(owner.restoreSnapshot(before))syncDocumentStatus();}}),{owner,before:options.before,history:ownerHistory});
+}
+function beginPixelEdit({before=snapshot(),mask=editTarget==='mask',expand=mask,rasterRect}={}){
+  const layer=active(),target=mask?layer.mask:layer;
+  const owner=project._owner||project;
+  return createPixelEdit({before,target,transaction:beginDeferred,invalidate:invalidateAppearance,retain:retainPixelCanvas,assigned:()=>bindRasterOwner(documentState,project,[selection?.canvas]),retire:surface=>releaseFilterSource(owner,surface),capture:surface=>captureHistoryPixels(surface,pixelRevision(surface)),valid:()=>project.layers.includes(layer)&&(mask?layer.mask:layer)===target&&!isLocked(project,layer),release:surface=>{releaseFilterSource(owner,surface);returnSurface(surface,project);},prepare:draft=>{
+    if(expand)expandMask(project,{mask:draft},capacity);
+    else if(rasterRect)expandRasterRect(draft,rasterRect,capacity);
+    if(draft.canvas===target.canvas){const surface=clonePixelCanvas(target.canvas);try{inheritHistoryPixels(surface,target.canvas,pixelRevision(surface));draft.canvas=surface;}catch(error){returnSurface(surface,project);throw error;}}
+    return draft;
+  }});
+}
+function commitPixelEdit(draw,options={}){
+  const edit=beginPixelEdit(options);
+  try{const layer=editSurface(),ctx=layer.canvas.getContext('2d');ctx.save();try{draw(ctx,layer);}finally{ctx.restore();}invalidatePixels(layer,options.region?.(layer));return edit.finish(false,()=>changed(options.message));}
+  catch(error){if(edit.status==='active')edit.finish(true);throw error;}
+  finally{render();refresh();}
+}
+async function endHistoryPreview(transaction,cancel){
+  if(!transaction)return {changed:false,restored:false};
+  setBusy(true);try{const result=await transaction.edit.finish(cancel);syncDocumentStatus();if(result.restored||result.changed){render();refresh();}return result;}finally{setBusy(false);}
+}
 function changed(message) {
   if(!typeEditor?.editing&&!colorTransaction&&!numericTransaction)rememberDefaults(active());
   if (!selectedIds.has(project.activeId)) { selectedIds.clear(); selectedIds.add(project.activeId); }
-  setDirty(true); render(); refresh(); if (message) $('status').textContent = message;
+  setDirty(true); render(); refresh(!numericTransaction); if (message) $('status').textContent = message;
 }
 function capacity() { /* Resource availability is checked by the allocating operation. */ }
 function newProject(width, height, background, title, resolution = 72, register=true,colorMode='RGB',profile,artboard=false) {
   if(register)workspace?.beginNew();
+  documentState=createDocumentState();
   documentOpen=true;document.body.classList.remove('no-document');
   const layer=artboard?{...groupLayer('画板 1'),artboard:{width,height,background}}:register?{...baseLayer('纯色背景','fill'),width,height,fill:{kind:'solid',color:background==='transparent'?'#ffffff':background,color2:'#ffffff',angle:0,scale:100,pattern:'checker',alpha:background==='transparent'?0:1},fillOpacity:1}:rasterLayer('背景',width,height,background);
   project = { width, height, resolution, colorSpace: 'sRGB',colorMode,...(profile?{colorProfile:profile}:{}), layers: [layer], activeId: layer.id };
@@ -117,7 +178,7 @@ function resizeCanvas() {
   $('dimensions').textContent = project.width + ' × ' + project.height + ' px · ' + Math.round(project.resolution) + ' ppi · '+(project.colorMode||'RGB');
   $('tab-size').textContent = project.width + ' × ' + project.height;
 }
-function decorateView() {drawRulers(project,zoom,pan);rulers?.update();brushCursor?.update();drawOverlay();typeEditor?.update();artboardUI?.update();shapes?.update();}
+function decorateView() {drawRulers(project,zoom,pan);rulers?.update();brushCursor?.update();drawOverlay();typeEditor?.update();artboardUI?.update();shapes?.update();imageCorners?.update();}
 function applyView(interactive=false) {
   $('canvas-wrap').style.transform = 'translate(' + pan.x + 'px,' + pan.y + 'px) scale(' + zoom + ')';
   $('zoom-value').textContent = Math.round(zoom * 100) + '%';
@@ -134,11 +195,11 @@ function setZoom(value, center = { x: viewport.clientWidth / 2, y: viewport.clie
   pan = { x: center.x - (center.x - pan.x) * factor, y: center.y - (center.y - pan.y) * factor };
   zoom = next; applyView(interactive);
 }
-function render(override,matchDisplay=true) { const renderProject=override||project;if(!documentOpen||workspace?.isHome())return;rulers?.update();const view={scale:zoom,pixelRatio:devicePixelRatio,pan,width:viewport.clientWidth,height:viewport.clientHeight,matchDisplay,editingId:typeEditor?.editing?active().id:undefined};if(viewMotion&&(renderProject.layers.some(hasFilters)||active()?.type==='adjustment'&&$('fill-dialog')?.open)){viewMotion.renderAsync(renderProject,view);drawOverlay();return;}const region=viewMotion?.renderDrag(renderProject,view)||renderPreview(display,renderProject,undefined,true,view);viewMotion?.rendered(project,region,override);drawOverlay();typeEditor?.update(); }
+function render(override,matchDisplay=true) { const renderProject=override||project;if(!documentOpen||workspace?.isHome())return;eyedropper?.invalidate(renderProject);rulers?.update();const view={documentId:workspace?.current(),revision:documentState.revision,scale:zoom,pixelRatio:devicePixelRatio,pan,width:viewport.clientWidth,height:viewport.clientHeight,matchDisplay,editingId:typeEditor?.editing?active().id:undefined};if(viewMotion&&(renderProject.layers.some(hasFilters)||active()?.type==='adjustment'&&$('fill-dialog')?.open)){viewMotion.renderAsync(renderProject,view);drawOverlay();return;}const region=viewMotion?.renderDrag(renderProject,view)||renderPreview(display,renderProject,undefined,true,view);viewMotion?.rendered(project,region,override);drawOverlay();typeEditor?.update(); }
 function drawOverlay() {
   const ctx = overlay.getContext('2d');ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,overlay.width,overlay.height);ctx.scale(overlay.width/project.width,overlay.height/project.height);
   const layer = active();
-  transformUI?.update();shapes?.update();artboardUI?.update();
+  eyedropper?.update();transformUI?.update();shapes?.update();imageCorners?.update();artboardUI?.update();pen?.update();gradientUI?.update();
   if (gesture?.kind !== 'move') snapping?.clear();
   const rect = cropRect || selection;
   if (rect) {
@@ -152,9 +213,13 @@ function drawOverlay() {
   $('selection-size').textContent = rect ? rect.width + ' × ' + rect.height : '';
 }
 function setTool(next) {
+  gradientUI?.beforeTool();
+  const sampling=eyedropper?.sampling;eyedropper?.beforeTool();if(sampling&&document.querySelector('dialog[open]'))return;
+  if(pen&&!pen.beforeTool(next))return;
+  if(next!==tool&&typeEditor?.editing)typeEditor.finish();
+  if(!transactions.canLeave())return;
   if(next==='artboard'){const current=active(),board=current?.artboard?current:current&&ancestors(project,current).find(l=>l.artboard);if(board)selectLayer(board);}
   if(['move','text'].includes(next))transformSelected=true;
-  if (next !== tool && typeEditor?.editing) typeEditor.finish();
   if (next !== 'crop') cropRect = null;
   tool = next;toolGroups?.update(next);brushCursor?.update(); $('tool-name').textContent = toolNames[tool];
   selections?.update(tool);
@@ -162,11 +227,11 @@ function setTool(next) {
   $('type-options').hidden = tool !== 'text';
   if (tool === 'text' && active().type !== 'text') $('type-color').value = lastTextColor();
   const paint = ['brush', 'eraser', ...shapeKinds, 'gradient'].includes(tool);
-  $('tool-color-label').hidden = !paint; $('brush-size').closest('label').hidden = !['brush', 'eraser'].includes(tool);
+  $('tool-color-label').hidden = !paint&&tool!=='eyedropper'; $('brush-size').closest('label').hidden = !['brush', 'eraser'].includes(tool);
   $('brush-hardness').closest('label').hidden = !['brush', 'eraser'].includes(tool); $('brush-opacity').closest('label').hidden = !paint;
   $('gradient-color-option').hidden = tool !== 'gradient';
   document.querySelectorAll('[data-tool]').forEach(button => { button.classList.toggle('selected', button.dataset.tool === tool); button.setAttribute('aria-pressed', String(button.dataset.tool === tool)); });
-  viewport.style.cursor = ['move', 'hand', 'text'].includes(tool) ? { move: 'default', hand: 'grab', text: 'text' }[tool] : 'crosshair';
+  viewport.style.cursor = ['move', 'hand', 'text','penInterpolate','penControl'].includes(tool) ? { move: 'default', hand: 'grab', text: 'text',penInterpolate:'default',penControl:'default' }[tool] : 'crosshair';
   $('property-hint').textContent = ['brush', 'eraser'].includes(tool) ? '在选中的可见像素图层上绘画。文字请新建图层后绘画。' : tool === 'move' ? '拖动图层移动；拖动手柄自由缩放；Shift 等比。Alt 拖动复制 / 手柄中心缩放；Ctrl 暂停吸附；Esc 取消。' : tool === 'text' ? '单击创建点文字，拖出框创建段落文字；单击已有文字继续编辑。Ctrl+Enter 完成，Esc 取消。' : '选择图层后，可在这里修改它的属性。';
   drawOverlay();
 }
@@ -195,13 +260,13 @@ function thumbnail(item, mask = false) {
   if (source.canvas) {
     thumb.width = 74; thumb.height = 60; const ctx = thumb.getContext('2d');
     const ratio = Math.min(74 / source.canvas.width, 60 / source.canvas.height), ox = (74 - source.canvas.width * ratio) / 2, oy = (60 - source.canvas.height * ratio) / 2;
-    ctx.drawImage(source.canvas, ox, oy, source.canvas.width * ratio, source.canvas.height * ratio);
+    drawRaster(ctx,source.canvas, ox, oy, source.canvas.width * ratio, source.canvas.height * ratio);
     const data = ctx.getImageData(0, 0, 74, 60).data; let left = 74, top = 60, right = -1, bottom = -1;
     for (let y = 0; y < 60; y++) for (let x = 0; x < 74; x++) { const i = (y * 74 + x) * 4; if (data[i + 3] && (!mask || data[i] > 1)) { left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y); } }
     if (right >= left) {
       const sx = Math.max(0, (left - ox - 1) / ratio), sy = Math.max(0, (top - oy - 1) / ratio), sw = Math.min(source.canvas.width - sx, (right - left + 3) / ratio), sh = Math.min(source.canvas.height - sy, (bottom - top + 3) / ratio), scale = Math.min(70 / sw, 56 / sh);
       ctx.clearRect(0, 0, 74, 60); if (mask) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 74, 60); }
-      ctx.drawImage(source.canvas, sx, sy, sw, sh, (74 - sw * scale) / 2, (60 - sh * scale) / 2, sw * scale, sh * scale);
+      drawRaster(ctx,source.canvas, sx, sy, sw, sh, (74 - sw * scale) / 2, (60 - sh * scale) / 2, sw * scale, sh * scale);
     }
   }
   else if (item.type === 'text') thumb.textContent = 'T'; else thumb.append(icon(item.collapsed ? 'folder' : 'folder-open'));
@@ -228,7 +293,7 @@ function refresh(rebuild = true) {
   if (['group','adjustment'].includes(layer.type) && editTarget !== 'mask') ['layer-x', 'layer-y', 'layer-scale', 'layer-scale-y','layer-rotation'].forEach(id => $(id).disabled = true);
   if (layer.type === 'text') { if (![...$('font').options].some(o => o.value === layer.font)) $('font').add(new Option(layer.font,layer.font)); $('font').value = layer.font; $('font-size').value = layer.fontSize; $('text-color').value = layer.color; $('bold').classList.toggle('active', layer.bold); $('text-leading').value = layer.lineHeight || 1.35; $('text-spacing').value = layer.letterSpacing || 0; }
   fonts?.update(); if(layer.type==='text'){ $('font-style').value=`${layer.bold?700:layer.fontWeight||400}:${!!layer.italic}`;$('italic').classList.toggle('active',!!layer.italic);$('underline').classList.toggle('active',!!layer.underline);document.querySelectorAll('[data-align]').forEach(b=>b.classList.toggle('active',b.dataset.align===(layer.align||'left')));}
-  typeEditor?.update();propertiesUI?.update();shapes?.update();artboardUI?.update();
+  typeEditor?.update();propertiesUI?.update();shapes?.update();imageCorners?.update();artboardUI?.update();
   $('mask-empty').hidden = !!layer.mask; $('mask-controls').hidden = !layer.mask;
   $('mask-state').textContent = layer.mask ? (layer.mask.enabled ? '已启用' : '已停用') : '未添加';
   if (layer.mask) { $('mask-density').value = layer.mask.density * 100; $('mask-density-value').textContent = Math.round(layer.mask.density * 100) + '%'; $('mask-feather').value = layer.mask.feather; $('mask-toggle').textContent = layer.mask.enabled ? '停用' : '启用'; $('mask-link').textContent = layer.mask.linked ? '取消链接' : '链接'; $('mask-density').disabled = $('mask-feather').disabled = locked; }
@@ -276,40 +341,43 @@ function refresh(rebuild = true) {
 }
 async function result(promise) { const response = await promise; if (!response.ok) throw new Error(response.error); return response.value; }
 async function save(saveAs = false) {
-  const output = await result(api.saveProject(serialize(project), saveAs));
+  const savedState=documentState,token=savedState.beginSave();
+  try {
+  const output = await result(api.saveProject(await serializeForSave(project), saveAs));
   if (!output) return false;
-  name = output.name;path=output.path;setDirty(false);workspace?.remember(path);toast('项目已保存：' + output.path); return true;
+  if(savedState!==documentState||!savedState.completeSave(token))return false;
+  name = output.name;path=output.path;updateTitle();api.setDirty(workspace?workspace.hasDirty():documentState.dirty);workspace?.remember(path);toast('项目已保存：' + output.path); return true;
+  } finally { savedState.cancelSave(token); }
 }
 async function mayReplace() {
-  if (!dirty) return true;
+  if (!documentState.dirty) return true;
   const dialog = $('confirm-dialog'); dialog.returnValue = 'cancel'; dialog.showModal();
   const choice = await new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
   return choice === 'discard' || (choice === 'save' && await save());
 }
 async function importImages(images) {
   if (!images.length) return;
-  const incoming = []; let pixels = 0;
+  const incoming = [];
+  try{
   for (const image of images) {
-    const decoded = await decodeImage(image.data);
     const current=active(),board=current.artboard?current:ancestors(project,current).find(l=>l.artboard),area=board?{x:board.x,y:board.y,...board.artboard}:{x:0,y:0,width:project.width,height:project.height};
-    const ratio = Math.min(1, area.width / decoded.width, area.height / decoded.height);
-    const width = Math.max(1, Math.round(decoded.width * ratio)), height = Math.max(1, Math.round(decoded.height * ratio));
-    pixels += width * height;
-    capacity(pixels, 1, images.length);
-    const layer = applyDefaults(rasterLayer(image.name.slice(0, 200), width, height));
-    layer.canvas.getContext('2d').drawImage(decoded, 0, 0, width, height);
+    const pixels=await importRasterPixels(image.url||image.data,decodeImage,{fit:area,pixelCount:image.pixelCount}),width=pixels.width,height=pixels.height;
+    const layer = applyDefaults({...baseLayer(image.name.slice(0,200)),canvas:pixels});
     layer.x=area.x+Math.round((area.width-width)/2);layer.y=area.y+Math.round((area.height-height)/2);layer.parentId=current.type==='group'?current.id:current.parentId||board?.id||null;
     incoming.push(layer);
   }
   checkpoint(); project.layers.push(...incoming);canonicalize(project); project.activeId = incoming.at(-1).id;
   $('canvas-tip').hidden = true; setTool('move'); changed('已导入 ' + incoming.length + ' 张图片');
+  }catch(error){for(const layer of incoming)if(!project.layers.includes(layer))returnSurface(layer.canvas,project);throw error;}
+  finally{await Promise.all(images.filter(image=>image.token).map(image=>api.releaseImportedImage(image.token)));}
 }
 async function travel(undo) {
   const source = undo ? history.undoStack : history.redoStack, destination = undo ? history.redoStack : history.undoStack;
   if (!source.length) return;
-  const restored = await deserialize(source.at(-1));
+  const targetSnapshot=source.at(-1),restored = await deserialize(targetSnapshot);
   const resized = restored.width !== project.width || restored.height !== project.height;
   destination.push(snapshot()); source.pop();viewMotion?.release(project);project = restored;history.trim(); selectedIds.clear(); selectedIds.add(project.activeId); setTarget('image'); selection = cropRect = null; resizeCanvas(); if (resized) fit(); changed(undo ? '已撤销' : '已重做');
+  if(documentState.restoreSnapshot(targetSnapshot))syncDocumentStatus();
 }
 function editable() {
   if(!documentOpen)return false; if (isLocked(project, active())) { toast('当前图层已锁定，请先解锁。'); return false; } return true; }
@@ -340,7 +408,7 @@ function previewAdjustment() {
   if (!adjustment) return Promise.resolve(false);const s=adjustment,settings=adjustmentSettings(),key=JSON.stringify(settings);if(s.key===key&&s.pending)return s.pending;s.key=key;const serial=++s.serial;
   adjustmentKeys.forEach(k => $('adjust-' + k).nextElementSibling.textContent = $('adjust-' + k).value + (k === 'hue' ? '°' : k === 'blur' ? ' px' : '%'));
   const valid=()=>adjustment===s&&project===s.project&&s.serial===serial&&JSON.stringify(adjustmentSettings())===key,apply=$('adjust-form').querySelector('button[type=submit]');apply.disabled=true;$('adjust-dialog').setAttribute('aria-busy','true');
-  s.pending=viewMotion.adjustRaster(s.project,s.layer,s.original,s.selection,settings,valid).then(result=>{if(!result)return false;try{if(!valid())return false;const output=s.output||(s.output=canvas(s.original.width,s.original.height)),ctx=output.getContext('2d');ctx.clearRect(0,0,output.width,output.height);ctx.drawImage(result.bitmap,0,0);s.layer.canvas=output;invalidatePixels(s.layer);render();return true;}finally{result.bitmap.close();}}).catch(error=>{if(valid())toast('调整预览生成失败：'+error.message);return false;}).finally(()=>{if(valid()){apply.disabled=false;$('adjust-dialog').setAttribute('aria-busy','false');}});return s.pending;
+  s.pending=viewMotion.adjustRaster(s.project,s.layer,s.original,s.selection,settings,valid).then(result=>{if(!result)return false;try{if(!valid())return false;const output=s.output||(s.output=createPixelCanvas(s.original.width,s.original.height)),ctx=output.getContext('2d');ctx.clearRect(0,0,output.width,output.height);ctx.drawImage(result.bitmap,0,0);s.layer.canvas=output;invalidatePixels(s.layer);render();return true;}finally{result.bitmap.close();}}).catch(error=>{if(valid())toast('调整预览生成失败：'+error.message);return false;}).finally(()=>{if(valid()){apply.disabled=false;$('adjust-dialog').setAttribute('aria-busy','false');}});return s.pending;
 }
 function openAdjustment() {
   if (editTarget === 'mask') { toast('蒙版请使用反相、浓度和羽化控件。'); return; }
@@ -373,9 +441,19 @@ async function mergeLayers(visible) {
 async function command(action,file=null) {
   if (action === 'selectAll' && document.activeElement?.matches('input,textarea')) { document.activeElement.select(); return; }
   if (typeEditor?.editing && ['undo','redo'].includes(action) && document.activeElement?.matches('input,textarea')) { document.execCommand(action); return; }
+  if(['closeDocument','close'].includes(action)&&!busy&&!document.querySelector('dialog[open]')){
+    if(gesture)finishGesture({type:'pointercancel',pointerId:gesture.pointerId});
+    gradientUI?.cancel();if(pen?.drawing||pen?.dragging)pen.cancel();
+    await numericScrubber.cancel();if(typeEditor?.editing)typeEditor.finish(false);
+    try{await transactions.cancelAll(documentState);}catch(error){toast(error.message);return;}
+  }
   if (busy || gesture || document.querySelector('dialog[open]')) return;
+  if(eyedropper?.sampling){eyedropper.cancel(true);if(document.querySelector('dialog[open]'))return;}
+  if(gradientUI?.beforeCommand(action))return;
+  if(pen?.beforeCommand(action))return;
   if((!documentOpen||workspace?.isHome())&&!['new','open','close','help','resetPanels','preferences'].includes(action)&&!action.startsWith('panel'))return;
   if (typeEditor?.editing) typeEditor.finish();
+  if(!transactions.canLeave()){recoveryUI?.show();return;}
   // Commit a pending text change before a menu accelerator operates on it.
   if (document.activeElement?.matches('input,textarea,select')) document.activeElement.blur();
   setBusy(true);
@@ -386,7 +464,7 @@ async function command(action,file=null) {
     if(action==='editText'){if(active().type==='text')typeEditor.begin(active());return;}
     if(action==='resetPanels'){panels.reset();return;}
     if(action==='preferences'){preferencesUI.open();return;}
-    const hadBoards=project.layers.some(l=>l.artboard);if(advancedCommand(action,{project,checkpoint,changed,toast,capacity,selected:selectedIds,target:editTarget,setTarget,selection})){if(hadBoards&&['deleteLayer','duplicate'].includes(action)){artboardUI.normalize();resizeCanvas();refresh();render();}return;}
+    const hadBoards=project.layers.some(l=>l.artboard);if(advancedActions.includes(action)){const edit=beginHistoryPreview(),selectedBefore=[...selectedIds],targetBefore=editTarget;let completing=false;try{advancedCommand(action,{project,checkpoint:()=>edit.checkpoint(),changed,toast,capacity,selected:selectedIds,target:editTarget,setTarget,selection});if(hadBoards&&['deleteLayer','duplicate'].includes(action)){artboardUI.normalize();resizeCanvas();refresh();render();}completing=true;await edit.finish();}catch(error){if(!completing){await edit.finish(true);selectedIds.clear();selectedBefore.forEach(id=>selectedIds.add(id));setTarget(targetBefore);syncDocumentStatus();resizeCanvas();render();refresh();}throw error;}return;}
     if (action.startsWith('panel')) { panels.show(action.slice(5).toLowerCase()); return; }
     if (action === 'toggleSnap') { snapping.toggle(); return; }
     if(rulers?.command(action))return;
@@ -401,10 +479,10 @@ async function command(action,file=null) {
         const dialog = $('psd-warning-dialog'); $('psd-warning-text').textContent = opened.warnings.join('\n'); dialog.querySelector('[data-psd-choice="flatten"]').disabled = !opened.preview; dialog.returnValue = 'cancel'; dialog.showModal();
         const choice = await new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true })); if (choice === 'cancel') return; if (choice === 'flatten') opened.project = opened.preview;
       }
-      if(opened.project.colorMode==='CMYK')await initColorProfile(opened.project.colorProfile.data);
-      const loaded = await deserialize(opened.project);workspace.beginNew();documentOpen=true;document.body.classList.remove('no-document');project = loaded; name = opened.name; selection = cropRect = null;path=opened.source==='psd'?null:opened.path;sourcePath=opened.path;history=new History();transformSelected=true;
+      if(opened.project.colorMode==='CMYK')await initColorProfile(opened.project.colorProfile.data,opened.project);
+      const loaded = await deserialize(opened.project);workspace.beginNew();documentState=createDocumentState(opened.source==='psd');documentOpen=true;document.body.classList.remove('no-document');project = loaded; name = opened.name; selection = cropRect = null;path=opened.source==='psd'?null:opened.path;sourcePath=opened.path;history=new History();transformSelected=true;
       selectedIds.clear(); selectedIds.add(project.activeId); setTarget('image');
-      api.commitDocument({kind:'activate',path});resizeCanvas();dirty=opened.source==='psd';fit();refresh();workspace.add();setDirty(dirty);await viewMotion.prepare(project);viewMotion.draw();workspace.remember(opened.path);$('canvas-tip').hidden = true;toast(opened.source === 'psd' ? 'PSD 已打开' + (opened.warnings.length ? '：' + opened.warnings.join('；') : '') : '项目已打开');
+      api.commitDocument({kind:'activate',path});resizeCanvas();fit();refresh();workspace.add();setDirty(documentState.dirty);await viewMotion.prepare(project);viewMotion.draw();workspace.remember(opened.path);$('canvas-tip').hidden = true;toast(opened.source === 'psd' ? 'PSD 已打开' + (opened.warnings.length ? '：' + opened.warnings.join('；') : '') : '项目已打开');
     } else if (action === 'save' || action === 'saveAs') await save(action === 'saveAs');
     else if (action === 'import') await importImages(await result(api.importImages()));
     else if (action === 'export') {const boards=project.layers.filter(l=>l.artboard);$('export-scope-label').hidden=!boards.length;$('export-artboard').replaceChildren(...boards.map(l=>new Option(l.name,l.id)));const owner=active().artboard?active():ancestors(project,active()).find(l=>l.artboard);if(owner)$('export-artboard').value=owner.id;$('export-dialog').showModal();}
@@ -424,11 +502,11 @@ async function command(action,file=null) {
       replaceSize(cropProject(project, rect), '已裁剪画布，画布外的图层像素保留');
     } else if (action === 'fillSelection' || action === 'clearSelection') {
       if (!pixelEditable()) return;
-      checkpoint(); if (editTarget === 'mask') expandMask(project, active(), capacity);else if(action==='fillSelection')expandRasterRect(active(),selection||{x:0,y:0,width:project.width,height:project.height},capacity);
-      const layer = editSurface(), ctx = layer.canvas.getContext('2d'); ctx.save(); clipSelection(ctx, layer, selection);
+      const rect=selection?{x:selection.x||0,y:selection.y||0,width:selection.width??selection.canvas?.width,height:selection.height??selection.canvas?.height}:{x:0,y:0,width:project.width,height:project.height};
+      commitPixelEdit((ctx,layer)=>{clipSelection(ctx,layer,selection);
       if (action === 'clearSelection' && editTarget !== 'mask') ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
       else { ctx.globalAlpha = Number($('brush-opacity').value) / 100; ctx.fillStyle = editTarget === 'mask' ? action === 'clearSelection' ? '#000000' : grayColor($('color').value) : $('color').value; ctx.fillRect(0, 0, layer.canvas.width, layer.canvas.height); }
-      ctx.restore(); invalidatePixels(layer,pixelEditRegion(layer)); changed(action === 'clearSelection' ? '已清除像素' : '已使用前景色填充');
+      },{rasterRect:editTarget!=='mask'&&action==='fillSelection'?rect:undefined,region:pixelEditRegion,message:action==='clearSelection'?'已清除像素':'已使用前景色填充'});
     } else if (action === 'mergeDown' || action === 'mergeVisible') await mergeLayers(action === 'mergeVisible');
     else if (action === 'rasterize') {
       if (!editable() || !['text','fill','shape'].includes(active().type)) return;
@@ -444,8 +522,8 @@ async function command(action,file=null) {
     } else if (action === 'undo' || action === 'redo') await travel(action === 'undo');
     else if (action === 'fit') fit(true);
     else if (action === 'actual') setZoom(1);
-    else if (action === 'closeDocument') { if(await mayReplace()){dirty=false;workspace.remove();setDirty(documentOpen?dirty:false);} }
-    else if (action === 'close') {const original=workspace.current();for(const doc of [...workspace.documents]){workspace.activate(doc.id,true);if(!await mayReplace()){if(original)workspace.activate(original,true);return;}dirty=false;workspace.capture();}api.setDirty(false);api.close();}
+    else if (action === 'closeDocument') { if(await mayReplace()){documentState.setDirty(false);workspace.remove();setDirty(documentOpen?documentState.dirty:false);} }
+    else if (action === 'close') {const original=workspace.current();for(const doc of [...workspace.documents]){workspace.activate(doc.id,true);if(!await mayReplace()){if(original)workspace.activate(original,true);return;}documentState.setDirty(false);workspace.capture();}api.setDirty(false);api.close();}
     else if (action === 'addLayer') {
       capacity(project.width, project.height); checkpoint();
       const layer = applyDefaults(rasterLayer('图层 ' + (project.layers.length + 1), project.width, project.height));
@@ -456,7 +534,7 @@ async function command(action,file=null) {
 }
 api.onCommand(command);
 document.querySelectorAll('[data-command]').forEach(button => button.onclick = () => command(button.dataset.command));
-document.querySelectorAll('[data-tool]').forEach(button => button.onclick = () => { if (documentOpen&&!workspace?.isHome()&&!busy && !gesture) setTool(button.dataset.tool); });
+document.querySelectorAll('[data-tool]').forEach(button => button.onclick = () => { if (documentOpen&&!workspace?.isHome()&&!busy && !gesture) setTool(pen?.resolveTool(button.dataset.tool)??button.dataset.tool); });
 document.querySelectorAll('[data-dismiss]').forEach(button => button.onclick = () => button.closest('dialog').close());
 document.querySelectorAll('[data-choice]').forEach(button => button.onclick = () => $('confirm-dialog').close(button.dataset.choice));
 let newProfile;
@@ -500,11 +578,21 @@ $('adjust-form').onsubmit = async event => {
   layer.canvas = original; layer.data = data;layer._bounds=s.bounds;checkpoint();layer.canvas=output;inheritHistoryPixels(output,original);invalidatePixels(layer,pixelEditRegion(layer,s.selection));
   adjustment = null; $('adjust-dialog').close(); changed('已应用图像调整');
 };
+let pngExportTask;
+$('export-dialog').addEventListener('close',()=>pngExportTask?.cancel());
 $('export-form').onsubmit = async event => {
   event.preventDefault(); if (busy) return; setBusy(true);
   try {
     const format = $('export-format').value;
     let saved;const scope=$('export-scope-label').hidden?'document':$('export-scope').value,boards=project.layers.filter(l=>l.artboard),selected=boards.find(l=>l.id===$('export-artboard').value),outputProject=scope==='current'&&selected?artboardUI.exportProject(selected):project;
+    let exportCancelled=false;pngExportTask={cancel(){exportCancelled=true;if(pngExportTask.project)viewMotion.cancelExport(pngExportTask.project);}};
+    const streamPNG=async(p,batchId,label)=>{if(exportCancelled)throw new Error('导出已取消');const response=await api.beginPNGExport({width:p.width,height:p.height,batchId,name:label});if(!response.ok)throw new Error(response.error);if(!response.value)return null;const sink=createPNGExportSink(api,response.value);pngExportTask.project=p;try{const rendered=await viewMotion.exportPNG(p,{sink,resolution:project.resolution,progress:value=>$('status').textContent='正在导出 PNG：'+Math.round(value)+'%'},()=>!exportCancelled);if(!rendered?.streamed||exportCancelled)throw new Error('导出已取消');return await sink.close();}catch(error){await sink.abort().catch(()=>{});throw error;}};
+    if(format==='png'&&api.capabilities.beginPNGExport){
+      try{if(scope==='all'){const batch=await api.beginPNGExportBatch();if(!batch.ok)throw new Error(batch.error);if(!batch.value)return;const files=[];try{for(const board of boards){const p=artboardUI.exportProject(board);try{files.push(await streamPNG(p,batch.value.batchId,board.name));}finally{viewMotion.release(p);}}saved=files;}finally{await api.endPNGExportBatch(batch.value);}}
+      else saved=await streamPNG(outputProject);
+      if(saved){$('export-dialog').close();toast(Array.isArray(saved)?'已导出 '+saved.length+' 个画板':'图片已导出：'+saved);}return;
+      }finally{if(outputProject!==project)viewMotion.release(outputProject);}
+    }
     const fullData=async p=>{await prepareFilterAssets(p);return composite(p,'#ffffff').toDataURL('image/'+format,Number($('export-quality').value)/100);};
     const pngData=async p=>{const rendered=await viewMotion.exportPNG(p);if(!rendered?.blob)throw new Error('导出已取消');return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(rendered.blob);});};
     if(scope==='all'&&format!=='psd'){const items=[];for(const board of boards){const p=artboardUI.exportProject(board);let data;try{data=format==='png'?await pngData(p):await fullData(p);}finally{viewMotion.release(p);}items.push({name:board.name,data});await new Promise(r=>setTimeout(r,0));}saved=await result(api.exportArtboards(items,format,project.resolution));}
@@ -512,7 +600,7 @@ $('export-form').onsubmit = async event => {
     else { try{const data=format==='png'?await pngData(outputProject):await fullData(outputProject);saved=await result(api.exportImage(data,format,project.resolution));}finally{if(outputProject!==project)viewMotion.release(outputProject);} }
     if (saved) { $('export-dialog').close(); toast(Array.isArray(saved)?'已导出 '+saved.length+' 个画板':'图片已导出：'+saved); }
   } catch (error) { toast(error.message); }
-  finally { setBusy(false); }
+  finally { pngExportTask=null;setBusy(false); }
 };
 function updateProperty(id, key, convert = x => x) {
   $(id).addEventListener('change', () => {
@@ -521,7 +609,7 @@ function updateProperty(id, key, convert = x => x) {
     const geometry = ['x', 'y', 'scale','scaleY', 'rotation'].includes(key), target = geometry ? editSurface() : active();
     if (geometry && active().type === 'group' && !active().artboard && editTarget !== 'mask') { refresh(); return; }
     if (value === undefined || value === target[key]) { refresh(); return; }
-    try { if (!typeEditor.owns(target)) checkpoint(); if(key==='font')delete target.psdFont; if (target.type === 'text' && ['font','fontSize','color','lineHeight','letterSpacing'].includes(key)) clearTextCache(target); if(target.artboard&&geometry){if(['x','y'].includes(key))artboardUI.position(target,{[key]:value});}else if (target === active() && geometry) transformLayer(target, { [key]: value }); else { target[key] = value; if (target === active().mask) invalidateAppearance(target); } changed(); }
+    try { if(target.artboard&&['x','y'].includes(key)){artboardUI.position(target,{[key]:value});return;} if (!typeEditor.owns(target)) checkpoint(); if(key==='font')delete target.psdFont; if (target.type === 'text' && ['font','fontSize','color','lineHeight','letterSpacing'].includes(key)) clearTextCache(target); if(target.artboard&&geometry){if(['x','y'].includes(key))artboardUI.position(target,{[key]:value});}else if (target === active() && geometry) transformLayer(target, { [key]: value }); else { target[key] = value; if (target === active().mask) invalidateAppearance(target); } changed(); }
     catch (error) { refresh(); toast(error.message); }
   });
 }
@@ -560,14 +648,14 @@ function point(event) {
 function paintStroke(g, p) {
   const current = p, previous = g.last || current;
   const ctx = g.stroke.getContext('2d');
-  ctx.save(); const origin=localPoint(g.layer,{x:0,y:0}); ctx.transform(...inverse(affine(g.layer)),origin.x,origin.y); ctx.strokeStyle = g.color; ctx.fillStyle = g.color; ctx.lineWidth = g.size;
+  ctx.save();try{const origin=localPoint(g.layer,{x:0,y:0}); ctx.transform(...inverse(affine(g.layer)),origin.x,origin.y); ctx.strokeStyle = g.color; ctx.fillStyle = g.color; ctx.lineWidth = g.size;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.beginPath(); ctx.moveTo(previous.x, previous.y); ctx.lineTo(current.x, current.y); ctx.stroke();
-  ctx.beginPath(); ctx.arc(current.x, current.y, ctx.lineWidth / 2, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  ctx.beginPath(); ctx.arc(current.x, current.y, ctx.lineWidth / 2, 0, Math.PI * 2); ctx.fill();}finally{ctx.restore();}
   const target = g.layer.canvas.getContext('2d');
-  target.clearRect(0, 0, g.layer.canvas.width, g.layer.canvas.height); target.drawImage(g.before, 0, 0);
-  target.save(); clipSelection(target, g.layer, selection); target.globalCompositeOperation = g.kind === 'eraser' && !g.mask ? 'destination-out' : 'source-over'; target.globalAlpha = g.opacity;
-  target.filter = `blur(${g.size / g.layer.scale * .15 * (1 - g.hardness / 100)}px)`; target.drawImage(g.stroke, 0, 0); target.restore();
+  drawHistoryPixels(g.layer.canvas,g.edit.baseline);
+  target.save();try{clipSelection(target, g.layer, selection); target.globalCompositeOperation = g.kind === 'eraser' && !g.mask ? 'destination-out' : 'source-over'; target.globalAlpha = g.opacity;
+  target.filter = `blur(${g.size / g.layer.scale * .15 * (1 - g.hardness / 100)}px)`; target.drawImage(g.stroke, 0, 0);}finally{target.restore();}
   const radius=g.size/2,blurPadding=g.size/g.layer.scale*.45*(1-g.hardness/100),left=Math.min(previous.x,current.x)-radius,top=Math.min(previous.y,current.y)-radius,right=Math.max(previous.x,current.x)+radius,bottom=Math.max(previous.y,current.y)+radius,corners=[[left,top],[right,top],[left,bottom],[right,bottom]].map(([x,y])=>localPoint(g.layer,{x,y})),x=Math.floor(Math.min(...corners.map(p=>p.x))-blurPadding-2),y=Math.floor(Math.min(...corners.map(p=>p.y))-blurPadding-2);
   invalidatePixels(g.layer,{x,y,width:Math.ceil(Math.max(...corners.map(p=>p.x))+blurPadding+2)-x,height:Math.ceil(Math.max(...corners.map(p=>p.y))+blurPadding+2)-y}); g.last = current; render();
 }
@@ -578,7 +666,7 @@ viewport.addEventListener('pointerdown', event => {
   if (tool === 'hand' || space || event.button === 1) {
     viewport.style.cursor='grabbing';brushCursor?.update();
     gesture = { kind: 'pan', startX: event.clientX, startY: event.clientY, pan: { ...pan } };
-  } else if(tool==='artboard'){const board=artboardUI.at(p);if(board){if(isLocked(project,board)||descendants(project,board.id).some(l=>isLocked(project,l))){toast('请先解锁画板及内容。');return;}selectLayer(board);gesture={kind:'artboardTransform',key:'move',copy:event.altKey,layer:board,start:p,original:{x:board.x,y:board.y,...board.artboard},originals:[board,...descendants(project,board.id)].map(layer=>({layer,x:layer.x,y:layer.y,mask:layer.mask&&{x:layer.mask.x,y:layer.mask.y}})),before:snapshot(),dirty,redo:[...history.redoStack],committed:false};}else gesture={kind:'artboardCreate',start:p,end:p};
+  } else if(tool==='artboard'){const board=artboardUI.at(p);if(board){if(isLocked(project,board)||descendants(project,board.id).some(l=>isLocked(project,l))){toast('请先解锁画板及内容。');return;}selectLayer(board);gesture=artboardUI.createGesture(board,'move',event.altKey,p);}else gesture={kind:'artboardCreate',start:p,end:p};
   } else {
     if (p.x < 0 || p.y < 0 || p.x >= project.width || p.y >= project.height) {transformSelected=false;drawOverlay();return;}
     transformSelected=true;
@@ -588,11 +676,6 @@ viewport.addEventListener('pointerdown', event => {
       if (found && !selectedIds.has(found.id) && !ancestors(project,found).some(a=>selectedIds.has(a.id))) selectLayer(found);
     }
     const layer = active();
-    if (tool === 'eyedropper') {
-      const pixel = display.getContext('2d').getImageData(Math.floor((p.x-Number(display.dataset.originX||0))*display.width/Number(display.dataset.worldWidth||project.width)), Math.floor((p.y-Number(display.dataset.originY||0))*display.height/Number(display.dataset.worldHeight||project.height)), 1, 1).data;
-      if (pixel[3]) {$('color').value = '#' + [...pixel].slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join('');rememberColor($('color').value,'color');} colorSwatches();
-      return;
-    }
     if (tool === 'text') {
       const found = [...project.layers].reverse().find(l => { if (l.type !== 'text' || !isVisible(project,l)) return false; const q = localPoint(l,p), b = bounds(l); return q.x>=0 && q.y>=0 && q.x<=b.width && q.y<=b.height; });
       if (found && !event.altKey) { typeEditor.begin(found); return; }
@@ -603,18 +686,14 @@ viewport.addEventListener('pointerdown', event => {
       gesture = { kind: tool, start: p, end: p,oldSelection:selection,mode:selections.mode(event) };
     } else if ([...shapeKinds, 'gradient'].includes(tool)) {
       try { if (editTarget !== 'mask') capacity(tool==='gradient'?project.width:0,tool==='gradient'?project.height:0); else if (!pixelEditable()) return; } catch (error) { toast(error.message); return; }
-      gesture = { kind: tool, start: p, end: p, color: editTarget === 'mask' ? grayColor($('color').value) : $('color').value, endColor: editTarget === 'mask' ? grayColor($('gradient-color').value) : $('gradient-color').value, mask: editTarget === 'mask', opacity: Number($('brush-opacity').value) / 100 };
+      gesture = { kind: tool, start: p, end: p,pointerId:event.pointerId, color: editTarget === 'mask' ? grayColor($('color').value) : $('color').value, endColor: editTarget === 'mask' ? grayColor($('gradient-color').value) : $('gradient-color').value, mask: editTarget === 'mask', opacity: Number($('brush-opacity').value) / 100 };
     } else {
       if (!editable()) return;
       if (!isVisible(project, layer)) { toast('请先显示当前图层。'); return; }
       if (tool === 'move') { try { gesture = snapping.begin(layer,p,editTarget === 'mask' && !layer.mask.linked&&!event.altKey,event.altKey); } catch(error) {toast(error.message);return;} }
       else if (tool === 'brush' || tool === 'eraser') {
         if (!pixelEditable()) return;
-        checkpoint(); try { if (editTarget === 'mask') expandMask(project, layer, capacity); } catch (error) { toast(error.message); return; }
-        const surface = editSurface();
-        const before = takeSurface(surface.canvas.width, surface.canvas.height); before.getContext('2d').drawImage(surface.canvas, 0, 0);
-        gesture = { kind: tool, layer: surface, mask: editTarget === 'mask', before, stroke: takeSurface(surface.canvas.width, surface.canvas.height), color: editTarget === 'mask' ? tool === 'eraser' ? '#ffffff' : grayColor($('color').value) : $('color').value, hardness: Number($('brush-hardness').value), opacity: Number($('brush-opacity').value) / 100, size: clamp(Number($('brush-size').value) || 20, 1, 500) };
-        paintStroke(gesture, p);
+        try{const edit=beginPixelEdit(),surface=editSurface();gesture={kind:tool,layer:surface,mask:editTarget==='mask',edit,pointerId:event.pointerId,color:editTarget==='mask'?tool==='eraser'?'#ffffff':grayColor($('color').value):$('color').value,hardness:Number($('brush-hardness').value),opacity:Number($('brush-opacity').value)/100,size:clamp(Number($('brush-size').value)||20,1,500)};gesture.stroke=createPixelCanvas(surface.canvas.width,surface.canvas.height);paintStroke(gesture,p);}catch(error){if(gesture?.edit)finishGesture({type:'pointercancel',pointerId:event.pointerId});toast(error.message);return;}
       }
     }
   }
@@ -636,13 +715,14 @@ viewport.addEventListener('pointermove', event => {
   const g = gesture, p = point(event);
   if (g.kind === 'pan') { pan = { x: g.pan.x + event.clientX - g.startX, y: g.pan.y + event.clientY - g.startY }; applyView(true); }
   else if(g.kind==='shapeRadius')shapes.move(g,p);
+  else if(g.kind==='imageRadius')imageCorners.move(g,p,event.altKey);
   else if(g.kind==='artboardTransform')artboardUI.move(g,p,event.shiftKey);
   else if(g.kind==='artboardCreate'){g.end=p;drawOverlay();artboardUI.preview(rectangle(g.start,g.end));}
   else if (g.kind === 'transform') { try { transformUI.move(g,p,event.shiftKey); } catch (error) { toast(error.message); } }
   else if(g.kind==='pixelSelect')selections.move(g,p);
   else if (g.kind === 'move') {
     try { snapping.move(g,p,event.ctrlKey); } catch(error) {toast(error.message);}
-  } else if (['brush', 'eraser'].includes(g.kind)) paintStroke(g, p);
+  } else if (['brush', 'eraser'].includes(g.kind)) {try{paintStroke(g,p);}catch(error){finishGesture({type:'pointercancel',pointerId:event.pointerId});toast(error.message);}}
   else {
     g.end = { x: clamp(p.x, 0, project.width), y: clamp(p.y, 0, project.height) };
   if (g.kind === 'textCreate') { drawOverlay(); const rect = rectangle(g.start,g.end), ctx = overlay.getContext('2d'); ctx.strokeStyle = '#6eacff'; ctx.lineWidth = 1/zoom; ctx.strokeRect(rect.x,rect.y,rect.width,rect.height); }
@@ -661,16 +741,19 @@ function finishGesture(event) {
   if (!gesture) return;
   const g = gesture; gesture = null;
   if (event && viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+  if(g.mask&&shapeKinds.includes(g.kind)){const valid=g.kind==='line'?Math.hypot(g.end.x-g.start.x,g.end.y-g.start.y)>=1:Math.abs(g.end.x-g.start.x)>=1&&Math.abs(g.end.y-g.start.y)>=1;if(event?.type!=='pointercancel'&&valid)try{commitPixelEdit((ctx,layer)=>{clipSelection(ctx,layer,selection);const origin=localPoint(layer,{x:0,y:0});ctx.transform(...inverse(affine(layer)),origin.x,origin.y);shapePath(ctx,g);},{mask:true,message:'已更新蒙版形状'});}catch(error){toast(error.message);}drawOverlay();return;}
+  if(['brush','eraser'].includes(g.kind)){try{g.edit.finish(event?.type==='pointercancel',()=>changed(g.mask?'已绘制蒙版':g.kind==='eraser'?'已擦除像素':'已绘制笔画'));}catch(error){toast(error.message);}finally{if(g.stroke)returnSurface(g.stroke,project);render();refresh();}return;}
+if(g.kind==='imageRadius'){imageCorners.finish(g,event?.type==='pointercancel');return;}
 if(g.kind==='shapeRadius'){shapes.finish(g,event?.type==='pointercancel');return;}
   if(g.kind==='artboardTransform'){artboardUI.finish(g,event?.type==='pointercancel');return;}
   if(g.kind==='artboardCreate'){const r=rectangle(g.start,g.end);if(event?.type!=='pointercancel'&&r.width>1&&r.height>1)try{artboardUI.add(r);}catch(e){toast(e.message);}drawOverlay();return;}
   if(shapeKinds.includes(g.kind)&&!g.mask){if(event?.type!=='pointercancel'&&Math.hypot(g.end.x-g.start.x,g.end.y-g.start.y)>1)shapes.create(g);else drawOverlay();return;}
-  if(g.kind==='move'&&g.committed&&g.originals.some(i=>i.layer.artboard)&&event?.type!=='pointercancel')try{artboardUI.normalize();}catch(e){snapping.cancel(g);toast(e.message);return;}
+  if(g.kind==='move'&&g.committed&&!g.maskOnly&&g.originals.some(i=>i.layer.artboard)&&event?.type!=='pointercancel')try{artboardUI.normalize();}catch(e){snapping.cancel(g);toast(e.message);return;}
   if(g.kind==='move'&&g.committed&&!g.maskOnly&&event?.type!=='pointercancel')for(const l of project.layers.filter(l=>selectedIds.has(l.id)&&!ancestors(project,l).some(a=>selectedIds.has(a.id))))try{artboardUI.adopt(l,point(event));}catch(e){toast(e.message);}
   if (g.kind === 'textCreate') { const rect = rectangle(g.start,g.end), paragraph = rect.width*zoom>5 && rect.height*zoom>5; try { typeEditor.create(paragraph ? rect : {...rect,x:g.start.x,y:g.start.y},paragraph); $('canvas-tip').hidden = true; } catch (error) { toast(error.message); } }
   else if(g.kind==='pixelSelect')selections.finish(g);
   else if(g.kind==='objectSelect'){selection=g.oldSelection;const rect=rectangle(g.start,g.end);if(rect.width>1&&rect.height>1){const found=hitLayer(project,{x:rect.x+rect.width/2,y:rect.y+rect.height/2});if(found?.type==='raster')selectLayer(found);const l=active(),points=[[rect.x,rect.y],[rect.x+rect.width,rect.y],[rect.x,rect.y+rect.height],[rect.x+rect.width,rect.y+rect.height]].map(([x,y])=>localPoint(l,{x,y})),x=Math.max(0,Math.floor(Math.min(...points.map(p=>p.x)))),y=Math.max(0,Math.floor(Math.min(...points.map(p=>p.y))));if(l.canvas)cutout.open({mode:'selection',selectionMode:g.mode,region:{x,y,width:Math.min(l.canvas.width-x,Math.ceil(Math.max(...points.map(p=>p.x)))-x),height:Math.min(l.canvas.height-y,Math.ceil(Math.max(...points.map(p=>p.y)))-y)},autoRun:true});}drawOverlay();}
-  else if (['transform','move'].includes(g.kind) && event?.type === 'pointercancel') (g.kind === 'move' ? snapping : transformUI).cancel(g);
+  else if (['transform','move'].includes(g.kind)) {try{(g.kind === 'move' ? snapping : transformUI).finish(g,event?.type==='pointercancel');}catch(error){toast(error.message);}}
   else if (g.kind === 'select' || g.kind === 'crop'||g.kind==='objectSelect') {
     const rect = rectangle(g.start, g.end);
     if (g.kind === 'crop') cropRect = rect.width && rect.height ? rect : null;
@@ -686,15 +769,17 @@ if(g.kind==='shapeRadius'){shapes.finish(g,event?.type==='pointercancel');return
       if (!g.mask) {layer.parentId=artboardUI.parentAt(g.start); project.layers.push(layer); canonicalize(project); project.activeId = layer.id; setTarget('image'); } else invalidatePixels(layer); changed(g.mask ? '已更新蒙版' : '已创建' + layer.name + '图层');
     } else drawOverlay();
   } else if (g.kind !== 'pan' && (g.kind !== 'move' || g.committed)) changed();
-  if(['brush','eraser'].includes(g.kind)){returnSurface(g.before,project);returnSurface(g.stroke,project);}
   if(g.kind==='pan'){viewport.style.cursor=space?'grab':tool==='hand'?'grab':tool==='text'?'text':'default';brushCursor?.update();}
   if(g.kind==='pan'||viewport.dataset.viewUpdating==='true')applyView(true);
 }
 viewport.addEventListener('pointerup', finishGesture); viewport.addEventListener('pointercancel', finishGesture);
+function cancellablePixelGesture(g){return g&&(['brush','eraser'].includes(g.kind)||g.mask&&shapeKinds.includes(g.kind));}
+viewport.addEventListener('lostpointercapture',event=>{if(cancellablePixelGesture(gesture)&&gesture.pointerId===event.pointerId)finishGesture({type:'pointercancel',pointerId:event.pointerId});});
 viewport.addEventListener('pointerup', completeToolShortcut);viewport.addEventListener('pointercancel', completeToolShortcut);
-window.addEventListener('blur', () => { space = false; finishGesture();releaseToolShortcut(true);completeToolShortcut();viewport.style.cursor=tool==='hand'?'grab':tool==='text'?'text':'default';brushCursor?.update(); });
+window.addEventListener('blur', () => { space = false; finishGesture(cancellablePixelGesture(gesture)?{type:'pointercancel',pointerId:gesture.pointerId}:undefined);releaseToolShortcut(true);completeToolShortcut();viewport.style.cursor=tool==='hand'?'grab':tool==='text'?'text':'default';brushCursor?.update(); });
 window.addEventListener('keydown', event => {
-  if (['transform','move','shapeRadius','artboardTransform','artboardCreate'].includes(gesture?.kind) && event.key === 'Escape') { event.preventDefault(); const g = gesture; gesture = null; if(g.kind==='shapeRadius')shapes.finish(g,true);else if(g.kind==='artboardTransform')artboardUI.finish(g,true);else if(g.kind==='artboardCreate')drawOverlay();else (g.kind === 'move' ? snapping : transformUI).cancel(g); return; }
+  if(cancellablePixelGesture(gesture)&&event.key==='Escape'){event.preventDefault();finishGesture({type:'pointercancel',pointerId:gesture.pointerId});return;}
+  if (['transform','move','shapeRadius','imageRadius','artboardTransform','artboardCreate'].includes(gesture?.kind) && event.key === 'Escape') { event.preventDefault(); const g = gesture; gesture = null; if(g.kind==='imageRadius')imageCorners.finish(g,true);else if(g.kind==='shapeRadius')shapes.finish(g,true);else if(g.kind==='artboardTransform')artboardUI.finish(g,true);else if(g.kind==='artboardCreate')drawOverlay();else (g.kind === 'move' ? snapping : transformUI).cancel(g); return; }
   if(event.defaultPrevented)return;
   if(event.ctrlKey&&!event.isComposing){const input=event.target.matches('input,textarea,select'),letter=event.key.toLowerCase();if(input&&['a','c','x','v','z','y'].includes(letter)&&!event.shiftKey)return;const key=(event.shiftKey?'shift+':'')+(event.altKey?'alt+':'')+letter,commands={n:'new',w:'closeDocument',r:'toggleRulers',';':'toggleGuides',o:'open',i:'import',s:'save','shift+s':'saveAs','shift+e':'export',z:'undo','shift+z':'redo',y:'redo',j:'duplicate',g:'group','shift+g':'ungroup','alt+g':'clipping',t:'freeTransform',e:'mergeDown','shift+m':'mergeVisible',a:'selectAll',d:'deselect','0':'fit','1':'actual','shift+c':'copyMerged','shift+v':'pasteImage','shift+n':'addLayer',k:'preferences'};if(commands[key]){event.preventDefault();command(commands[key]);return;}}
   if(!event.defaultPrevented&&event.ctrlKey&&event.key.toLowerCase()==='w'){event.preventDefault();command('closeDocument');return;}
@@ -704,7 +789,7 @@ window.addEventListener('keydown', event => {
   if(event.shiftKey&&event.key==='F5'){event.preventDefault();command('fillSelection');return;}
   if (event.ctrlKey || event.metaKey || event.altKey || busy || gesture) return;
   if(['brush','eraser'].includes(tool)&&(event.code==='BracketLeft'||event.code==='BracketRight'||['[',']','【','】'].includes(event.key))){event.preventDefault();const input=$('brush-size'),old=Number(input.value),step=old<10?1:old<100?5:old<200?10:25,direction=event.code==='BracketLeft'||['[','【'].includes(event.key)?-1:1;input.value=clamp(old+step*direction,1,500);input.dispatchEvent(new Event('input',{bubbles:true}));brushCursor.update();return;}
-  const shortcut=!event.shiftKey&&toolShortcuts[event.key.toLowerCase()];
+  const requested=!event.shiftKey&&toolShortcuts[event.key.toLowerCase()],shortcut=pen?.resolveTool(requested)??requested;
   if(shortcut){event.preventDefault();if(event.repeat)return;if(shortcutPress)releaseToolShortcut();if(shortcut!==tool){const press={code:event.code,previous:tool,target:shortcut,temporary:false,timer:null};shortcutPress=press;setTool(shortcut);press.timer=setTimeout(()=>{if(shortcutPress===press)press.temporary=true;},250);}return;}
   if (event.key.toLowerCase() === 'x') $('swap-colors').click();
   if (event.key.toLowerCase() === 'd') { $('color').value = '#000000'; $('gradient-color').value = '#ffffff';$('gradient-color').dispatchEvent(new Event('input',{bubbles:true}));$('color').dispatchEvent(new Event('input',{bubbles:true})); colorSwatches(); }
@@ -717,7 +802,7 @@ window.addEventListener('keydown', event => {
     try { moveLayer(project, active(), event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0, event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0, editTarget === 'mask' && !active().mask.linked); changed(); } catch (error) { toast(error.message); }
   }
 });
-window.addEventListener('keyup', event => {if(shortcutPress?.code===event.code){releaseToolShortcut();return;}if(event.code==='Space'){space=false;viewport.style.cursor=gesture?.kind==='pan'?'grabbing':tool==='hand'?'grab':tool==='text'?'text':['move'].includes(tool)?'default':'crosshair';brushCursor?.update();} });
+window.addEventListener('keyup', event => {if(shortcutPress?.code===event.code){releaseToolShortcut();return;}if(event.code==='Space'){space=false;viewport.style.cursor=gesture?.kind==='pan'?'grabbing':tool==='hand'?'grab':tool==='text'?'text':['move','penInterpolate','penControl'].includes(tool)?'default':'crosshair';brushCursor?.update();} });
 viewport.addEventListener('dblclick',event=>{if(!documentOpen||busy||space||tool!=='move'||gesture)return;const p=point(event),hit=hitLayer(project,p),found=hit?.type==='text'?hit:project.layers.slice().reverse().find(l=>l.type==='text'&&isVisible(project,l)&&project.layers.indexOf(l)>project.layers.indexOf(hit)&&(()=>{const q=localPoint(l,p),b=bounds(l);return q.x>=0&&q.y>=0&&q.x<=b.width&&q.y<=b.height;})());if(found&&!isLocked(project,found)){event.preventDefault();typeEditor.begin(found);}});
 document.addEventListener('dragover', event => event.preventDefault());
 document.addEventListener('drop', event => event.preventDefault());
@@ -739,20 +824,20 @@ viewport.addEventListener('drop', async event => {
 document.querySelectorAll('[data-psd-choice]').forEach(b => b.onclick = () => $('psd-warning-dialog').close(b.dataset.psdChoice));
 setupColors(()=>editTarget==='mask');
 setupShell(command, setTool, refresh);
-selections=setupSelections({project:()=>project,active,display:()=>composite(project),selection:()=>selection,set:value=>{selection=value;cropRect=null;drawOverlay();},tool:setTool,command,busy:value=>{setBusy(value);if(value)document.querySelector('.optionsbar').inert=false;},toast});
-const cutout=setupCutout({project:()=>project,active,api,command,snapshot,get history(){return history;},capacity,changed,render,putSelection:(mask,layer,kind)=>selections.fromMask(mask,layer,kind),target:setTarget,toast,locked:l=>isLocked(project,l),parentAt:p=>artboardUI.parentAt(p)});
-viewMotion=setupViewMotion({display,viewport,status:toast,project:()=>project,gesture:()=>gesture,decorate:decorateView,render:()=>render(undefined,true),view:()=>({scale:zoom,pixelRatio:devicePixelRatio,pan:{...pan},width:viewport.clientWidth,height:viewport.clientHeight}),editingId:()=>typeEditor?.editing?active().id:undefined});
+selections=setupSelections({project:()=>project,active,display:()=>composite(project),selection:()=>selection,set:value=>{selection=value;cropRect=null;bindRasterOwner(documentState,project,[selection?.canvas]);drawOverlay();},tool:setTool,command,busy:value=>{setBusy(value);if(value)document.querySelector('.optionsbar').inert=false;},toast});
+const cutout=setupCutout({beginDeferred,project:()=>project,active,api,command,snapshot,get history(){return history;},capacity,changed,render,putSelection:(mask,layer,kind)=>selections.fromMask(mask,layer,kind),target:setTarget,toast,locked:l=>isLocked(project,l),parentAt:p=>artboardUI.parentAt(p)});
+viewMotion=setupViewMotion({display,viewport,status:toast,project:()=>project,gesture:()=>gesture,decorate:decorateView,render:()=>render(undefined,true),view:()=>({documentId:workspace?.current(),revision:documentState.revision,scale:zoom,pixelRatio:devicePixelRatio,pan:{...pan},width:viewport.clientWidth,height:viewport.clientHeight}),editingId:()=>typeEditor?.editing?active().id:undefined});
 layerMenu=setupLayerMenu({select:l=>{if(!selectedIds.has(l.id))selectLayer(l);else{project.activeId=l.id;setTarget('image');refresh(false);drawOverlay();}},command,busy:()=>busy||!!gesture,focus:()=>viewport.focus()});
 panels=setupPanels();
-viewport.addEventListener('contextmenu',event=>{if(!documentOpen||workspace?.isHome()||event.target.closest('#inline-text'))return;const found=hitLayer(project,point(event));if(found)layerMenu.open(found,event);else event.preventDefault();});
-const fillEditor=setupFillEditor({project:()=>project,active,selection:()=>selection,api,snapshot,get history(){return history;},capacity,render,refresh,changed,toast});
-const layerStyles = setupLayerStyles({active,snapshot,get history(){return history;},changed,render,refresh,renderLayer:(layer,settings)=>render({...project,layers:project.layers.map(l=>l===layer?{...l,...settings}:l)}),toast,locked:l=>isLocked(project,l)});
+viewport.addEventListener('contextmenu',event=>{if(event.defaultPrevented||!documentOpen||workspace?.isHome()||event.target.closest('#inline-text'))return;const found=hitLayer(project,point(event));if(found)layerMenu.open(found,event);else event.preventDefault();});
+const fillEditor=setupFillEditor({beginDeferred,project:()=>project,active,selection:()=>selection,api,snapshot,get history(){return history;},capacity,render,refresh,changed,toast});
+const layerStyles = setupLayerStyles({beginDeferred,project:()=>project,active,snapshot,get history(){return history;},changed,render,refresh,renderLayer:(layer,settings)=>render({...project,layers:project.layers.map(l=>l===layer?{...l,...settings}:l)}),toast,locked:l=>isLocked(project,l)});
 const blur=setupBlur({active,capacity,selection:()=>selection,snapshot,history:()=>history,render,changed,toast,locked:l=>isLocked(project,l)});
-const filterEditor=setupFilterEditor({api,active,project:()=>project,snapshot,history:()=>history,changed,toast,locked:l=>isLocked(project,l)});
-typeEditor = setupTypeEditor({active,project:()=>project,point,snapshot,get history(){return history;},dirty:()=>dirty,setDirty,changed,render,refresh,checkpoint,capacity,select:selectLayer,tool:setTool,status:v=>$('status').textContent=v,focus:()=>viewport.focus(),locked:l=>isLocked(project,l),parentAt:p=>artboardUI.parentAt(p)});
-transformUI = setupTransformControls({active,project:()=>project,snapshot,get history(){return history;},dirty:()=>dirty,setDirty,render,refresh,point,target:()=>editTarget,selected:()=>selectedIds,view:()=>({pan,zoom}),busy:()=>busy||!!gesture,show:()=>documentOpen&&transformSelected&&$('show-transform').checked && ['move','text'].includes(tool) && !active().artboard&&!typeEditor.editing&&!document.querySelector('dialog[open]'),status:v=>$('status').textContent=v,begin:(event,g)=>{gesture=g;viewMotion?.beginDrag(g);viewport.setPointerCapture(event.pointerId);viewport.focus();}});
+const filterEditor=setupFilterEditor({beginDeferred,api,active,project:()=>project,snapshot,history:()=>history,changed,toast,locked:l=>isLocked(project,l)});
+typeEditor = setupTypeEditor({beginDeferred,active,project:()=>project,point,snapshot,get history(){return history;},dirty:()=>documentState.dirty,setDirty,changed,render,refresh,checkpoint,capacity,select:selectLayer,tool:setTool,status:v=>$('status').textContent=v,focus:()=>viewport.focus(),locked:l=>isLocked(project,l),parentAt:p=>artboardUI.parentAt(p)});
+transformUI = setupTransformControls({beginDeferred,changed,active,project:()=>project,snapshot,get history(){return history;},dirty:()=>documentState.dirty,setDirty,render,refresh,point,target:()=>editTarget,selected:()=>selectedIds,view:()=>({pan,zoom}),busy:()=>busy||!!gesture,show:()=>documentOpen&&transformSelected&&$('show-transform').checked && ['move','text'].includes(tool) && !active().artboard&&!typeEditor.editing&&!pen?.editing&&!document.querySelector('dialog[open]'),status:v=>$('status').textContent=v,begin:(event,g)=>{gesture=g;viewMotion?.beginDrag(g);viewport.setPointerCapture(event.pointerId);viewport.focus();}});
 rulers=setupRulers({project:()=>project,open:()=>documentOpen,view:()=>({pan,zoom}),snapshot,get history(){return history;},checkpoint,changed,draw:()=>drawRulers(project,zoom,pan),busy:()=>busy||!!gesture,status:v=>$('status').textContent=v});
-snapping = setupSnapping({project:()=>project,selected:()=>selectedIds,snapshot,get history(){return history;},capacity,dirty:()=>dirty,setDirty,render,refresh,view:()=>({pan,zoom}),status:v=>$('status').textContent=v});
+snapping = setupSnapping({beginDeferred,changed,captureLayout:()=>artboardUI.captureLayout(),project:()=>project,selected:()=>selectedIds,snapshot,get history(){return history;},capacity,dirty:()=>documentState.dirty,setDirty,render,refresh,view:()=>({pan,zoom}),status:v=>$('status').textContent=v});
 $('show-transform').onchange = ()=>{if($('show-transform').checked)transformSelected=true;drawOverlay();};
 document.addEventListener('pointerdown',event=>{if(!documentOpen||busy||gesture||event.target.closest('.layer-row,#transform-controls,#show-transform,dialog'))return;const rect=$('canvas-wrap').getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom){transformSelected=false;drawOverlay();}}); $('text-options').onclick = () => showPanel('properties');
 for (const [id, key, divide] of [['mask-density', 'density', 100], ['mask-feather', 'feather', 1]]) $(id).addEventListener('change', () => {
@@ -763,29 +848,38 @@ $('export-format').onchange = () => { $('export-quality').closest('label').hidde
 new ResizeObserver(() => { if (project) drawRulers(project, zoom, pan); }).observe(viewport);
 brushCursor=setupBrushCursor({tool:()=>tool,zoom:()=>zoom,busy:()=>busy,open:()=>documentOpen,space:()=>space});
 fonts=setupFonts(api,refresh,toast);
-setupNumericScrubbing({busy:()=>busy||!!gesture,begin:input=>{if(!documentOpen||input.closest('dialog')||input.id==='zoom-step')return null;numericTransaction={before:snapshot(),dirty,undo:[...history.undoStack],redo:[...history.redoStack],pushed:false};return numericTransaction;},end:async(cancel,transaction)=>{numericTransaction=null;if(!cancel&&!typeEditor.editing)rememberDefaults(active());if(cancel&&transaction?.pushed){project=await deserialize(transaction.before);history.undoStack=transaction.undo;history.redoStack=transaction.redo;setDirty(transaction.dirty);render();refresh();}}});
+const numericScrubber=setupNumericScrubbing({busy:()=>busy||!!gesture,begin:input=>{if(!documentOpen||input.closest('dialog')||input.id==='zoom-step')return null;numericTransaction={shapeDefaults:shapes?.captureDefaults(),curveDefaults:pen?.captureDefaults(),gradientDefaults:gradientUI?.captureDefaults(),artboardDefaults:artboardUI?.captureDefaults(),edit:beginHistoryPreview()};return numericTransaction;},end:async(cancel,transaction)=>{numericTransaction=null;try{const result=await endHistoryPreview(transaction,cancel);if(transaction){shapes?.endDefaults(cancel||result.restored,transaction.shapeDefaults);pen?.endDefaults(cancel||result.restored,transaction.curveDefaults);gradientUI?.endDefaults(cancel||result.restored,transaction.gradientDefaults);artboardUI?.endDefaults(cancel||result.restored,transaction.artboardDefaults);if(!cancel&&result.changed&&!typeEditor.editing){rememberDefaults(active());shapes?.remember();}}return !!transaction||result.restored||result.changed;}catch(error){if(transaction){shapes?.endDefaults(true,transaction.shapeDefaults);pen?.endDefaults(true,transaction.curveDefaults);gradientUI?.endDefaults(true,transaction.gradientDefaults);artboardUI?.endDefaults(true,transaction.artboardDefaults);}toast(error.message);return true;}}});
 $('font-style').onchange=()=>{if(!documentOpen||active().type!=='text'||isLocked(project,active()))return;if(!typeEditor.owns(active()))checkpoint();clearTextCache(active());const [weight,italic]=$('font-style').value.split(':');Object.assign(active(),{fontWeight:Number(weight),bold:Number(weight)>=700,italic:italic==='true'});changed();};
 for(const [id,key] of [['italic','italic'],['underline','underline']])$(id).onclick=()=>{if(!documentOpen||active().type!=='text'||isLocked(project,active()))return;if(!typeEditor.owns(active()))checkpoint();clearTextCache(active());active()[key]=!active()[key];changed();};
 document.querySelectorAll('[data-align]').forEach(b=>b.onclick=()=>{if(!documentOpen||active().type!=='text'||isLocked(project,active()))return;if(!typeEditor.owns(active()))checkpoint();clearTextCache(active());active().align=b.dataset.align;changed();});
-const interactionState={dragging:()=>gesture?.kind==='artboardTransform',active,project:()=>project,point,snapshot,history:()=>history,dirty:()=>dirty,setDirty,render,refresh,checkpoint,capacity,changed,select:selectLayer,busy:()=>busy||!!gesture,tool:()=>tool,view:()=>({pan,zoom}),open:()=>documentOpen&&!workspace?.isHome(),command,toast,begin:(event,g)=>{gesture=g;if(g.originals)viewMotion?.beginDrag(g);viewport.setPointerCapture(event.pointerId);viewport.focus();}};
-artboardUI=setupArtboards({...interactionState,resizeCanvas,shiftView:(x,y)=>{pan={x:pan.x+x*zoom,y:pan.y+y*zoom};$('canvas-wrap').style.transform='translate('+pan.x+'px,'+pan.y+'px) scale('+zoom+')';}});
-shapes=setupShapes({...interactionState,parentAt:p=>artboardUI.parentAt(p),show:()=>documentOpen&&transformSelected&&!typeEditor.editing&&!document.querySelector('dialog[open]')});
-propertiesUI=setupProperties({...interactionState,center:transformPoint,target:editSurface,typeEditor:()=>typeEditor,artboards:()=>artboardUI});
+const interactionState={beginDeferred,selected:()=>selectedIds,dragging:()=>gesture?.kind==='artboardTransform',active,project:()=>project,point,snapshot,history:()=>history,dirty:()=>documentState.dirty,setDirty,render,refresh,checkpoint,capacity,changed,select:selectLayer,busy:()=>busy||!!gesture,tool:()=>tool,view:()=>({pan,zoom}),open:()=>documentOpen&&!workspace?.isHome(),command,toast,begin:(event,g)=>{gesture=g;if(g.originals)viewMotion?.beginDrag(g);viewport.setPointerCapture(event.pointerId);viewport.focus();}};
+artboardUI=setupArtboards({...interactionState,transaction:()=>!!numericTransaction||!!colorTransaction,resizeCanvas,shiftView:(x,y)=>{pan={x:pan.x+x*zoom,y:pan.y+y*zoom};$('canvas-wrap').style.transform='translate('+pan.x+'px,'+pan.y+'px) scale('+zoom+')';}});
+shapes=setupShapes({...interactionState,selected:()=>selectedIds,setTool,transaction:()=>!!numericTransaction||!!colorTransaction,parentAt:p=>artboardUI.parentAt(p),show:()=>documentOpen&&transformSelected&&!typeEditor.editing&&!document.querySelector('dialog[open]')});
+imageCorners=setupImageCorners({...interactionState,selected:()=>selectedIds,target:()=>editTarget,status:v=>$('status').textContent=v,show:()=>documentOpen&&!workspace?.isHome()&&!typeEditor.editing&&!document.querySelector('dialog[open]')});
+gradientUI=setupGradientTool({...interactionState,transaction:()=>!!numericTransaction||!!colorTransaction,target:()=>editTarget,space:()=>space,sampling:()=>eyedropper?.picking,selection:()=>selection,parentAt:p=>artboardUI.parentAt(p),status:v=>$('status').textContent=v,pixelEditable,
+  previewMask:(g,opacity)=>{drawOverlay();const ctx=overlay.getContext('2d');ctx.save();clipSelection(ctx,{x:0,y:0,scale:1,rotation:0},selection);ctx.fillStyle=canvasGradient(ctx,g,{gray:true});ctx.globalAlpha=opacity;ctx.fillRect(0,0,project.width,project.height);ctx.restore();},
+  commitMask:(g,opacity,before)=>{const edit=beginPixelEdit({before,mask:true});try{const layer=editSurface(),ctx=layer.canvas.getContext('2d');ctx.save();try{clipSelection(ctx,layer,selection);const origin=localPoint(layer,{x:0,y:0});ctx.transform(...inverse(affine(layer)),origin.x,origin.y);ctx.fillStyle=canvasGradient(ctx,g,{gray:true});ctx.globalAlpha=opacity;ctx.fillRect(0,0,project.width,project.height);}finally{ctx.restore();}invalidatePixels(layer);return edit.finish(false,()=>changed('已更新蒙版渐变'));}catch(error){if(edit.status==='active')edit.finish(true);throw error;}}
+});
+pen=setupPen({...interactionState,transaction:()=>!!numericTransaction||!!colorTransaction,sampling:()=>eyedropper?.picking||gradientUI?.dragging,selected:()=>selectedIds,setTool,parentAt:p=>artboardUI.parentAt(p),target:()=>editTarget,space:()=>space,status:v=>$('status').textContent=v});
+propertiesUI=setupProperties({...interactionState,selected:()=>selectedIds,targetMode:()=>editTarget,center:transformPoint,target:editSurface,typeEditor:()=>typeEditor,artboards:()=>artboardUI});
+setupUIWorkspaces({panels,api,toast});
 imageSize=setupImageSize({project:()=>project,busy:()=>busy,setBusy,replace:replaceSize});
 toolGroups=setupToolGroups({canUse:()=>documentOpen&&!workspace?.isHome()&&!busy&&!gesture&&!document.querySelector('dialog[open]'),setTool,tool:()=>tool});
-setupColorPicker({project:()=>project,api,
-  begin:input=>{if(!documentOpen||input.closest('dialog')||typeEditor.editing)return null;colorTransaction={before:snapshot(),dirty,undo:[...history.undoStack],redo:[...history.redoStack],pushed:false};return colorTransaction;},
-  end:async(cancel,transaction)=>{colorTransaction=null;if(!cancel&&!typeEditor.editing)rememberDefaults(active());if(cancel&&transaction?.pushed){setBusy(true);try{project=await deserialize(transaction.before);history.undoStack=transaction.undo;history.redoStack=transaction.redo;setDirty(transaction.dirty);render();refresh();}finally{setBusy(false);}}},
+eyedropper=setupEyedropper({project:()=>project,display:()=>display,active,point,target:()=>editTarget,tool:()=>tool,busy:()=>busy||!!gesture||gradientUI?.dragging,open:()=>documentOpen&&!workspace?.isHome(),space:()=>space,status:v=>$('status').textContent=v,toast,colors:()=>[$('color').value,$('gradient-color').value],apply:(hex,background)=>{const input=$(background?'gradient-color':'color');const value=editTarget==='mask'?grayColor(hex):hex;if(input.value===value)return;input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));colorSwatches();},restore:colors=>{for(const [i,id] of ['color','gradient-color'].entries()){const input=$(id);input.value=colors[i];input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));}colorSwatches();}});
+setupColorPicker({project:()=>project,api,toast,
+  begin:input=>{if(!documentOpen||input.closest('dialog')||typeEditor.editing)return null;colorTransaction={shapeDefaults:shapes?.captureDefaults(),edit:beginHistoryPreview(),curve:pen?.beginColor(input)};return colorTransaction;},
+  end:async(cancel,transaction)=>{colorTransaction=null;try{const result=await endHistoryPreview(transaction,cancel);if(transaction)shapes?.endDefaults(cancel||result.restored,transaction.shapeDefaults);if(!cancel&&result.changed&&!typeEditor.editing){rememberDefaults(active());shapes?.remember();}}finally{pen?.endColor(cancel,transaction?.curve);}},
   addSwatch:color=>{const button=document.createElement('button');button.className='swatch';button.title='自定义 '+color;button.setAttribute('aria-label',button.title);button.style.background=color;button.onclick=()=>{$('color').value=color;$('color').dispatchEvent(new Event('input',{bubbles:true}));};$('swatch-grid').append(button);},
-  sample:callback=>{const old=viewport.style.cursor;viewport.style.cursor='crosshair';const clean=()=>{viewport.removeEventListener('pointerdown',pick,true);document.removeEventListener('keydown',escape,true);viewport.style.cursor=old;};const pick=event=>{event.preventDefault();event.stopImmediatePropagation();const p=point(event),x=Math.floor((p.x-Number(display.dataset.originX||0))*display.width/Number(display.dataset.worldWidth||project.width)),y=Math.floor((p.y-Number(display.dataset.originY||0))*display.height/Number(display.dataset.worldHeight||project.height));let color=null;if(x>=0&&y>=0&&x<display.width&&y<display.height){const pixel=display.getContext('2d').getImageData(x,y,1,1).data;color='#'+[...pixel.slice(0,3)].map(n=>n.toString(16).padStart(2,'0')).join('');}clean();callback(color);};const escape=event=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();clean();callback(null);}};viewport.addEventListener('pointerdown',pick,true);document.addEventListener('keydown',escape,true);}
+  sample:callback=>eyedropper.begin(callback)
 });
 
-workspace=setupWorkspace({api,capture:()=>({project,name,dirty,path,sourcePath,history,zoom,pan:{...pan},selection,cropRect,editTarget,selected:[...selectedIds],transformSelected}),
-  canSwitch:()=>!busy&&!gesture&&!document.querySelector('dialog[open]')&&!typeEditor.editing,
-  restore:doc=>{setTarget('image');({project,name,dirty,path,sourcePath,history,zoom,pan,selection,cropRect,transformSelected}=doc);documentOpen=true;document.body.classList.remove('no-document');selectedIds.clear();doc.selected.forEach(id=>selectedIds.add(id));setTarget(doc.editTarget);api.commitDocument({kind:'activate',path});resizeCanvas();applyView();render();refresh();updateTitle();api.setDirty(workspace.hasDirty());},
-  empty:()=>{documentOpen=false;selection=cropRect=null;history=new History();const placeholder=rasterLayer('',1,1);project={width:1,height:1,resolution:72,colorMode:'RGB',layers:[placeholder],activeId:placeholder.id};viewMotion.cancel();for(const target of [display,overlay])target.width=target.height=1;selectedIds.clear();dirty=false;api.commitDocument({kind:'activate',path:null});document.body.classList.add('no-document');$('layer-list').replaceChildren();$('layer-count').textContent='0 个图层';$('dimensions').textContent='';snapping.clear();brushCursor.update();},
+recoveryUI=setupRecoveryUI({valid:owner=>owner===documentState,refresh:()=>{syncDocumentStatus();render();refresh();},toast});
+workspace=setupWorkspace({api,capture:()=>{bindRasterOwner(documentState,project,[selection?.canvas]);return documentSessionSnapshot({documentState,project,name,dirty:documentState.dirty,path,sourcePath,history,zoom,pan:{...pan},selection,cropRect,editTarget,selected:[...selectedIds],transformSelected,tool,savedColors,transactions});},
+  canSwitch:()=>transactions.canLeave()&&!busy&&!gesture&&!eyedropper?.sampling&&!gradientUI?.dragging&&!pen?.drawing&&!pen?.dragging&&!document.querySelector('dialog[open]')&&!typeEditor.editing,
+  restore:doc=>{setTarget('image');({documentState,project,name,path,sourcePath,history,zoom,pan,selection,cropRect,transformSelected}=doc);documentOpen=true;document.body.classList.remove('no-document');selectedIds.clear();doc.selected.forEach(id=>selectedIds.add(id));savedColors=doc.savedColors||null;if(doc.editTarget==='mask'){ $('color').value='#000000';$('gradient-color').value='#ffffff'; }setTarget(doc.editTarget);setTool(doc.tool||'move');api.commitDocument({kind:'activate',path});resizeCanvas();applyView();render();refresh();updateTitle();api.setDirty(workspace.hasDirty());},
+  empty:()=>{documentState=createDocumentState();documentOpen=false;selection=cropRect=null;history=new History();const placeholder=rasterLayer('',1,1);project={width:1,height:1,resolution:72,colorMode:'RGB',layers:[placeholder],activeId:placeholder.id};viewMotion.cancel();for(const target of [display,overlay])target.width=target.height=1;selectedIds.clear();api.commitDocument({kind:'activate',path:null});document.body.classList.add('no-document');$('layer-list').replaceChildren();$('layer-count').textContent='0 个图层';$('dimensions').textContent='';snapping.clear();brushCursor.update();},
   close:id=>{if(workspace.activate(id))command('closeDocument');},open:file=>command('open',file),
-  thumbnail:p=>viewMotion.thumbnail(p),release:(p,h)=>{viewMotion.release(p);h?.dispose();}
+  thumbnail:p=>viewMotion.thumbnail(p),release:(p,h)=>{viewMotion.release(p);h?.dispose(true);},releaseSession:releaseRasterOwner
 });
 preferencesUI=setupPreferences({refreshRecents:()=>workspace.drawRecents(),trimHistory:()=>{history.trim();for(const doc of workspace.documents)doc.history?.trim();},toast});
 setupPropertyDefaults();
@@ -794,4 +888,43 @@ newProject(1280, 800, 'transparent', '未命名',72,false);documentOpen=false;vi
 setTool('move');
 setBusy(false);
 new ResizeObserver(() => { if (project && !gesture) applyView(true); }).observe(viewport);
+const automation=createAutomationService({
+  documents:()=>{workspace.capture();return workspace.documents;},current:()=>workspace.isHome()?null:workspace.current(),
+  busy:()=>busy||!!gesture||!!numericTransaction||!!colorTransaction||!transactions.canLeave()||eyedropper?.sampling||gradientUI?.dragging||pen?.drawing||pen?.dragging||typeEditor.editing||!!document.querySelector('dialog[open]')||document.activeElement?.matches('input,textarea,select,[contenteditable=true]'),
+  isLocked:(layer,p=project)=>isLocked(p,layer),activate:id=>workspace.activate(id),
+  createDocument:args=>{checkSize(args.width,args.height);newProject(args.width,args.height,args.background,args.name);setDirty(true);},
+  async apply(operations){
+    const plan=planAutomationOperations(operations,project,{isLocked});
+    if(project.layers.length+plan.filter(op=>op.type!=='update_layer').length>5000)throw automationError('LIMIT_EXCEEDED','自动化文档最多 5000 个图层。');
+    if(plan.every(op=>op.type==='update_layer'&&Object.entries(op.properties).every(([key,value])=>project.layers.find(l=>l.id===op.layerId)[key]===value)))return {changed:false,createdLayerIds:[]};
+    const edit=beginHistoryPreview(),createdLayerIds=[],beforeSelected=[...selectedIds],beforeTarget=editTarget;let finished=false;setBusy(true);
+    try{
+      edit.checkpoint();
+      for(const op of plan){
+        if(op.type==='update_layer'){
+          const layer=project.layers.find(l=>l.id===op.layerId),{x,y,scale,scaleY,rotation,...values}=op.properties,geometry=Object.fromEntries(Object.entries({x,y,scale,scaleY,rotation}).filter(([,v])=>v!==undefined));
+          if(Object.keys(geometry).length)transformLayer(layer,geometry);
+          if(layer.type==='text'){clearTextCache(layer);if(values.font!==undefined)delete layer.psdFont;if(values.bold!==undefined)layer.fontWeight=values.bold?700:400;}
+          Object.assign(layer,values);invalidateAppearance(layer);
+        }else{
+          const layer=op.type==='create_text'?textLayer(op.properties.text,0,0,'#ffffff'):{...baseLayer('形状','shape'),shape:shapeSettings(op.kind,op.width,op.height,op.color)};
+          const {x,y,scale,scaleY,rotation,...values}=op.properties;Object.assign(layer,values);if(layer.type==='text'&&values.bold!==undefined)layer.fontWeight=values.bold?700:400;
+          transformLayer(layer,Object.fromEntries(Object.entries({x,y,scale,scaleY,rotation}).filter(([,v])=>v!==undefined)));
+          layer.parentId=null;project.layers.push(layer);createdLayerIds.push(layer.id);project.activeId=layer.id;
+        }
+      }
+      canonicalize(project);selectedIds.clear();selectedIds.add(project.activeId);setTarget('image');changed('AI 已更新图层');
+      finished=true;const result=await edit.finish();return {changed:result.changed,createdLayerIds};
+    }catch(error){if(!finished){try{await edit.finish(true);selectedIds.clear();beforeSelected.forEach(id=>selectedIds.add(id));setTarget(beforeTarget);syncDocumentStatus();render();refresh();}catch{throw automationError('RECOVERY_REQUIRED','自动化回滚未完成，请在软件中恢复事务。');}}throw error;}
+    finally{setBusy(false);}
+  },
+  async travel(undo){setBusy(true);try{await travel(undo);}finally{setBusy(false);}},
+  async preview(maxEdge){
+    const owner=project,target=canvas(1,1),output=canvas(Math.max(1,Math.round(owner.width*Math.min(1,maxEdge/Math.max(owner.width,owner.height)))),Math.max(1,Math.round(owner.height*Math.min(1,maxEdge/Math.max(owner.width,owner.height)))));setBusy(true);
+    try{const view={scale:Math.min(1,maxEdge/Math.max(owner.width,owner.height)),matchDisplay:false};await prepareFilterAssets(owner);await preparePreviewFilters(owner,view);renderPreview(target,owner,undefined,true,view);output.getContext('2d').drawImage(target,0,0,output.width,output.height);return {mimeType:'image/png',data:output.toDataURL('image/png').split(',')[1],width:output.width,height:output.height};}
+    finally{releasePreview(owner,target);target.width=target.height=output.width=output.height=1;setBusy(false);}
+  }
+});
+const stopAutomation=api.onAutomation?.(async request=>{const result=await automation.invoke(request.method,request.args);api.automationReply?.({id:request.id,...result});});
+window.addEventListener('pagehide',()=>{stopAutomation?.();automation.dispose();},{once:true});
 requestAnimationFrame(() => requestAnimationFrame(() => { $('startup-screen').hidden = true; api.rendererReady?.(); }));

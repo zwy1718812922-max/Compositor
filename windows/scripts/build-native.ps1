@@ -19,6 +19,9 @@ try { node scripts/bundle-native.cjs; if ($LASTEXITCODE -ne 0) { throw 'Browser 
 $core = Join-Path $outputRoot 'Microsoft.Web.WebView2.Core.dll'
 $forms = Join-Path $outputRoot 'Microsoft.Web.WebView2.WinForms.dll'
 $exePath = Join-Path $outputRoot 'Compositor 中文版.exe'
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /utf8output "/out:$exePath" "/win32icon:$windowsRoot\assets\icon.ico" "/win32manifest:$windowsRoot\native\app.manifest" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll "/reference:$core" "/reference:$forms" "$windowsRoot\native\Host.cs" "$windowsRoot\native\Fonts.cs" "$windowsRoot\native\AiService.cs"
+$formatSource = Join-Path $windowsRoot 'dist\native-generated\ProjectFormat.cs'
+node (Join-Path $PSScriptRoot 'generate-native-format.cjs') $formatSource
+if ($LASTEXITCODE -ne 0) { throw 'Native format contract generation failed' }
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /utf8output "/out:$exePath" "/win32icon:$windowsRoot\assets\icon.ico" "/win32manifest:$windowsRoot\native\app.manifest" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll "/reference:$core" "/reference:$forms" "$windowsRoot\native\Host.cs" "$windowsRoot\native\Fonts.cs" "$windowsRoot\native\AiService.cs" "$windowsRoot\native\ScreenColorPicker.cs" "$windowsRoot\native\AutomationPipe.cs" "$windowsRoot\native\ExportSessions.cs" "$windowsRoot\native\PNGStreamCheck.cs" "$windowsRoot\native\RasterStore.cs" $formatSource
 if ($LASTEXITCODE -ne 0) { throw 'Native host compilation failed' }
 Write-Output "Built native host: $exePath"

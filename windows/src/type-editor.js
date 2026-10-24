@@ -1,4 +1,4 @@
-import {applyDefaults,rememberDefaults} from './property-defaults.js';
+import {applyDefaults} from './property-defaults.js';
 import { affine, multiply,vector,decompose } from './affine.mjs';
 import { textLayer, bounds, textFont,canvas,localPoint,transformPoint } from './editor.js';
 import { canonicalize, isVisible } from './layer-tree.js';
@@ -26,31 +26,33 @@ export function setupTypeEditor(state) {
   function finish(commit = true) {
     if (!session) return;
     const s = session; session = null;resize=null; input.hidden = frame.hidden = true; $('type-commit').hidden = $('type-cancel').hidden = true;
-    const changed = signature(s.layer) !== s.signature;
-    if (!commit || s.created && !s.layer.text.trim()) {
-      if (s.created) { const p = state.project(); p.layers = p.layers.filter(l => l !== s.layer); p.activeId = s.before.activeId; }
-      else { for(const key of Object.keys(s.layer))if(!Object.hasOwn(s.original,key))delete s.layer[key];Object.assign(s.layer,s.original); }
-      state.select(state.active()); state.setDirty(s.dirty); state.render(); state.refresh(); state.status('已取消文字编辑');
-    } else if (changed || s.created) {
+    const cancelled=!commit||s.created&&!s.layer.text.trim();
+    try{s.edit.finish(cancelled,()=>{
       if (s.created || s.layer.name === '文字' || s.layer.name === '输入文字') s.layer.name = s.layer.text.split('\n')[0].slice(0,40) || '文字';
-      rememberDefaults(s.layer);state.history.push(s.before); state.changed('文字编辑完成，可再次用 T 工具单击修改');
-    } else { for(const key of Object.keys(s.layer))if(!Object.hasOwn(s.original,key))delete s.layer[key];Object.assign(s.layer,s.original); state.setDirty(s.dirty); state.render(); state.refresh(); }
+      state.changed('文字编辑完成，可再次用 T 工具单击修改');
+    });}catch(error){state.status(error.message);}
+    state.select(state.active());state.render();state.refresh();if(cancelled)state.status('已取消文字编辑');
     update(); state.focus();
   }
-  function begin(layer, created = false, before = state.snapshot(), previousDirty = state.dirty()) {
+  function begin(layer, created = false, before, previousDirty) {
     if (session?.layer === layer) { input.focus(); return; }
-    finish(); if (state.locked(layer) || !isVisible(state.project(),layer)) { state.status('请先显示并解锁文字图层。'); return; }
+    finish();before??=state.snapshot();previousDirty??=state.dirty();if (state.locked(layer) || !isVisible(state.project(),layer)) { state.status('请先显示并解锁文字图层。'); return; }
     state.select(layer); state.tool('text');
     session = { layer,created,before,dirty:previousDirty,original:{...layer},signature:signature(layer) }; clearTextCache(layer);
+    const current=session;
+    current.edit=state.beginDeferred({before,read:()=>signature(layer),forceChanged:created,restore:()=>{
+      if(created){const p=state.project();p.layers=p.layers.filter(l=>l!==layer);p.activeId=before.activeId;}
+      else{for(const key of Object.keys(layer))if(!Object.hasOwn(current.original,key))delete layer[key];Object.assign(layer,current.original);}
+    }});
     input.value = layer.text; input.hidden = false; update(); state.render(); state.refresh(); input.focus(); input.select(); state.status('直接输入文字；Enter 换行，Ctrl+Enter 完成，Esc 取消');
   }
   function create(rect, paragraph) {
-    state.capacity(); const before = state.snapshot(), dirty = state.dirty(), current = state.active(), p = state.project();
+    finish();state.capacity(); const before = state.snapshot(), dirty = state.dirty(), current = state.active(), p = state.project();
     const l = textLayer('输入文字',Math.round(rect.x),Math.round(rect.y),lastTextColor()); l.font = $('type-font').value; l.fontSize = Number($('type-size').value) || 64; l.bold = $('type-bold').classList.contains('active'); l.align = $('type-align').value; l.textMode = paragraph ? 'paragraph' : 'point';
     applyDefaults(l);
     if (paragraph) { l.boxWidth = Math.max(l.fontSize,rect.width); l.boxHeight = Math.max(l.fontSize*1.35,rect.height); }
     l.parentId=state.parentAt?.(rect)??(current.type==='group'?current.id:current.parentId||null); p.layers.push(l); canonicalize(p); p.activeId = l.id;
-    begin(l,true,before,dirty); state.changed('直接在画布上输入文字');
+    begin(l,true,before,dirty); state.setDirty(true);state.render();state.refresh();state.status('直接在画布上输入文字');
   }
   input.oninput = () => { if (!session) return; session.layer.text = input.value; state.setDirty(true); state.render(); update(); };
   input.onpointerdown = event => event.stopPropagation();

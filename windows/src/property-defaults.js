@@ -5,6 +5,7 @@ const keys=['x','y','boxWidth','boxHeight','opacity','blend','fillOpacity','rota
 const category=l=>l.artboard?'artboard':l.type==='shape'?'shape-'+l.shape.kind:l.type==='fill'?'fill-'+l.fill.kind:l.type==='adjustment'?'adjustment-'+l.adjustment.kind:l.type;
 function persist(){try{localStorage.setItem(key,JSON.stringify(store));}catch{}}
 export function rememberDefaults(layer) {
+  if(layer?.shape?.kind==='path')return;
   if(!layer)return;const values={};for(const name of keys)if(layer[name]!==undefined)values[name]=structuredClone(layer[name]);
   if(layer.shape)values.shape=structuredClone(layer.shape);if(layer.artboard)values.artboard=structuredClone(layer.artboard);if(layer.mask)values.mask={density:layer.mask.density,feather:layer.mask.feather};
   if(values.mask)store.mask=values.mask;store[category(layer)]=values;persist();

@@ -1,0 +1,13 @@
+import {canvas} from './editor.js';
+import {createPixelCanvas,clonePixelCanvas,disposePixelCanvas} from './raster-canvas.js';
+import {readRaster,drawRaster} from './raster-access.js';
+import {combineSelection} from './selection-model.mjs';
+
+export function combineSelectionRaster(project,bitmap,old,kind='replace'){
+ const full=createPixelCanvas(project.width,project.height),tile=canvas(512,512),ctx=tile.getContext('2d');let left=project.width,top=project.height,right=-1,bottom=-1,output;
+ try{for(let y=0;y<project.height;y+=512)for(let x=0;x<project.width;x+=512){const width=Math.min(512,project.width-x),height=Math.min(512,project.height-y);ctx.reset();drawRaster(ctx,bitmap,-x,-y);const image=ctx.getImageData(0,0,width,height),next=Uint8Array.from({length:width*height},(_,n)=>image.data[n*4+3]);let original;if(old){ctx.reset();if(old.canvas)drawRaster(ctx,old.canvas,old.x-x,old.y-y);else{ctx.fillStyle='white';ctx.fillRect(old.x-x,old.y-y,old.width,old.height);}const previous=ctx.getImageData(0,0,width,height);original=Uint8Array.from({length:width*height},(_,n)=>previous.data[n*4+3]);}const combined=combineSelection(original,next,kind);for(let n=0;n<combined.length;n++){const alpha=combined[n];image.data[n*4]=image.data[n*4+1]=image.data[n*4+2]=alpha?255:0;image.data[n*4+3]=alpha;if(alpha>=128){const xx=x+n%width,yy=y+Math.floor(n/width);left=Math.min(left,xx);right=Math.max(right,xx);top=Math.min(top,yy);bottom=Math.max(bottom,yy);}}full.getContext('2d').putImageData(image,x,y);}
+  if(right<0)return null;if(left===0&&top===0&&right===project.width-1&&bottom===project.height-1)output=full;else{output=createPixelCanvas(right-left+1,bottom-top+1);drawRaster(output.getContext('2d'),full,-left,-top);}return{x:left,y:top,width:output.width,height:output.height,canvas:output};
+ }catch(error){if(output&&output!==full)disposePixelCanvas(output);throw error;}finally{tile.width=tile.height=1;if(output!==full)disposePixelCanvas(full);}
+}
+export function alphaFromGray(source){const output=clonePixelCanvas(source),ctx=output.getContext('2d');try{for(let y=0;y<source.height;y+=512)for(let x=0;x<source.width;x+=512){const width=Math.min(512,source.width-x),height=Math.min(512,source.height-y),image=ctx.getImageData(x,y,width,height);for(let at=0;at<image.data.length;at+=4)image.data[at+3]=image.data[at];ctx.putImageData(image,x,y);}return output;}catch(error){disposePixelCanvas(output);throw error;}}
+export function selectionPixels(selection,y,height,{halo=0}={}){return readRaster(selection.canvas,{x:0,y:y-halo,width:selection.canvas.width,height:height+halo*2}).data;}

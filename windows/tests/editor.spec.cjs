@@ -245,7 +245,8 @@ test('参考图布局、纸张选择和最小窗口的创建按钮可见', async
 test('矩形选区限制填充、绘画和清除，支持变换图层及撤销', async () => {
   await page.locator('#color').fill('#ff0000'); await menu('fillSelection');
   await expect.poll(() => pixel(100, 300)).toEqual([255, 0, 0, 255]);
-  await edit('layer-x', 50); await edit('layer-y', 30); await edit('layer-rotation', 10);
+  await menu('panelProperties');if(!await page.locator('#transform-properties').evaluate(el=>el.open))await page.locator('#transform-properties > summary').click();
+  for(const [id,value] of [['layer-x',50],['layer-y',30],['layer-rotation',10]]){await page.locator('#'+id).fill(String(value));await page.locator('#'+id).press('Tab');}
   await page.locator('[data-tool=select]').click(); await drag(200, 200, 400, 400);
   await page.locator('#color').fill('#0000ff'); await menu('fillSelection');
   await expect.poll(() => pixel(300, 300)).toEqual([0, 0, 255, 255]);

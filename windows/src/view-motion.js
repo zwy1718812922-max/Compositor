@@ -1,17 +1,18 @@
+import {renderCacheContext} from './render-cache-context.mjs';
+import {createRenderPlan} from './render-plan.mjs';
 import {compactFilters} from './beauty-assets.mjs';
 import {canvas,pixelRevision,renderBounds} from './editor.js';
 import {setupBackgroundPreview} from './background-preview.js';
 import {renderPreview,previewRegion,previewSize,releasePreview,nativePreviewView} from './render-preview.js';
 import {memoryBudget} from './memory-budget.mjs';
-import {ancestors} from './layer-tree.js';
-import {hasEffects} from './effect-model.mjs';
+import {disposeUnownedRasterPixels} from './raster-canvas.js';
 
 // Cache viewport composites on the same pixel grid used by interactive patches.
 export function setupViewMotion(state) {
   const background=setupBackgroundPreview(),cache=new WeakMap(),entries=new Set(),identities=new WeakMap(),released=new WeakSet();let identitySerial=0;const identity=value=>value?(identities.get(value)||(()=>{const id=++identitySerial;identities.set(value,id);return id;})()):0;
   let frame,warmTimer,override,drag,revision=0,previewSerial=0;
   const clean=item=>Object.fromEntries(Object.entries(item).filter(([key])=>!['canvas','mask','data','psdTextSource','psdEffects','psdFont','stylesModified'].includes(key)&&!key.startsWith('_')).map(([key,value])=>[key,key==='filters'?compactFilters(value):value]));
-  function signature(p){return JSON.stringify([p.width,p.height,p.colorMode,identity(p.colorProfile),p.layers.map(l=>[clean(l),identity(l.canvas),pixelRevision(l.canvas),l.mask&&[clean(l.mask),identity(l.mask.canvas),pixelRevision(l.mask.canvas)]])]);}
+  function signature(p){return JSON.stringify([p.width,p.height,renderCacheContext(p),p.layers.map(l=>[clean(l),identity(l.canvas),pixelRevision(l.canvas),l.mask&&[clean(l.mask),identity(l.mask.canvas),pixelRevision(l.mask.canvas)]])]);}
   function remember(p,key,bitmap,region,viewKey){
     const old=cache.get(p);if(old?.bitmap){memoryBudget.delete(old);old.bitmap.close();entries.delete(old);}
     const entry={project:p,key,bitmap,region,viewKey};cache.set(p,entry);entries.add(entry);
@@ -53,8 +54,9 @@ export function setupViewMotion(state) {
     drag={gesture,visible,project:p,key,lastKey:key,region,viewKey:JSON.stringify(region),lastBoxes:affectedBoxes(p,gesture)};
   }
   function affectedBoxes(p,g){
-    const affected=new Set();for(const item of g.originals){const l=item.owner||item.layer;affected.add(p.layers.find(layer=>layer.id===l.id)||l);for(const group of ancestors(p,l))if(hasEffects(group))affected.add(group);}
-    return [...affected].filter(l=>l.visible!==false&&l.opacity!==0).map(l=>renderBounds(l,p));
+    const plan=createRenderPlan(p),result=plan.affectedLayers(g.originals.map(item=>(item.owner||item.layer).id));
+    if(result.fullFrame)return[{x:0,y:0,width:p.width,height:p.height}];
+    return result.layers.filter(l=>l.visible!==false&&l.opacity!==0).map(l=>renderBounds(l,{...p,_renderPlan:plan}));
   }
   function clearDrag(){if(drag){if(drag.preview)releasePreview(drag.project,drag.preview);drag=null;}}
   function renderDrag(p,view){
@@ -89,6 +91,6 @@ export function setupViewMotion(state) {
     const thumb=canvas(240,150),ctx=thumb.getContext('2d'),ratio=Math.min(240/p.width,150/p.height);
     ctx.fillStyle='#282828';ctx.fillRect(0,0,240,150);ctx.imageSmoothingQuality='high';ctx.drawImage(bitmap,(240-p.width*ratio)/2,(150-p.height*ratio)/2,p.width*ratio,p.height*ratio);if(large)bitmap.close();return thumb.toDataURL('image/png');
   }
-  function release(p){released.add(p);const entry=cache.get(p);if(entry?.bitmap){memoryBudget.delete(entry);entry.bitmap.close();entries.delete(entry);}cache.delete(p);releasePreview(p);background.release(p);memoryBudget.release(p);if(drag?.project===p)clearDrag();if(override===p)override=null;}
-  return{move,cancel,rendered,prepare,thumbnail,draw,release,beginDrag,renderDrag,renderAsync,adjustRaster:(...args)=>background.adjust(...args),cancelRaster:p=>background.cancel(p,'raster'),exportPNG:(...args)=>background.exportPNG(...args)};
+  function release(p){released.add(p);const entry=cache.get(p);if(entry?.bitmap){memoryBudget.delete(entry);entry.bitmap.close();entries.delete(entry);}cache.delete(p);releasePreview(p);background.release(p);memoryBudget.release(p);disposeUnownedRasterPixels(p);if(drag?.project===p)clearDrag();if(override===p)override=null;}
+  return{move,cancel,rendered,prepare,thumbnail,draw,release,beginDrag,renderDrag,renderAsync,adjustRaster:(...args)=>background.adjust(...args),cancelRaster:p=>background.cancel(p,'raster'),exportPNG:(...args)=>background.exportPNG(...args),cancelExport:p=>background.cancel(p,'export')};
 }

@@ -1,4 +1,5 @@
 import {rasterLayer,drawLayer,maskSurface} from './editor.js';
+import {disposePixelCanvas} from './raster-canvas.js';
 
 export function copySelectionLayer(project,layer,selection) {
   if(!selection||['group','adjustment'].includes(layer.type))throw new Error('请选择包含像素或文字的图层，再复制选区。');
@@ -10,8 +11,8 @@ export function copySelectionLayer(project,layer,selection) {
   if(selection.canvas){ctx.globalCompositeOperation='destination-in';ctx.drawImage(selection.canvas,selection.x-left,selection.y-top);}
   else {ctx.globalCompositeOperation='destination-in';ctx.fillStyle='white';ctx.fillRect(selection.x-left,selection.y-top,selection.width,selection.height);}
   ctx.globalCompositeOperation='source-over';
-  const pixels=ctx.getImageData(0,0,copy.canvas.width,copy.canvas.height).data;
-  if(!pixels.some((value,index)=>index%4===3&&value))throw new Error('选区内没有可复制的像素。');
+  let populated=false;for(let y=0;y<copy.canvas.height&&!populated;y+=256)for(let x=0;x<copy.canvas.width&&!populated;x+=256){const pixels=ctx.getImageData(x,y,Math.min(256,copy.canvas.width-x),Math.min(256,copy.canvas.height-y)).data;populated=pixels.some((value,index)=>index%4===3&&value);}
+  if(!populated){disposePixelCanvas(copy.canvas);throw new Error('选区内没有可复制的像素。');}
   Object.assign(copy,{x:left,y:top,parentId:layer.parentId||null,opacity:layer.opacity,blend:layer.blend});
   if(layer.styles)copy.styles=structuredClone(layer.styles);if(layer.fillOpacity!==undefined)copy.fillOpacity=layer.fillOpacity;
   return copy;

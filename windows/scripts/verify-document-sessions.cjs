@@ -1,0 +1,16 @@
+const {launchValidationHost,root}=require('./lib/validation-host.cjs'),path=require('node:path'),fs=require('node:fs/promises'),assert=require('node:assert/strict');
+(async()=>{
+ const folder=path.join(root,'validation/architecture-upgrade/batch-02'),host=await launchValidationHost({folder,electronHost:process.argv.includes('--electron')}),{page,command,configure,label}=host;
+ try{
+  const fixture=await page.evaluate(async()=>{const e=await import('./editor.js');const layer=e.textLayer('会话',10,20,'#4080c0');return e.serialize({width:640,height:480,layers:[layer],activeId:layer.id});});
+  const files=['one','two'].map(name=>path.join(folder,label+'-'+name+'.ccomp')),saved=path.join(folder,label+'-saved.ccomp');for(const file of files)await fs.writeFile(file,JSON.stringify(fixture));
+  await configure({open:files[0],save:saved});await command('open');await command('duplicate');assert.equal(await page.locator('.layer-row').count(),2);
+  await configure({open:files[1],save:saved});await command('open');assert.equal(await page.locator('.layer-row').count(),1);await command('duplicate');await command('duplicate');assert.equal(await page.locator('.layer-row').count(),3);
+  await page.locator('.inactive-document-tab button').first().click();assert.equal(await page.locator('.layer-row').count(),2);await command('undo');assert.equal(await page.locator('.layer-row').count(),1);await command('saveAs');assert.equal((JSON.parse(await fs.readFile(saved,'utf8'))).layers.length,1);
+  await page.locator('.inactive-document-tab button').first().click();assert.equal(await page.locator('.layer-row').count(),3);await command('undo');assert.equal(await page.locator('.layer-row').count(),2);
+  await command('closeDocument');await page.locator('#confirm-dialog [data-choice=cancel]').click();await page.waitForFunction(()=>document.body.getAttribute('aria-busy')==='false');assert.equal(await page.locator('#document-tabs [role=tab]').count(),2);assert.equal(await page.locator('.layer-row').count(),2);
+  await command('closeDocument');await page.locator('#confirm-dialog [data-choice=discard]').click();await page.waitForFunction(()=>document.body.getAttribute('aria-busy')==='false');assert.equal(await page.locator('#document-tabs [role=tab]').count(),1);assert.equal(await page.locator('.layer-row').count(),1);assert.equal(await page.locator('#tab-name').textContent(),label+'-saved');
+  await page.locator('#show-home').click();await page.locator('#home-back').click();assert.equal(await page.locator('.layer-row').count(),1);await command('closeDocument');await page.locator('#home-screen').waitFor({state:'visible'});assert.equal(await page.locator('#document-tabs [role=tab]:visible').count(),0);assert.deepEqual(host.errors,[]);
+  const result={host:label,independentHistory:true,savePath:true,cancelClose:true,discardClose:true,homeReturn:true,closeLast:true,errors:host.errors};await fs.writeFile(path.join(folder,label+'-sessions.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+ }catch(error){await page.screenshot({path:path.join(folder,label+'-sessions-failure.png')}).catch(()=>{});throw error;}finally{await host.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

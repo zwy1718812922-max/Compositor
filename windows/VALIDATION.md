@@ -1,4 +1,199 @@
+# Shape paints, toolbars and stroke bounds (2026-10-23)
+
+
+## 2026-10-24: Real source and independent-layer capacity
+
+Both hosts pass the real 12000x8000 RGB24-noise PNG workflow, full exported RGBA hash, and close cleanup. Native's final 64 MiB read LRU also passed a separate 96MP I/O rerun. Both hosts reached exactly 2 GiB of disk page files and 512 MiB resident source bytes: 24 independent 4096x4096 sources completed; source 25 was refused without changing retained data. Verified cross-page samples, failed edits, release/retry, injected I/O failure and cancellation. Separate three-layer 4096x2304 real UI projects save/reopen and export every layer with exact hashes. High-entropy 96MP project encoding above 128 MiB is safely refused; this is not full large-project persistence or real-time performance. OS peaks and raw timings are reported separately. 173 model, 6 MCP, 37 UI tests, 20 targeted host suites and both strict pixel matrices pass. Opaque import is exact; alpha import retains the established alpha=0/premult<=2 criterion (observed <1). No installation/dependency update. Evidence: validation/architecture-upgrade/capacity-20261024; details: ../docs/windows-raster-capacity-validation.md.
+
+## 2026-10-24: P3–P5 source, scheduling and streaming work
+
+171 model tests and 6 MCP tests pass. The related 37 UI tests pass after disk-page integration. The final 20 targeted host suites pass, including disk-backed editing and cross-document close safety. Both hosts pass strict reference checks for 81 color/ICC cases with 27 PNGs and 96 non-solid cases with 32 PNGs. The local software exits for P3–P5 are complete; capacity and hardware limits below remain explicit. Evidence: validation/architecture-upgrade/p3-p5-final-20261024; details: ../docs/windows-p3-p5-execution.md.
+
+Sources above 8 Mi pixels use immutable 512-pixel pages and COW history. Both hosts implement disk paging with a 192 MiB residency target, a process-wide 2 GiB physical-store quota, SHA256, durable dual copies, replica repair and RAM preservation on failed writes. Dense 4096x2304 forced-disk lifecycle checks passed 20 cycles per host, with managed sources/tasks and host page files released after each close. Cold synchronous reads cost latency and may increase OS peaks; they are not a general performance win. Crash cleanup covers temporary owned caches, not recovery of unsaved projects. High-entropy 96MP source capacity, other hardware and P6 remain unverified/unimplemented as documented. No installation or dependency update.
+
+## 2026-10-24: Explicitly authorized MCP-host installation
+
+After the user's explicit installation request, backed up the previous installation and ZIP/Setup, installed the current native build with exit 0, and verified 243 runtime files against ZIP SHA256 hashes. Repeated the full nine-tool MCP verification against the installed executable using an isolated profile and self-created projects: all checks passed, no page errors. Preserved the normal WebView2 profile and external AI directory; did not terminate user processes. Evidence: validation/mcp-first-20261024/install-20261024-035245. The companion remains in the workspace and uses existing Node.js; launch.mjs now accepts --executable for the installed host. Client settings were not changed; normal desktop startup keeps MCP off.
+
+## 2026-10-24: Local MCP automation and AI guide
+
+Native WebView2 and Electron both passed actual SDK client → stdio MCP process → named pipe → renderer/history transactions. Nine tools and compositor://guide support document/layer queries, bounded PNG previews, document activation/creation, batched text/shape/property editing, undo and redo. Verified exact retry replay, revision/inactive/busy/input guards, whole-batch validation, real mid-batch linked-mask failure rollback, no-change history behavior, ordinary UI save, wrong token and unknown-method rejection. Evidence: validation/mcp-first-20261024, including source/build hashes, PNGs, saved projects and per-host JSON. 155 existing model tests, 6 MCP tests, 24 serial interaction/filter/GPU tests passed; new companion dependencies have zero known npm audit findings. Two stale UI selectors were updated for the existing auxiliary panel and collapsed text quick-actions/transform sections; original failure traces retained. Native development build updated; no packaging, installation or client settings changes. Node.js 20+ required for the separate companion; MCP save/export/import/long-task cancellation and brand-specific client setup remain outside this first version. See ../docs/compositor-mcp-ai-guide.md and ../docs/windows-mcp-implementation.md.
+
+## 2026-10-24: P0 baseline and diagnostics completed
+
+Current post-refactor baseline: both hosts, three sizes, ordinary/complex fixtures, six paths; 720 measured timing samples, 216 warmups and 72 cache-cold samples, plus startup, process-tree memory traces, 48 short-render memory bursts, cancellation and 16384/16385 capacity checks. Each host passed 20 core lifecycle and 20 real file-open/edit/discard-close UI cycles with zero managed bytes after close and unchanged input files. 155 model tests passed. Raw CSV/JSON/process traces and calibration failures are retained. This is not reconstructed pre-upgrade performance or proof that all optimization targets passed. No product source/build/package/install changes. Evidence: validation/architecture-upgrade/p0-completion-20261024-024240; reports: ../docs/windows-p0-completion.md and ../docs/windows-p0-known-issues.md.
+
+## 2026-10-24: Shape and overlay PNG grid coverage
+
+Both hosts passed 10 shape-gradient/pattern and overlay scenes under three encoding parameter sets. Parameter-dependent cases dropped from 6/10 to zero; default hashes remain unchanged. 153 models, 14 GPU/filter interactions and the previous 12-scene grid suite passed. No package or installation. Evidence: validation/architecture-upgrade/png-paints-20261024; details: ../docs/windows-png-paint-coverage.md.
+
+## 2026-10-24: PNG document render grid independent of encoding parameters
+
+Both hosts passed 12 larger non-solid scenes with three encoding parameter sets. Previously 10/12 scenes depended on encoding size; now all parameter sets match, and default output hashes remain unchanged. 152 models, 14 filter/GPU interaction tests, both hosts' 81-case/27-PNG prior matrices, boundary/cancellation/retry checks passed. Only source and development build updated; no package or installation, per explicit user instruction. Evidence: validation/architecture-upgrade/png-grid-20261024; details: ../docs/windows-png-render-grid.md.
+
+## 2026-10-24: Bounded single-tile non-solid PNG compositing
+
+Both hosts' 32 small-tile PNG cases now match their full-frame references exactly (12 previously differed); all other fields in the 96-case matrix remain unchanged. Boundary 512/513, cancellation, injected failure/retry and resource cleanup checks passed. 150 models, 14 filter/GPU interaction tests and both hosts' 81-case/27-PNG previous strict matrix hashes passed. Installed 241 files match ZIP hashes; previous install/packages preserved. A retained composite adds at most 512x512 nominal RGBA pixels (1 MiB), plus existing caches/bands; larger documents keep the previous path. Evidence: validation/architecture-upgrade/png-single-tile-20261024; details: ../docs/windows-png-single-tile.md.
+
+## 2026-10-24: Non-solid transformed fill edge matrix
+
+Both hosts passed strict stored-reference checks for 96 gradient/pattern scenes, including rotation/skew/flip, masks/shadows and three scales. Worker and 32 full-frame PNG references match Canvas exactly; renderBounds exterior alpha count is zero. Small-tile PNG differs in 12/32 cases (maximum alpha 1, premultiplied color 1.482353/255); actual WebGL2 maximum differences are alpha 1/color 2.294118/255. These differences remain recorded, not declared fixed. Managed release bytes/page errors are zero. Evidence: validation/architecture-upgrade/nonsolid-edges-20261024; details: ../docs/windows-render-nonsolid-edges.md. Runtime/build/install unchanged.
+
+## 2026-10-24: ICC synchronous/asynchronous loading races
+
+150 model tests (including two new independent transform-handle tests), 14 filter/GPU interaction tests, real LCMS race/lifecycle checks, and both hosts' 81-case/27-PNG strict hash matrices passed. Twelve concurrent owners now hold 24 live transforms and release all of them. Installed 241 files match ZIP SHA256. Old installed validation profiles were archived after a long-path backup failure; build and installed runtime no longer contain validation directories. Evidence: validation/architecture-upgrade/icc-races-20261024; details: ../docs/windows-icc-races.md.
+
+## 2026-10-24: Review fixes and ICC ownership
+
+148 model tests, 14 filter/GPU interaction tests, both hosts' 81-scene/27-PNG strict reference matrices and cache review regressions passed. ICC lifecycle checks cover shared owners, last-owner disposal, borrowed-reference reconstruction, bounded idle configurations, close during initialization and failure retry. Evidence: validation/architecture-upgrade/icc-lifecycle-20261024. Installed runtime matches all 241 ZIP hashes; previous install/packages preserved. Validation host now resolves relative profile folders to absolute paths to keep test files out of build output.
+
+## 2026-10-24: P3 integer artboard pixel-operation clipping
+
+148 model tests and 22 advanced/filter/GPU Playwright tests passed. Both hosts passed 48 independent references covering adjustments, pass-through/opacity groups and nested artboards, plus 16 PNGs, patch/dirty rendering and subsequent sibling/root-adjustment scope. All 48 pre-change cases modified pixels outside the board; final main/Worker/PNG/reference differences and outside changes are zero.
+
+The previous 81-scene/27-PNG path hashes remain unchanged on each host. Original 12-solid/48-artboard references and cache/dirty/GPU failure/loss/recovery checks passed; managed release bytes/page errors are zero. Existing RGB quantization and complex ICC/group differences remain documented. Evidence: `validation/architecture-upgrade/p3-artboard-20261024-003627`; details: `../docs/windows-artboard-pixel-clipping.md`.
+
+Installed with exit 0; all 241 ZIP runtime files match installed SHA256. Previous installation/packages backed up, profile/external AI preserved, formal application left closed. Record: `validation/architecture-upgrade/p3-artboard-20261024-003627/install-20261024-004109/installed-package.json`.
+
+## 2026-10-23: P3 procedural gradient evaluation and lookup reuse
+
+148 model tests, 14 filter/GPU Playwright tests and original gradient UI/export suites on both hosts passed. Each host preserves all pre-change hashes for 30 new gradient cases and 10 PNGs, plus every path hash in the previous 81-scene/27-PNG matrix. Thirteen lookup reuse/invalidation/eviction states and cache/dirty/GPU failure/recovery checks passed; released managed bytes/page errors are zero.
+
+For a 192x128 fill in a 1024x768 viewport (3 warmups/10 measurements), Native angle-gradient P50 improves 109.5 to 6.6 ms and Electron 87 to 6.5 ms. Sampling evaluates 25545 pixels instead of 786432; pattern canvas extent remains unchanged to preserve pixel phase. No whole-app performance or process-peak claim. Evidence: `validation/architecture-upgrade/p3-gradient-20261023-232154`; details: `../docs/windows-procedural-gradient-optimization.md`.
+
+Installed with exit 0; all 241 ZIP runtime files match installed SHA256. Previous installation/packages backed up; user settings/external AI preserved; formal app left closed. Record: `validation/architecture-upgrade/p3-gradient-20261023-232154/install-20261023-233524/installed-package.json`.
+
+## 2026-10-23: P3 mutable filter cache boundaries
+
+144 model tests and all 14 filter/GPU Playwright scenarios passed. Both hosts passed 15 cached/fresh comparisons, mutable LUT main/Worker/PNG parity, a 512 KiB soft-budget eviction case, and 140 parameter changes across prefix-cache rollover. The pre-change main/PNG error reached 102; final differences are zero. Equivalent parameters reuse tiles. All 81 matrix scene path hashes and 27 PNG hashes per host remain unchanged from the previous accepted build. Cache/dirty/GPU failure/loss/restoration checks passed; release bytes/page errors are zero.
+
+Exact mutable-LUT validation adds 6,591,064 snapshot bytes for the 65-level fixture and 0.6–1.6 ms warm-path P50; this is an explicit correctness cost, not a performance claim. Evidence: `validation/architecture-upgrade/p3-cache-20261023-224236`; details: `../docs/windows-filter-cache-boundaries.md`. Formal update must wait while the user application is running.
+
+After the user saved/closed and requested installation, the update completed with exit 0; all 239 ZIP runtime files match installed SHA256. Previous installation/packages backed up; profile/external AI preserved; formal application left closed. Record: `validation/architecture-upgrade/p3-cache-20261023-224236/install-20261023-225444/installed-package.json`.
+
+## 2026-10-23: P3 fractional coverage and artboard clipping
+
+141 model tests and all 22 advanced/filter/GPU Playwright tests passed. Both hosts passed 12 solid coverage cases, 48 independent artboard references, the expanded 81-case matrix and cache/dirty/GPU failure/loss/restoration checks. Solid repeated-frame alpha is stable; analytic alpha/premultiplied errors are below 1/255. All 48 main-thread artboard references match exactly; cross-context quantization is reported separately.
+
+Supported solid-background GPU comparisons improve from alpha 44 / premultiplied 31.929 to alpha 2 / premultiplied 2.6. Of 81 matrix scenes, 56 retain all path hashes; changes are limited to fractional solid fills and corrected artboards. Only the artboard PNG changes among 27 exports. Managed/GPU bytes return to zero and page errors are zero. Evidence: `validation/architecture-upgrade/p3-edges-20261023T134716`; details and remaining P3 limits: `../docs/windows-render-edges.md`.
+
+Installed successfully: 238 ZIP runtime files match installed SHA256, previous program/packages backed up, profile/external AI preserved, formal application left closed. Record: `validation/architecture-upgrade/p3-edges-20261023T134716/install-20261023-220351/installed-package.json`.
+
+## 2026-10-23: P3 shared color policy and expanded references
+
+138 model tests passed. Native/Electron each passed 81 pre/post render comparisons and 27 PNG comparisons; except two intentional average-filter edge fixes, all existing path hashes remain unchanged. Disabled ICC proof now matches RGB proxy Worker output; real SWOP ICC/alpha swatches match an independent transform exactly. Each host retains 69/81 exact main/Worker and 23/27 exact PNG/full-frame cases; other differences are preserved and documented.
+
+All 14 targeted GPU/filter Playwright scenarios passed across the initial 13 successes and one rerun after replacing a stale v11 assertion with the existing format constant. Both hosts passed cache/dirty propagation and GPU failure/loss/restoration checks. Managed bytes and GPU textures return to zero. Evidence: `validation/architecture-upgrade/p3-color-20261023-212459`.
+
+P3 remains open: existing fractional bottom-right GPU/Canvas coverage reaches alpha 44 / premultiplied 31.929, and complex group/ICC edges retain smaller differences. See `../docs/windows-render-color-policy.md`; no blanket tolerance increase, new hardware claim or format change.
+
+Installed successfully: all 237 ZIP runtime files match installed SHA256. Previous installation/packages backed up; user profile/external AI preserved, formal application left closed. Record: `validation/architecture-upgrade/p3-color-20261023-212459/install-20261023-213906/installed-package.json`.
+
+## 2026-10-23: P3 render plan, shared bounds and surface context
+
+135 model tests and 11 targeted Playwright tests passed. Native/Electron each retain all 33 pre-change CPU/GPU pixel hashes and bounds. Cache reuse/invalidation, clipping/backdrop dirty propagation, Worker parity, GPU execution failure/context loss/restoration and managed-resource release checks passed. Existing shape, gradient, gesture and transform suites passed on both hosts. P3 full color/filter/hardware matrix remains pending.
+
+Installed successfully: 236 ZIP runtime files match installed SHA256; previous program/packages backed up, user profile/external AI preserved, formal app left closed. Evidence: `validation/architecture-upgrade/p3-plan-20261023-204821`.
+
+## 2026-10-23: parameter drag fixes and initial P3 rendering contract
+
+125 model tests passed. Both hosts passed parameter drag, history, curve, shape and gradient checks; three zoom levels of main-thread/Worker previews match exactly and release managed bytes to zero. Width scrubs coalesce per frame and defer layer-list rebuild; curve degree fields use 12 CSS pixels per integer step. Focused gradient opacity survives background refresh. P3 RenderRequest/geometry is started; RenderPlan and remaining phase acceptance are pending.
+
+Installed successfully, all 233 runtime files match ZIP SHA256; previous application/packages backed up, user settings/external AI preserved. Formal app left closed for manual testing. Evidence: `validation/parameter-drag/20261023-202407`.
+
+## 2026-10-23: P1/P2 architecture build installed for manual testing
+
+Installer exit 0; all 231 ZIP runtime files match installed SHA256. Previous installation and packages backed up; user settings and external AI preserved. Accepted build reused; functional tests were not rerun. Formal app remains closed for user manual testing. Evidence: `validation/architecture-upgrade/p1-p2-completion/install-20261023-140209/installed-package.json`.
+
+- Windows v15 with legacy v1–v14 reading; shape fill modes, normalized gradient geometry, pattern assets, stroke alignment/joins and expanded gradient types/toggles. macOS schema unchanged.
+- 24 model/format/curve checks passed. Electron/native shape UI checks passed: 18 stroke extent cases (maximum preview premultiplied difference 2.659), multi-edit, imported pattern, nested picker/cancel, numeric cancel/default preservation, five gradient pixels, restart and editable reopen. Final native also verified creation defaults. Actual PNG difference ≤3/255; PSD composite 0. No page errors.
+- Existing gradient regressions passed on both hosts; final native curve regression/export passed. No unrelated suites or global input. Independent stroke masking fixed the earlier worker compound-clip export discrepancy; failed diagnostics retained as history.
+- Installed 2026-10-23T00:42:12.6488711+08:00, exit0, 214 ZIP files matched SHA256. Setup 1,125,573 bytes / `a2ac9830bfa45934913b79e3ef8dd696c4f9398912954f7d33d81684ec0e0d23`; ZIP 1,353,483 bytes / `f2537d5f89e6202cb746c1042399343e2252efa3e70b7eb9c3efdb95c1353eff`. Formal app remained closed after installation. Evidence and exact backup in `validation/shape-tools/REPORT.md` and `installed-package.json`.
+- Large-scene performance for procedural angle/reflected/diamond gradients has no new benchmark. PSD shapes/gradient fills are rendered layers; retain .ccomp for parameter edits. Previous screen-input validation limits remain in force. User settings/external AI preserved; no dependency install, user-process termination, commit or push.
+
+# Editable gradients (2026-10-22)
+
+- First-stage scope: editable fill geometry, 2–32 color/opacity nodes, linear/radial types, foreground-to-transparent preset and persistent confirmed defaults. Fill dialog and gradient-overlay effect share the editor. New Windows saves use v14; legacy v1–v13 remains readable without mutation on selection. macOS schema unchanged.
+- Gradient/project/curve model checks: **21 passed**. `verify-gradients.cjs` passed on Electron and native WebView2 using isolated profiles and test-owned documents, including cancellation/undo, nested color picker, affine endpoint placement, image resize, compact selection masks, mask painting/undo, cross-editor defaults, restart and editable reopen.
+- Preview comparison: maximum premultiplied channel differences **1.6942** (linear), **1.8040** (radial). Large 12000×8000 fixture at a 640×480 viewport retained **1,264,896** render-surface bytes. Actual PNG export maximum difference **2**; PSD composite **0**. Source fixtures unchanged, no page errors. New gradient fills in PSD are baked pixel layers; retain `.ccomp` for editing. Supported gradient-overlay effects exchange color/alpha nodes, with explicit approximation warnings for unsupported independent opacity positions/midpoints.
+- Related native regressions passed: eyedropper **126** exact original-grid samples, difference **0**, nested picker/curve colors and restart settings; curve interactions, transforms and PNG/PSD export. No global-screen input tests or unrelated full suites. A concurrent two-host UI attempt failed a mask assertion; serial reruns passed. Run these focus-sensitive UI scripts sequentially.
+- Build/package/install completed **2026-10-22T20:20:59.9351824+08:00**, installer exit **0**, **211** archive files matched installed SHA256. Setup **1,117,683 bytes**, SHA256 `21a1d52dcb7a9ccb61b0f3f8ed7462183db617d5522a82c24e59bb10d3d42d2c`; ZIP **1,338,412 bytes**, SHA256 `45dee11dfaf3f3c919d58d318ad95f63459f5f26b36aa99b8f26df437e1de690`. Exact backup/install records and evidence: `validation/gradients/installed-package.json` and `REPORT.md`.
+- Formal app was closed before installation and was not launched after installation; no user profile changes, dependency installs, user-process termination, commit or push. Previous full-screen eyedropper validation limits remain as documented below.
+
+# Full-screen eyedropper (2026-10-22)
+
+- Toolbar and color-picker screen sampling added; foreground/Alt-background, single screen pixel, cancel preservation and picker transactions. Native uses one capture per display, frozen-screen overlays and local loupe redraw; Electron uses a temporary transparent desktop-sized host. No schema changes (Windows v13).
+- Native development and Electron screen scripts each completed successfully with a known external-window **#4A91D3**, Alt background, Esc/command abort, picker candidate preservation/cancel restoration and background commit. Existing eyedropper regressions passed on both hosts, including 126 exact sampling comparisons per host with maximum difference 0.
+- **Installed global-input automation did not pass.** Recorded cursor positions departed from the fixture target and selected other colors; later native reruns also had input interference. This has not been isolated or ruled out with exclusive desktop access. Success reports are historical successful runs, not a claim of stable installed-screen validation. No further global-input tests were attempted; user manual verification is pending. Real input scripts require exclusive mouse/keyboard access. No multi-monitor/mixed-DPI/HDR/ICC coverage claim.
+- Final build/package succeeded; installed at **2026-10-22T17:56:31.5738769+08:00**, exit 0, all **207** ZIP files matched installed SHA256. Setup **1,111,350 bytes**, SHA256 `c45982159bc41308420d806a999ab57dc7f0cf8b829a9c08174bea34a6b11cff`; ZIP **1,325,453 bytes**, SHA256 `4efde5fa785e3984c8b0b7a83c8603821a2ec51b12a04fc74bae400fc428aebe`. Exact backup/report: `validation/screen-eyedropper/installed-package.json`; behavior, passing/failing evidence and limits: `validation/screen-eyedropper/REPORT.md`.
+- Final installation was not launched afterward. User settings, files and AI assets preserved; no user process terminated, dependency install, unrelated suite, commit or push.
+
+# Eyedropper movement performance fix (2026-10-22)
+
+- Reproduced trailing debounce starvation (0 updates during 48 moving frames) and repeated full effect work beyond the previous 16 MiB retained-cache cap. Animation-frame scheduling, small display previews for visible composite motion, native nearby pixel caches and a shared-budget 64 MiB effect cap fix these paths. Click/release/copy remain exact; display approximations are labeled in the UI.
+- Same-machine installed comparison: moving updates **0/48 → 47/48** in both plain and large-gradient-effect scenes; effect-scene stop-to-update **1701 → 16.6 ms**. Nearby warm exact sampling maximum **1639.3 → 1.3 ms**. Cold exact effect computation still takes approximately **981 ms**; current/current-and-below first reads and evicted/oversize effects may wait. Visible-composite motion bypasses this work.
+- `verify-eyedropper.cjs` and `benchmark-eyedropper.cjs` passed for Electron, native development package and installed native app, all with isolated profiles. Per host: 126 exact sampling comparisons, maximum premultiplied difference 0; new nearby-cache reuse/invalidation and zoomed precise copy/commit checks passed. Existing interaction/restart regressions passed; no page errors or source fixture edits. Clipboard capture is mocked; OS permission prompts are not validated.
+- Build/package succeeded; installed at 17:17:12 +08:00 after verifying the formal app was closed, installer exit 0, **205** installed files matched archive SHA256. Setup **1,107,519 bytes**, SHA256 `43a297053063f433fa443304970ac245cc0cc0b98ea43aa9f6f3f26bf7f3e432`; ZIP **1,320,214 bytes**, SHA256 `005332ccf290e6be822571ad354b60378efcbba557089bb5a114605abd82d7a1`. Backup and exact evidence in `validation/eyedropper-performance/installed-package.json` and `REPORT.md`.
+- No saved-format changes (Windows v13), dependency installs, unrelated suites, user-setting changes, user-process termination, commit or push. Earlier records below describe previous builds.
+
+# Eyedropper targeted verification (2026-10-22)
+
+User explicitly requested testing after the earlier no-test delivery. `node scripts/verify-eyedropper.cjs --electron` and the installed native equivalent (using `COMPOSITOR_NATIVE_EXECUTABLE`) both **passed**, each with an isolated profile and test-owned documents.
+
+- Each host: **126** original-grid sampling comparisons covering all area sizes, alpha/edges, groups/masks/clipping/adjustments and gradient/pattern/shadow/bevel effects; maximum premultiplied RGBA difference from full-resolution Canvas composition **0**.
+- 12000×8000 document: a requested 51×51 sample returned a 51×51 output. Current-mask gray sampling passed.
+- UI: all layer scopes and sample sizes, empty/outside rejection, Alt background sampling, drag/release/Esc/pointercancel/blur, zoom accuracy, preview toggle, temporary Alt sampling without painting or undo entries, real curve color picker commit/cancel, canvas sample return/commit/undo/Esc and restart settings passed.
+- Original fixture bytes remained unchanged; no page errors. Sampling-only operations preserved serialized layer contents exactly. After separate color-edit undo/reopen, Canvas reconstruction introduced an existing maximum **0.501961** premultiplied channel rounding difference on low-alpha fixture pixels (below 1), with unchanged metadata and shape fields; this is separate from the zero-error sampling comparison.
+- System screen sampling, real clipboard permission interaction and external monitor/ICC environments were not automated. No unrelated full suite was run.
+- Application code was unchanged. No rebuild or reinstallation required. Test-owned instances exited. Reports/screenshots: `validation/eyedropper-tests/`; summary `validation/eyedropper-tests/REPORT.md`.
+
+# Eyedropper enhancement (2026-10-22)
+
+- User chose complete common controls: sample size, layer scope and color feedback. Implemented point/3/5/11/31/51-pixel area sampling; visible/current/current-and-below scopes; alpha-weighted average RGB; original document-grid sampling; loupe, old/new swatches, HEX/RGB/alpha/coordinates, HEX copy and persistent preview/settings.
+- Supports drag sampling, Alt background sampling in the eyedropper, temporary Alt foreground sampling from brush/eraser, cancel restoration, shared canvas sampling from the color picker and optional existing system EyeDropper access. Canvas sampling reopens the original picker without ending its color transaction.
+- Added `src/color-sampler.js`, `eyedropper.js`, `eyedropper.css`; scoped integrations in `app.js`, `index.html`, `color-picker.js`, `pen.js`. `editor.js` recognizes a private sampling-only region flag for bounded surface caching; effects retain their existing full boundaries. No saved-format changes.
+- **No automated or functional tests were run, and no app UI was launched, per user request.** Static review, JavaScript syntax checks and native build/package succeeded. Earlier test reports describe earlier builds; they do not validate this feature. Manual instructions and behavior limits: `EYEDROPPER.md`.
+- Installed at **2026-10-22 05:29:39 +08:00**, after checking the official process was absent. Installer exit code **0**; all **205** archived files match installed SHA256 hashes. Backup: `validation/eyedropper/install-backup-20261022-052936/CompositorZH-Lite`; report: `validation/eyedropper/installed-package.json`. User settings preserved; user will verify behavior.
+- Current Setup **1,106,569 bytes**, SHA256 `2ede0fc72d638096f80c508af074c0ddb746439e550e45c25db63f12668c7741`; ZIP **1,318,995 bytes**, SHA256 `c422fe92a4fb6e42d1a3a56f093b3d53a4722a21e1df71318868343e28da686f`.
+
+# Curve color update fix (2026-10-22)
+
+- User reported that choosing a curve color had no effect. Static inspection identified the modal guard in `pen.js`: picker preview and final change events were rejected while `color-dialog` remained open.
+- The picker now identifies its target. Only the curve color update can pass its own picker modal guard. Curve color transactions defer creation-default persistence until commit and restore draft/default state on cancel; existing project rollback and single-transaction history are retained. Unchanged color events are ignored.
+- Painted curve overlays no longer cover the actual stroke with a blue guide. Path-only mode retains its blue guide; native point/control-polygon editing hints remain.
+- **No functional or automated tests were run, and the official app was not launched, per user request.** JavaScript syntax checks, static review and the native build completed. Earlier test results below describe the previous build, not this fix.
+- Updated installation on 2026-10-22 at 05:12:50 +08:00 after checking the official process was absent. Exit code 0; all **202** archived files matched installed SHA256 hashes. Backup: `validation/curve-color/install-backup-20261022-051246/CompositorZH-Lite`; report: `validation/curve-color/installed-package.json`.
+- Setup **1,102,995 bytes**, SHA256 `366db66b41da0fa4711bc2fd734a10e7202db3df1c53a1d22d8a4dd3535d82b6`; ZIP **1,312,560 bytes**, SHA256 `33881add815353b8de3e62dc827ce3a6e7600de915db9c77d3e59d1deb25de72`. User settings preserved; manual verification is left to the user.
+
 # 验证记录
+
+## 2026-10-15：Rhino 式曲线钢笔、1–11 阶与描边样式（已安装）
+
+- `node --test tests/curves.test.cjs tests/project.test.cjs`：11 项通过。曲线测试覆盖内插点约束、控制多边形、周期接缝、真实曲线包围盒、1–11 阶的开放/闭合曲线、高阶细分误差、端点/虚线/路径不绘制，以及 v12 校验、旧版本拒绝新增路径和非法输入。
+- `node scripts/verify-curves.cjs --electron`、WebView2 和设置 `COMPOSITOR_NATIVE_EXECUTABLE` 后的正式安装版均通过。验证连续布点/预览、Backspace 和 Ctrl+Z 单次撤点、Enter/右键完成、Esc 取消、F10/F11、点拖动取消/pointercancel/撤销重做、插删点、多点微移撤销、闭合/尖角与续画。
+- 界面验证 1/3/5/11 阶的设置/生效/保存、点数不足提示及非法阶数拒绝；旋转、非等比缩放、翻转后节点仍按文档坐标移动，属性尺寸调整及锁定保护通过。完整 1–11 阶数值测试由模型测试覆盖。
+- 圆头与直角的真实像素断言通过；虚线线段与间隙真实像素通过；仅路径样式不产生输出像素。实际宿主分块 PNG 导出与直接 Canvas 参考的预乘 RGBA 差异为 0；分层 PSD 按标准非惰性解码后，预乘 RGBA 最大差异约 1.278，超过 2 的通道数 0，图层数保持。
+- PSD 合成对比使用 `ag-psd.readPsd(..., {useImageData:true})`，因为本轮定位到既有 `readPsdPreview` 的惰性 `getCompositeImageData` 解码未传递透明合成状态，保留了 PSD 白色 matte。该既有预览读取问题没有在本轮扩大修改；导出文件标准解码正常，PSD 曲线仍按像素图层保存。
+- `.ccomp` v12 重启重开后曲线数据、阶数、样式保持可编辑；读取旧 v1–v11，原验证文件字节不变，页面错误 0。原有图层面板结构未重排，未运行无关面板、滤镜、美颜或全套性能测试。
+- 21:50 检查正式程序未运行后备份并静默更新，退出 0；201 个运行文件 SHA256 与 ZIP 一致，用户配置和外置 AI 保留。安装器 1098104 字节，ZIP 1302173 字节，校验文件已更新。
+- 证据：`validation/curves/{electron-result,native-result,installed-result,package,install,installed-files}.json`，同目录预览/虚线/重开截图及 PNG/PSD 实际导出。旧安装 `install-backup-20261015-215049`，旧包 `previous-package/`；操作说明 `PEN_TOOL.md`，格式说明 `../docs/windows-format-v12.md`。
+
+## 2026-10-15：五项面板管理完善（已安装）
+
+- `node --test tests/panel-management.test.cjs`：3 项通过，覆盖旧布局默认值/新增字段校验、工作区序列化、布局签名、期望矩形不被视口适配改写及停靠优先级。
+- `node scripts/verify-panel-management.cjs`、`--electron` 和设置 `COMPOSITOR_NATIVE_EXECUTABLE` 后的正式安装版均通过。覆盖四类固定尺寸拖动的 Esc/pointercancel 恢复、拖动中不写存储、色板/画笔拖动重排/固定标签组合、键盘切换、分离取消、右键菜单、整组停靠和混合组归位。
+- 命名工作区的修改标记、恢复、重命名及同名拒绝、删除取消/确认、导入导出、固定标签组重启恢复通过。900×620 视口适配后，最后布局和命名模板保留期望尺寸；小视口保存/导出/导入后恢复大视口尺寸通过，包括固定侧栏和辅助栏宽度。此项使用 CDP 视口适配，没有据此声明真实多屏/DPI 全覆盖。
+- 原 `verify-panel-return.cjs`、`verify-panel-docking.cjs` 和 `verify-panel-structure.cjs` 的两宿主定向回归通过；原有宽接收区、Ctrl、浮动标题优先级、参考线、辅助面板预览几何、旧工作区导入和画布/固定栏结构保持。
+- 页面错误 0，图层面板节点身份和内部内容保持，验证项目字节不变。未重跑图片圆角编辑、滤镜、美颜或整套测试；`.ccomp` 仍为 v11。操作与可选布局字段见 `PANEL_LAYOUT.md`。
+- 14:09 用户确认保存关闭后更新正式安装，退出 0；197 个运行文件与 ZIP SHA256 一致，用户配置与外置 AI 未更改。安装包 1086257 字节，ZIP 1282594 字节，校验和已更新。
+- 证据：`validation/panel-management/{electron-result,native-result,installed-result,package,install,installed-files}.json`，同目录停靠预览、固定标签和重启恢复截图。旧安装备份在 `install-backup-20261015-140927`，旧包在 `previous-package/`。
+
+## 当前开发版 — 导入图片圆角，2026-10-14
+
+- 遵循用户“只测试这一项”的要求，仅运行 `scripts/native-image-corners.cjs`，未运行滤镜、美颜或全仓库测试。真实 WebView2 PNG 导入、角部悬停显示/移开隐藏、拖动四角同步、Alt 单角、Esc 取消、撤销/重做、保存重开和原像素保持通过；旋转后手柄位置与圆角跟随尺寸调整通过。
+- 仅针对圆角的渲染/导出检查：新源格覆盖度实现的 CPU/GPU 差 0，PNG 分块/预览逐像素差 0；圆角位置 Alpha 0、图片中心 255、原图角 255，圆角外不能命中图片；PSD 烘焙保持圆角且去掉重复半径字段。页面错误 0。证据 `validation/image-corners/result.json`、`hover.png`、`rounded.png`，截图已目视检查。
+- `.ccomp` 新保存 v11，读取 v1–v10，见 [v11 图片圆角](../docs/windows-format-v11.md)。原 PNG 与现有蒙版保留，源坐标半径字段可再次编辑。新模块 `image-corners.js` / `image-corner-model.mjs` / `rounded-image-renderer.js`；源块按可见范围和缩小层级计算，加入共享软预算并随文档释放。
+- `npm run dist:lite` 完成并替换正式安装，安装退出 0，191 个运行文件与 ZIP SHA256 一致。安装版仅做此功能的只读复查，已保存圆角读取/悬停显隐/实际像素 0/255 通过，验证源文件字节保持、无页面错误。证据 `installed.json`、`installed.png`、`installed-files.json`、`install.json`（同一目录）。备份 `install-backup-20261014-172617`；安装包 1076707 字节、ZIP 1267967 字节，SHA256SUMS 已更新，用户配置、外置 AI 与源项目保留，未提交/推送。
 
 ## 当前开发版 — 第二步完整模型本地美颜，2026-10-14
 
@@ -379,3 +574,52 @@ node scripts/portable-smoke.cjs
 免安装 EXE 会通过 NSIS 启动解压后的进程，不直接使用 Playwright 的 Electron 启动器；专用脚本连接其本地调试端口验证运行。
 
 安装向导已成功构建，但未在本机执行安装/卸载，以免添加系统安装记录与桌面快捷方式。未测试 ARM64、不同 DPI、多屏、触控笔及其他电脑的字体环境。程序未签名；开发打包依赖的 npm audit 有中等风险提示，发布程序无生产 npm 依赖，`npm audit --omit=dev` 为 0。
+
+
+## 2026-10-14：图片属性与工作区 UI（定向）
+
+- `node scripts/verify-ui-workspaces.cjs`（WebView2）和 `node scripts/verify-ui-workspaces.cjs --electron` 均通过，仅检查本轮新增功能，无页面错误。
+- 图片圆角输入/拖动为整数，属性栏链接/单角与多选统一调整、混合值、批量撤销重做及透明度通过；源 PNG 数据保持一致。角旁未增加数字框。
+- 属性面板拖出、调整大小、蓝色吸附预览/松开停靠、右图标条、折叠/展开及重启尺寸恢复通过；图层面板内容保持一致。
+- 命名保存两个工作区、同名更新、切换、导出当前/全部、导入重名另存/覆盖及错误文件保持原库通过；工作区文件不含源图片或圆角数值。
+- 证据：`validation/ui-workspaces/native-result.json`、`electron-result.json` 和同目录窗口/吸附截图；`.ccomp` 保存格式仍为 v11。
+
+- 正式安装更新于 18:19，退出 0；195 个运行文件与 ZIP SHA256 一致。安装版仅只读复查本项属性栏/工作区菜单，源验证项目字节不变、无页面错误；见 `validation/ui-workspaces/installed.json`、`installed-window.png`。安装包 EXE 1081366 字节，ZIP 1275959 字节。
+
+
+## 2026-10-14：辅助属性面板结构修正（定向）
+
+- `node scripts/verify-panel-structure.cjs` 与 `--electron` 两宿主通过，仅验证布局修正及其工作区保存恢复。
+- 确认独立长属性面板在窄图标栏左侧，色板/画笔/图层固定栏在图标栏右侧；展开、收起、调宽、浮出与吸附后画布及固定栏几何不变，图层 DOM 保持一致；面板底部不遮状态栏。
+- 蓝色左侧停靠预览、工作区展开/收起切换、旧工作区导入、重启恢复通过。验证项目文件字节不变，无页面错误；未重复圆角编辑、滤镜等测试。
+- 证据：`validation/panel-structure/native-result.json`、`electron-result.json`，同目录展开/吸附/恢复窗口截图已目视检查。
+
+- 18:40 正式安装替换退出 0，195 个运行文件 SHA256 与 ZIP 一致。安装版只读结构/截图复查通过，源验证项目不变；见 `validation/panel-structure/installed-result.json`、`installed-expanded.png`。EXE 1081598 字节，ZIP 1276630 字节。
+
+
+## 2026-10-14：PS 式面板吸附与安装桌面快捷方式（定向）
+
+- `node scripts/verify-panel-docking.cjs` / `--electron` 均通过，仅检查本次交互：边缘吸附与参考线、浮动标签组的合并/切换/分离、Ctrl 暂停吸附/停靠、Esc 恢复、组停靠、辅助面板标题停靠、色板与画笔回原位。
+- 工作区和重启恢复分组、活动标签通过；右侧图层 DOM 保持一致，验证项目字节不变，页面错误 0；未重复图片圆角、滤镜、美颜等测试。
+- 证据：`validation/panel-docking/native-result.json`、`electron-result.json` 及同目录边缘/预览/标签组/恢复窗口截图。
+- 轻量 NSIS 安装/更新自动创建当前用户桌面快捷方式，显式应用图标；Electron 配置 `createDesktopShortcut: always` 按本地 schema 确认，完整 Electron 安装器未重新打包。
+
+- 正式安装更新于 18:56，退出 0，196 个运行文件 SHA256 与 ZIP 一致；安装版只做标题栏停靠预览/标签合并复查通过，无页面错误、验证项目不变。备份旧快捷方式并在缺失状态安装，桌面快捷方式自动重建，目标/工作目录/EXE 图标正确；见 `validation/panel-docking/desktop-shortcut.json`、`install.json`、`installed-result.json`、`installed-group.png`。EXE 1083459 字节，ZIP 1279056 字节。
+
+
+## 2026-10-15：色板/画笔侧栏归位修复（定向）
+
+- 原版在截图位置（图标栏左侧、色板区域底部）复现无法触发停靠；此前仅测原标题窄条，遗漏自然拖放位置。
+- `node scripts/verify-panel-return.cjs` / `--electron` 通过：色板底部归位、画笔侧栏顶部归位、实际归位区域蓝色预览、Ctrl 暂停、点击标签不误停靠、Esc 撤回、侧栏上浮动标题优先合并。
+- 归位后固定栏矩形和图层 DOM 与原始一致，验证项目字节不变、页面错误 0；未运行其他功能测试。记录 `validation/panel-return/native-result.json`、`electron-result.json`，同目录截图已查看。
+- 新安装包已完成，EXE 1083045 字节、ZIP 1279167 字节；ZIP 校验通过，包内 panels.js 与源码一致，SHA256SUMS 更新。用户确认关闭后，13:47 替换安装退出 0，196 个安装文件 SHA256 与 ZIP 一致。安装版仅复查截图两种归位位置/预览通过，图层与验证项目保持不变、页面错误 0；见同目录 installed-result.json、installed-files.json、install.json。
+# Curve editing, spacing, defaults and icon update (2026-10-22)
+
+- Scope: move-tool double-click point editing (including dash gaps and path-only geometry), blue node hover with a fixed screen-space hit radius, endpoint markers, persistent optional pre-drag reference, input-point snapping/Ctrl bypass, independent visible dash spacing, degree preview, rebuild/connection preview and application, persistent creation/operation defaults, original four-node icon styling, and system arrow while drawing.
+- `node --test tests/curves.test.cjs tests/project.test.cjs`: **15 passed**. Includes v12 compatibility, v13 field guards, affine-transformed connection geometry, endpoint/tangent behavior and open/closed rebuilds.
+- `node scripts/verify-curve-editing.cjs --electron` and native equivalent: passed. Double-click did not mutate document/history; zoomed hover, optional reference cancellation/undo, live degree preview, Shift+P cycling, point snapping/Ctrl bypass, preview/apply/cancel/undo/redo, straight-line spacing, and restart defaults passed. At widths 2/10/30, a requested 12 px round-cap blank gap measured **12/12/12 pixels**.
+- Existing `verify-curves.cjs` passed on Electron and native: input/drag/degree/style/closure/transform/lock regressions, project reopen, PNG and layered PSD host export. Native PNG premultiplied difference max **0**; PSD max **1.2785**, no channels above the existing 2-value tolerance. Existing PSD preview limitations remain unchanged.
+- Both hosts reported no page errors. Isolated profiles, screenshots, fixtures and JSON reports: `validation/curve-editing/` and `validation/curves/`. User settings and running documents were not touched by tests.
+- Native build and NSIS packaging succeeded. Setup: **1,102,816 bytes**, SHA256 `cc85b3dd36c5f584cfb8c40c0525028608aab9f586e5840a6216bbcb1a61f8b2`; ZIP: **1,312,171 bytes**, SHA256 `2d05891ad3be0bce09249a328c19f4e752838ce75c761e8aee785cc8d634ec96`. Previous packages were copied under `validation/curve-editing/previous-package-*`.
+- New saves are Windows v13; v1–v12 remain readable. See `PEN_TOOL.md` and `../docs/windows-format-v13.md`. No Mac schema changes, commit or push.
+- Installed on 2026-10-22 at 05:07:26 +08:00 after explicit user confirmation and a process check. Installer exit code 0; all **202** archive files matched installed SHA256 hashes. Installation backup: `validation/curve-editing/install-backup-20261022-050722/CompositorZH-Lite`; report: `validation/curve-editing/installed-package.json`. The user then requested to test the installed app themselves; **no post-install functional tests were run**, and the installed app was not launched. Existing user settings were preserved.

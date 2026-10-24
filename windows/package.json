@@ -35,6 +35,11 @@
     "files": [
       "main.cjs",
       "preload.cjs",
+      "automation-pipe.cjs",
+      "export-sessions.cjs",
+      "png-stream-check.cjs",
+      "raster-store.cjs",
+      "image-imports.cjs",
       "project.cjs",
       "image-metadata.cjs",
       "psd.cjs",
@@ -71,7 +76,7 @@
         "zh_CN"
       ],
       "language": "2052",
-      "createDesktopShortcut": true
+      "createDesktopShortcut": "always"
     },
     "compression": "normal",
     "asarUnpack": [

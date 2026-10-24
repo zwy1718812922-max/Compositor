@@ -1,0 +1,6 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');
+test('all executor lanes share admission and document identity without allowing AI to block preview',async()=>{
+ const {createManagedJobs,managedTasks}=await import('../src/managed-jobs.js'),{memoryBudget}=await import('../src/memory-budget.mjs'),ai=createManagedJobs('ai-test'),render=createManagedJobs('render-test'),owner={_documentId:'stable-session',_revision:7};let finish;
+ try{const inference=ai.submit({owner,kind:'ai',estimatedBytes:64,run:()=>new Promise(resolve=>finish=resolve)});await new Promise(r=>setImmediate(r));let task;const preview=await render.submit({owner,kind:'preview',estimatedBytes:32,run:()=>{task=managedTasks();return true;}});assert(preview);assert.equal(task.length,2);assert.equal(new Set(task.map(t=>t.taskId)).size,2);assert(task.every(t=>t.documentId==='stable-session'&&t.revision===7));assert.equal(memoryBudget.stats().reservedBytes,64);ai.clear();assert.equal(await inference,null);assert.equal(memoryBudget.stats().reservedBytes,64);finish(null);await new Promise(r=>setImmediate(r));assert.equal(memoryBudget.stats().reservedBytes||0,0);assert.equal(managedTasks().length,0);
+ }finally{ai.dispose();render.dispose();}
+});

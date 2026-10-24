@@ -37,7 +37,7 @@ internal sealed class EditorWindow : Form {
     const string Origin="https://compositor.local/",PageUrl=Origin+"src/index.html";
     readonly WebView2 web=new WebView2();readonly StartupPanel splash=new StartupPanel();
     readonly bool testing=Environment.GetEnvironmentVariable("COMPOSITOR_TEST")=="1";
-    bool dirty;string currentPath,pendingPath,exportPath,mockOpen,mockSave;
+    bool dirty;string currentPath,pendingPath,exportPath,mockOpen,mockSave;AutomationPipe automation;RasterStore rasterCache;readonly ExportSessions pngExports=new ExportSessions();readonly Dictionary<string,string> pngBatches=new Dictionary<string,string>();
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
     static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength=int.MaxValue,RecursionLimit=128 }; }
@@ -59,17 +59,20 @@ internal sealed class EditorWindow : Form {
         try {
             var profile=Environment.GetEnvironmentVariable("COMPOSITOR_PROFILE");if(String.IsNullOrEmpty(profile))profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CompositorZH","WebView2");
             var options=new CoreWebView2EnvironmentOptions();options.Language="zh-CN";var port=Environment.GetEnvironmentVariable("COMPOSITOR_DEBUG_PORT");int debugPort;if(testing&&Int32.TryParse(port,out debugPort)&&debugPort>0&&debugPort<65536)options.AdditionalBrowserArguments="--remote-debugging-port="+debugPort;
+            rasterCache=new RasterStore(Path.Combine(profile,"RasterCache"));
             var environment=await CoreWebView2Environment.CreateAsync(null,profile,options);await web.EnsureCoreWebView2Async(environment);
             var core=web.CoreWebView2;core.SetVirtualHostNameToFolderMapping("compositor.local",AppDomain.CurrentDomain.BaseDirectory,CoreWebView2HostResourceAccessKind.DenyCors);
             core.AddWebResourceRequestedFilter("https://compositor-import.local/_import/*",CoreWebView2WebResourceContext.All);
+            core.AddWebResourceRequestedFilter("https://compositor-import.local/_raster/*",CoreWebView2WebResourceContext.All);
             core.WebResourceRequested+=delegate(object sender,CoreWebView2WebResourceRequestedEventArgs e){
+                if(new Uri(e.Request.Uri).AbsolutePath.StartsWith("/_raster/")){try{var parts=new Uri(e.Request.Uri).AbsolutePath.Substring(9).Split('/');if(e.Request.Method!="GET"||parts.Length!=2)throw new Exception();var bytes=rasterCache.Read(parts[0],parts[1]);e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(bytes),200,"OK","Content-Type: application/octet-stream\r\nAccess-Control-Allow-Origin: https://compositor.local\r\nCache-Control: no-store");}catch{e.Response=core.Environment.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");}return;}
                 var token=new Uri(e.Request.Uri).AbsolutePath.Substring("/_import/".Length);string file;
                 if(e.Request.Method!="GET"||!imports.TryGetValue(token,out file)){e.Response=core.Environment.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");return;}
                 imports.Remove(token);
-                try {var stream=File.OpenRead(file);importStreams[token]=stream;e.Response=core.Environment.CreateWebResourceResponse(stream,200,"OK","Content-Type: application/octet-stream\r\nAccess-Control-Allow-Origin: https://compositor.local\r\nCache-Control: no-store");}
+                try {Stream stream;if(!importStreams.TryGetValue(token,out stream)){stream=File.OpenRead(file);importStreams[token]=stream;}var mime=Path.GetExtension(file).Equals(".png",StringComparison.OrdinalIgnoreCase)?"image/png":"application/octet-stream";e.Response=core.Environment.CreateWebResourceResponse(stream,200,"OK","Content-Type: "+mime+"\r\nAccess-Control-Allow-Origin: https://compositor.local\r\nCache-Control: no-store");}
                 catch {e.Response=core.Environment.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");}
             };
-            FormClosed+=delegate {foreach(var stream in importStreams.Values)stream.Dispose();importStreams.Clear();imports.Clear();};
+            FormClosed+=delegate {if(rasterCache!=null)rasterCache.Dispose();pngExports.Dispose();pngBatches.Clear();if(automation!=null)automation.Dispose();if(screenPicker!=null)screenPicker.Finish(null);foreach(var stream in importStreams.Values)stream.Dispose();importStreams.Clear();imports.Clear();};
             core.Settings.AreDefaultContextMenusEnabled=false;core.Settings.AreDevToolsEnabled=testing;core.Settings.IsStatusBarEnabled=false;core.Settings.IsZoomControlEnabled=false;
             core.Settings.IsGeneralAutofillEnabled=false;core.Settings.IsPasswordAutosaveEnabled=false;
             core.NavigationStarting+=delegate(object sender,CoreWebView2NavigationStartingEventArgs e){if(e.Uri!=PageUrl)e.Cancel=true;};
@@ -94,19 +97,40 @@ internal sealed class EditorWindow : Form {
     string OpenPath(string filter,bool images=false) { if(testing&&!String.IsNullOrEmpty(mockOpen))return mockOpen;using(var d=new OpenFileDialog { Title=images?"导入图片为图层":"打开项目或 PSD",Filter=filter,CheckFileExists=true,Multiselect=images })return d.ShowDialog(this)==DialogResult.OK?d.FileName:null; }
     string SavePath(string filter,string name) { if(testing&&!String.IsNullOrEmpty(mockSave))return mockSave;using(var d=new SaveFileDialog { Title="选择保存位置",Filter=filter,FileName=name,AddExtension=true,OverwritePrompt=true })return d.ShowDialog(this)==DialogResult.OK?d.FileName:null; }
     static byte[] ReadBytes(string file) { return File.ReadAllBytes(file); }
+    object StagePNG(string file,List<string> created) {
+        if(imports.Count+importStreams.Count>=32)throw new Exception("待导入图片过多。");var stream=File.OpenRead(file);
+        try{var header=new byte[24];if(stream.Read(header,0,24)!=24||BitConverter.ToString(header,0,8)!="89-50-4E-47-0D-0A-1A-0A"||Encoding.ASCII.GetString(header,12,4)!="IHDR")throw new Exception("PNG 图片损坏。");long width=((long)header[16]<<24)|((long)header[17]<<16)|((long)header[18]<<8)|header[19],height=((long)header[20]<<24)|((long)header[21]<<16)|((long)header[22]<<8)|header[23];if(width<1||height<1||width>16384||height>16384)throw new Exception("图片尺寸超过限制。");stream.Position=0;var token=Guid.NewGuid().ToString("N");imports[token]=file;importStreams[token]=stream;created.Add(token);return new{name=Path.GetFileName(file),token,url="https://compositor-import.local/_import/"+token,pixelCount=width*height};}
+        catch{stream.Dispose();throw;}
+    }
     static void AtomicWrite(string file,byte[] data) {
         file=Path.GetFullPath(file);var temp=Path.Combine(Path.GetDirectoryName(file),"."+Path.GetFileName(file)+"."+Guid.NewGuid()+".tmp");
         try { File.WriteAllBytes(temp,data);if(File.Exists(file))File.Replace(temp,file,null);else File.Move(temp,file); }finally {if(File.Exists(temp))File.Delete(temp);}
     }
-    AiService ai;
+    AiService ai;ScreenColorPicker screenPicker;string screenPickerId;
     async Task<object> Dispatch(string method,object payload) {
         var p=Object(payload);
         switch(method) {
+            case "raster:create":return rasterCache.Create();
+            case "raster:begin":return rasterCache.Begin(p);
+            case "raster:write":return await rasterCache.Append(p);
+            case "raster:commit":return await rasterCache.Commit(p);
+            case "raster:release":return rasterCache.Release(p);
+            case "raster:stats":return rasterCache.Stats();
+            case "png:batchBegin":{if(pngBatches.Count>=4)throw new Exception("画板导出会话过多。");string directory=null;if(testing&&!String.IsNullOrEmpty(mockSave))directory=Path.GetDirectoryName(mockSave);else using(var d=new FolderBrowserDialog{Description="选择全部画板的导出文件夹",ShowNewFolderButton=true})if(d.ShowDialog(this)==DialogResult.OK)directory=d.SelectedPath;if(directory==null)return null;var id=Guid.NewGuid().ToString("N");pngBatches[id]=directory;return new {batchId=id};}
+            case "png:batchEnd":pngBatches.Remove(Field(p,"batchId"));return true;
+            case "png:begin":{var batch=Field(p,"batchId");string file;if(batch.Length>0){string directory;if(!pngBatches.TryGetValue(batch,out directory))throw new Exception("画板导出会话无效。");var name=Field(p,"name");foreach(var c in Path.GetInvalidFileNameChars())name=name.Replace(c,'_');name=name.TrimEnd(' ','.');if(name.Length>120)name=name.Substring(0,120);if(name.Length==0)name="画板";if(System.Text.RegularExpressions.Regex.IsMatch(name,@"\A(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)",System.Text.RegularExpressions.RegexOptions.IgnoreCase))name="_"+name;file=Path.Combine(directory,name+".png");int index=1;while(File.Exists(file))file=Path.Combine(directory,name+" ("+(++index)+").png");}else file=SavePath("PNG 图片|*.png","作品.png");return file==null?null:pngExports.Begin(file,p);}
+            case "png:write":return await pngExports.Write(p);
+            case "png:commit":return await pngExports.Commit(p);
+            case "png:abort":return pngExports.Abort(p);
+            case "automation:reply":if(automation!=null)automation.Reply(p);return true;
             case "ai:cancel":return ai!=null&&ai.Cancel();
             case "ai:run":if(ai==null)ai=new AiService(AppDomain.CurrentDomain.BaseDirectory,Environment.GetEnvironmentVariable("COMPOSITOR_AI_ROOT")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CompositorZH","AI"),data=>{if(!IsDisposed)BeginInvoke(new Action(()=>web.CoreWebView2.PostWebMessageAsJson(Json().Serialize(new {aiProgress=data}))));});return await ai.Run(p);
             case "fonts:list":return await Task.Run(()=>FontCatalog.Read());
+            case "workspace:export":{var text=StringValue(payload);if(text==null||text.Length>1024*1024)throw new Exception("工作区文件不能超过 1 MB。");var data=Object(Json().DeserializeObject(text));if(Field(data,"format")!="compositor-ui-workspaces"||Number(Get(data,"version"))!=1)throw new Exception("工作区数据无效。");var file=SavePath("工作区 JSON|*.json","工作区.json");if(file==null)return null;await Task.Run(()=>AtomicWrite(file,Encoding.UTF8.GetBytes(text)));return file;}
+            case "screen:pickColor":{var token=StringValue(payload);if(token.Length<1||token.Length>100||screenPicker!=null)throw new Exception("屏幕取色正在进行。");var picker=new ScreenColorPicker();screenPicker=picker;screenPickerId=token;try{return await picker.Open(this);}finally{if(screenPicker==picker){screenPicker=null;screenPickerId=null;}picker.Dispose();}}
+            case "screen:cancelColor":if(screenPicker!=null&&screenPickerId==StringValue(payload)){screenPicker.Finish(null);return true;}return false;
             case "color:profile":{var file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","spool","drivers","color","RSWOP.icm");if(StringValue(payload)=="custom")file=OpenPath("CMYK ICC 配置文件|*.icc;*.icm");if(file==null)return null;var b=await Task.Run(()=>ReadBytes(file));if(b.Length<128||b.Length>4*1024*1024||Encoding.ASCII.GetString(b,36,4)!="acsp"||Encoding.ASCII.GetString(b,16,4)!="CMYK")throw new Exception("请选择 CMYK ICC 配置文件。");return Convert.ToBase64String(b);}
-            case "renderer:ready":splash.Hide();splash.Dispose();return true;
+            case "renderer:ready":splash.Hide();splash.Dispose();if(automation==null)automation=AutomationPipe.Start(message=>{if(!IsDisposed)BeginInvoke(new Action(()=>{if(!IsDisposed)web.CoreWebView2.PostWebMessageAsJson(message);}));});return true;
             case "document:dirty":dirty=Flag(payload);return true;
             case "document:commit":currentPath=Get(p,"kind")!=null?StringValue(Get(p,"path")):StringValue(payload)=="open"?pendingPath:null;if(String.IsNullOrEmpty(currentPath))currentPath=null;pendingPath=null;return true;
             case "document:close":if(!dirty)Close();return true;
@@ -125,13 +149,14 @@ internal sealed class EditorWindow : Form {
                 var project=Json().DeserializeObject(Encoding.UTF8.GetString(bytes));pendingPath=file;return new {project,path=file,name};
             }
             case "project:save": {
-                var project=Object(Get(p,"project"));if(Field(project,"format")!="com.compositor.windows"||Number(Get(project,"version"))<1||Number(Get(project,"version"))>10)throw new Exception("项目格式无效。");
+                var project=Object(Get(p,"project"));var version=Number(Get(project,"version"));if(Field(project,"format")!=ProjectFormat.Id||version!=Math.Truncate(version)||version<ProjectFormat.MinVersion||version>ProjectFormat.CurrentVersion)throw new Exception("项目格式无效。");
                 var file=currentPath;if(file==null||Flag(Get(p,"saveAs")))file=SavePath("Compositor 项目|*.ccomp",file??"未命名.ccomp");if(file==null)return null;
                 var bytes=Encoding.UTF8.GetBytes(Json().Serialize(project));await Task.Run(()=>AtomicWrite(file,bytes));currentPath=file;return new {path=file,name=Path.GetFileNameWithoutExtension(file)};
             }
             case "image:import": {
                 string[] files;if(testing&&!String.IsNullOrEmpty(mockOpen))files=new[]{mockOpen};else using(var d=new OpenFileDialog {Title="导入图片为图层",Filter="图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp",Multiselect=true}){if(d.ShowDialog(this)!=DialogResult.OK)return new object[0];files=d.FileNames;}
-                var output=new List<object>();long total=0;foreach(var file in files){total+=new FileInfo(file).Length;var ext=Path.GetExtension(file).ToLowerInvariant();var mime=ext==".png"?"image/png":ext==".jpg"||ext==".jpeg"?"image/jpeg":ext==".webp"?"image/webp":ext==".bmp"?"image/bmp":null;if(mime==null)throw new Exception("不支持此图片格式。");var bytes=await Task.Run(()=>ReadBytes(file));output.Add(new {name=Path.GetFileName(file),data="data:"+mime+";base64,"+Convert.ToBase64String(bytes)});}return output;
+                var output=new List<object>();var created=new List<string>();try{foreach(var file in files){var ext=Path.GetExtension(file).ToLowerInvariant();var mime=ext==".png"?"image/png":ext==".jpg"||ext==".jpeg"?"image/jpeg":ext==".webp"?"image/webp":ext==".bmp"?"image/bmp":null;if(mime==null)throw new Exception("不支持此图片格式。");if(mime=="image/png"){output.Add(StagePNG(file,created));continue;}var bytes=await Task.Run(()=>ReadBytes(file));output.Add(new {name=Path.GetFileName(file),data="data:"+mime+";base64,"+Convert.ToBase64String(bytes)});}return output;}
+                catch{foreach(var token in created){Stream stream;if(importStreams.TryGetValue(token,out stream)){stream.Dispose();importStreams.Remove(token);}imports.Remove(token);}throw;}
             }
             case "artboards:export": {
                 var format=Field(p,"format");if(format!="png"&&format!="jpeg")throw new Exception("图片格式无效。");var items=Get(p,"items") as object[];if(items==null||items.Length<1)throw new Exception("画板导出数据无效。");

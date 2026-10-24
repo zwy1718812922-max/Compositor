@@ -23,7 +23,7 @@ export function preparePsd(project) {
       const raw = ['text','shape'].includes(layer.type) ? rasterize(layer) : layer;
       const safe = { ...raw, mask: undefined, opacity: 1, visible: true, blend: 'source-over' };
       // Text's actual ink may extend above its top baseline. Render through rasterize.
-      Object.assign(converted, bake(raw, ctx => drawLayer(ctx, safe,project),undefined,filterPadding(raw.filters),raw.filters?.length?project:undefined));delete converted.filters; converted.type = 'raster';if(layer.type==='fill'&&['solid','gradient'].includes(layer.fill.kind)&&(layer.fill.alpha??1)===1&&layer.x===0&&layer.y===0&&layer.scale===1&&(layer.scaleY??1)===1&&!layer.rotation&&!layer.skew)converted.psdFill=layer.fill;
+      Object.assign(converted, bake(raw, ctx => drawLayer(ctx, safe,project),undefined,filterPadding(raw.filters),raw.filters?.length?project:undefined));delete converted.filters;delete converted.cornerRadii; converted.type = 'raster';if(layer.type==='fill'&&!layer.fill.gradient&&['solid','gradient'].includes(layer.fill.kind)&&(layer.fill.alpha??1)===1&&layer.x===0&&layer.y===0&&layer.scale===1&&(layer.scaleY??1)===1&&!layer.rotation&&!layer.skew)converted.psdFill=layer.fill;
       for (const key of ['text', 'font', 'fontSize', 'color', 'bold']) delete converted[key];
       if (layer.type === 'text') {
         const [a,b,c,d] = affine(layer);

@@ -1,9 +1,17 @@
+import {numericScrubValue} from './numeric-scrub-value.mjs';
 export function setupNumericScrubbing(state) {
   let drag=null,ignoreClick=false;
   const numeric=e=>e?.matches('input[type=number],input[type=range]');
-  function finish(cancel=false) {
-    if(!drag)return;const d=drag;drag=null;document.body.classList.remove('numeric-dragging');state.end?.(cancel,d.transaction);setTimeout(()=>ignoreClick=false,0);
-    if(cancel){d.input.value=d.initial;d.input.dispatchEvent(new Event('input',{bubbles:true}));if(!d.transaction?.pushed)d.input.dispatchEvent(new Event('change',{bubbles:true}));}
+  function apply(d){
+    cancelAnimationFrame(d.frame);d.frame=null;const value=d.value;d.value=null;
+    if(value==null||Number(d.input.value)===Number(value))return;
+    d.input.value=value;d.input.dispatchEvent(new Event('input',{bubbles:true}));d.input.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  async function finish(cancel=false) {
+    if(!drag)return;const d=drag;drag=null;cancelAnimationFrame(d.frame);if(!cancel)apply(d);document.body.classList.remove('numeric-dragging');
+    try{const handled=await state.end?.(cancel,d.transaction);
+      if(cancel){const changed=d.input.value!==d.initial;d.input.value=d.initial;if(!handled&&changed){d.input.dispatchEvent(new Event('input',{bubbles:true}));d.input.dispatchEvent(new Event('change',{bubbles:true}));}}
+    }finally{setTimeout(()=>ignoreClick=false,0);}
   }
   document.addEventListener('pointerdown',e=>{
     if(e.button!==0||drag||state.busy())return;
@@ -19,12 +27,12 @@ export function setupNumericScrubbing(state) {
     if(!d.active&&Math.abs(dx)<4)return;
     if(!d.active){d.active=true;d.transaction=state.begin(d.input);document.body.classList.add('numeric-dragging');}
     e.preventDefault();const step=d.input.step==='any'?0.1:Number(d.input.step)||1, min=d.input.min===''?-100000:Number(d.input.min),max=d.input.max===''?100000:Number(d.input.max);
-    const precision=Math.max(0,(String(step).split('.')[1]||'').length),sensitivity=e.shiftKey?.1:e.altKey?10:1;
-    const value=Math.max(min,Math.min(max,Number(d.initial)+Math.round(dx*sensitivity)*step)).toFixed(precision);
-    d.input.value=value;d.input.dispatchEvent(new Event('input',{bubbles:true}));d.input.dispatchEvent(new Event('change',{bubbles:true}));ignoreClick=true;
+    d.value=numericScrubValue({initial:d.initial,step,min,max,pixelsPerStep:d.input.dataset.scrubPixels},dx,e);
+    if(!d.frame)d.frame=requestAnimationFrame(()=>{if(drag===d)apply(d);});ignoreClick=true;
   },{capture:true,passive:false});
   document.addEventListener('pointerup',()=>finish(),true);document.addEventListener('pointercancel',()=>finish(true),true);
   document.addEventListener('click',e=>{if(ignoreClick){e.preventDefault();e.stopPropagation();ignoreClick=false;}},true);
   document.addEventListener('keydown',e=>{if(drag?.active&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finish(true);}},true);
   window.addEventListener('blur',()=>finish());
+  return {cancel:()=>finish(true)};
 }
