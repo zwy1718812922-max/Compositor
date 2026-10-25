@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('desktop', {
   fonts:()=>ipcRenderer.invoke('fonts:list'),
   exportWorkspace:text=>ipcRenderer.invoke('workspace:export',text),
   importImages: () => ipcRenderer.invoke('image:import'),
+  beginProjectSave:p=>ipcRenderer.invoke('project:begin',p),beginProjectAsset:p=>ipcRenderer.invoke('project:assetBegin',p),writeProjectAsset:p=>ipcRenderer.invoke('project:assetWrite',p),finishProjectAsset:p=>ipcRenderer.invoke('project:assetEnd',p),commitProjectSave:p=>ipcRenderer.invoke('project:commit',p),abortProjectSave:p=>ipcRenderer.invoke('project:abort',p),releaseProjectSource:p=>ipcRenderer.invoke('project:sourceRelease',p),projectStoreStats:p=>ipcRenderer.invoke('project:stats',p),listRecoveries:p=>ipcRenderer.invoke('recovery:list',p),openRecovery:p=>ipcRenderer.invoke('recovery:open',p),discardRecovery:p=>ipcRenderer.invoke('recovery:discard',p),releaseRecoveryClaim:p=>ipcRenderer.invoke('recovery:release',p),forgetCheckpoint:p=>ipcRenderer.invoke('recovery:forget',p),
+
   releaseImportedImage:token=>ipcRenderer.invoke('image:release',token),
   exportArtboards:(items,format,resolution)=>ipcRenderer.invoke('artboards:export',items,format,resolution),
   exportImage: (data, format, resolution) => ipcRenderer.invoke('image:export', data, format, resolution),

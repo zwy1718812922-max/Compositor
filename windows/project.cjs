@@ -1,7 +1,7 @@
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {validateProject,pngPixels,MAX_BYTES}=require('./src/persistence/project-schema.mjs');
 async function readProject(file) {
-  return validateProject(JSON.parse(await fs.readFile(file, 'utf8')));
+  const project=validateProject(JSON.parse(await fs.readFile(file,'utf8')));if(project.layers.some(layer=>layer.asset||layer.mask?.asset))throw Error('二进制资产需要完整的.ccompx项目容器。');return project;
 }
 async function atomicWrite(file, data) {
   const temp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomUUID()}.tmp`);

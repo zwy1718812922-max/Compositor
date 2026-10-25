@@ -1,6 +1,6 @@
 {
   "name": "compositor-windows-zh",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Compositor 中文 Windows 桌面版",
   "author": "Compositor contributors",
   "license": "MIT",
@@ -32,6 +32,11 @@
     "directories": {
       "output": "dist"
     },
+    "extraResources": [
+      {"from":"../docs/windows-format-v16.md","to":"docs/windows-format-v16.md"},
+      {"from":"../docs/windows-format-v16-rfc.md","to":"docs/windows-format-v16-rfc.md"},
+      {"from":"../docs/windows-p6-execution.md","to":"docs/windows-p6-execution.md"}
+    ],
     "files": [
       "main.cjs",
       "preload.cjs",
@@ -40,6 +45,8 @@
       "png-stream-check.cjs",
       "raster-store.cjs",
       "image-imports.cjs",
+      "project-container.cjs",
+      "recovery-store.cjs",
       "project.cjs",
       "image-metadata.cjs",
       "psd.cjs",

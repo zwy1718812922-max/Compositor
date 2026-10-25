@@ -17,3 +17,11 @@ test('desktop deadlines and abort before dispatch do not retain requests',async(
  const operation=port.invoke('fonts',[],{signal:abort.signal});abort.abort();await operation;assert.equal(calls,0);
  assert.equal((await port.invoke('fonts',[],{timeoutMs:5})).code,'HOST_TIMEOUT');assert.equal(port.pendingCount,0);port.dispose();
 });
+
+test('invalid and late project replies release their file source and recovery claim',async()=>{
+ const released=[],claims=[];let reply;
+ const value={project:{format:'invalid'},storage:{id:'source'},recoveryId:'record',recoveryClaim:'claim'};
+ const port=createDesktopPort({openRecovery:async()=>({ok:true,value}),releaseProjectSource:id=>released.push(id),releaseRecoveryClaim:p=>claims.push(p),openProject:()=>new Promise(resolve=>reply=resolve)});
+ assert.equal((await port.openRecovery({id:'record'})).ok,false);assert.deepEqual(released,['source']);assert.deepEqual(claims,[{id:'record',claim:'claim'}]);
+ const abort=new AbortController(),pending=port.invoke('openProject',[],{signal:abort.signal});await Promise.resolve();await Promise.resolve();abort.abort();await pending;reply({ok:true,value});await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(released,['source','source']);assert.equal(claims.length,2);port.dispose();
+});

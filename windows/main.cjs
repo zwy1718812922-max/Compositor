@@ -15,11 +15,14 @@ function processPsd(action,payload) {
   }
   return new Promise((resolve,reject) => { const id = ++psdSerial; pendingPsd.set(id,{resolve,reject}); psdWorker.postMessage({id,action,payload}); });
 }
-let win, dirty = false, currentPath = null, pendingPath = null, screenPicker, automation;
+let win, dirty = false, currentPath = null, activeDocumentId=null, pendingPath = null, pendingLegacy = null, screenPicker, automation;
 const pngExports=require('./export-sessions.cjs').createExportSessions(),pngBatches=new Map();
-let rasterCache;
+let rasterCache,recovery;
 const imageImports=require('./image-imports.cjs').createImageImports();
-protocol.registerSchemesAsPrivileged(['compositor-raster','compositor-image'].map(scheme=>({scheme,privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}})));
+const projectFiles=require('./project-container.cjs').createProjectContainers({authorizeWrite:(context,size)=>recovery?.authorize(context,size)});
+protocol.registerSchemesAsPrivileged(['compositor-raster','compositor-image','compositor-project'].map(scheme=>({scheme,privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}})));
+async function containerFile(file){const h=await fs.open(file,'r');try{const bytes=Buffer.alloc(8);await h.read(bytes,0,8,0);return bytes.toString()==='CCOMP16\n';}finally{await h.close();}}
+async function openEditable(file){return await containerFile(file)?projectFiles.open(file):{project:await readProject(file)};}
 const index = pathToFileURL(path.join(__dirname, 'src/index.html')).href;
 const isTrusted = event => event.sender === win.webContents && event.senderFrame?.url === index;
 app.commandLine.appendSwitch('lang', 'zh-CN');
@@ -38,6 +41,12 @@ function handle(name, callback) {
 app.whenReady().then(() => {
   const isolatedProfile=process.argv.find(arg=>arg.startsWith('--user-data-dir='))?.slice('--user-data-dir='.length);
   rasterCache=require('./raster-store.cjs').createRasterStore(path.join(isolatedProfile||app.getPath('userData'),'RasterCache'));
+  recovery=require('./recovery-store.cjs').createRecoveryStore(path.join(isolatedProfile||app.getPath('userData'),'Recovery'));
+  handle('recovery:list',()=>recovery.list());handle('recovery:open',p=>recovery.open(p.id,projectFiles));handle('recovery:discard',p=>recovery.discard(p.id,p.claim));handle('recovery:release',p=>recovery.releaseClaim(p.id,p.claim));handle('recovery:forget',p=>recovery.forget(p.documentId));
+  protocol.handle('compositor-project',async request=>{try{const url=new URL(request.url);if(request.method!=='GET')throw Error('Invalid project request');const stream=await projectFiles.stream(url.hostname,url.pathname.slice(1));return new Response(require('node:stream').Readable.toWeb(stream),{headers:{'Content-Type':'image/png','Access-Control-Allow-Origin':'*','Cache-Control':'no-store'}});}catch{return new Response(null,{status:404,headers:{'Access-Control-Allow-Origin':'*'}});}});
+  handle('project:begin',async p=>{if(p?.recovery){const info=await recovery.begin(p.recovery);let session;try{session=await projectFiles.begin(info.target,info.context);}catch(error){await recovery.failedBegin();throw error;}recovery.bind(session.sessionId,info.context);return session;}let file=currentPath;if(!file||p?.saveAs||path.extname(file).toLowerCase()!=='.ccompx'){const selected=await dialog.showSaveDialog(win,{title:currentPath&&path.extname(currentPath).toLowerCase()!=='.ccompx'?'另存新格式项目（保留旧文件）':'保存项目',defaultPath:currentPath?currentPath.replace(/\.[^.]+$/,'.ccompx'):'未命名.ccompx',filters:[{name:'Compositor v16 项目',extensions:['ccompx']},{name:'旧版 v15 项目',extensions:['ccomp']}]});if(selected.canceled)return null;file=selected.filePath;}if(path.extname(file).toLowerCase()==='.ccomp'){pendingLegacy=file;return{legacy:true};}if(path.extname(file).toLowerCase()!=='.ccompx')file+='.ccompx';return projectFiles.begin(file,{documentId:p?.documentId||null});});
+  handle('project:assetBegin',p=>projectFiles.beginAsset(p));handle('project:assetWrite',p=>projectFiles.writeAsset(p));handle('project:assetEnd',p=>projectFiles.finishAsset(p));
+  handle('project:commit',async p=>{const output=await projectFiles.commit(p);if(output.context?.recovery)return recovery.accept(output);if(!output.context?.documentId||output.context.documentId===activeDocumentId)currentPath=output.path;return output;});handle('project:abort',async p=>{await projectFiles.abort(p.sessionId);await recovery.aborted(p.sessionId);return true;});handle('project:sourceRelease',id=>projectFiles.release(id));handle('project:stats',()=>({...projectFiles.stats(),recovery:recovery.stats()}));
   protocol.handle('compositor-image',request=>{try{const url=new URL(request.url);if(request.method!=='GET'||url.hostname!=='selected')throw Error('Invalid image request');return new Response(require('node:stream').Readable.toWeb(imageImports.open(url.pathname.slice(1))),{headers:{'Content-Type':'image/png','Access-Control-Allow-Origin':'*','Cache-Control':'no-store'}});}catch{return new Response(null,{status:404,headers:{'Access-Control-Allow-Origin':'*'}});}});
   handle('image:release',token=>imageImports.release(token));
   protocol.handle('compositor-raster',async request=>{try{const url=new URL(request.url);if(request.method!=='GET')throw Error('Unsupported raster request');const bytes=await rasterCache.read(url.hostname,url.pathname.slice(1));return new Response(bytes,{headers:{'Content-Type':'application/octet-stream','Access-Control-Allow-Origin':'*','Cache-Control':'no-store'}});}catch{return new Response(null,{status:404,headers:{'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'}});}});
@@ -49,6 +58,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_web, _permission, callback) => callback(false));
   win = new BrowserWindow({ width: 1440, height: 960, minWidth: 1024, minHeight: 720, frame: false, backgroundColor: '#262626', title: 'Compositor 中文版', icon: path.join(__dirname, 'assets/icon.ico'), webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('render-process-gone',()=>{dirty=false;if(!win.isDestroyed())win.destroy();});
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.on('close', event => {
     if (dirty) {
@@ -93,19 +103,19 @@ app.whenReady().then(() => {
   handle('fonts:list',()=>new Promise((resolve,reject)=>{require('node:child_process').execFile('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(__dirname.replace('app.asar','app.asar.unpacked'),'native','fonts.ps1')],{windowsHide:true,encoding:'utf8',maxBuffer:2*1024*1024},(error,out)=>error?reject(error):resolve(JSON.parse(out.replace(/^\uFEFF/,''))));}));
   handle('workspace:export',async text=>{require('./src/ui-layout-model.mjs').readWorkspaces(text);const result=await dialog.showSaveDialog(win,{title:'导出工作区',defaultPath:'工作区.json',filters:[{name:'工作区 JSON',extensions:['json']}]});if(result.canceled)return null;await atomicWrite(result.filePath,Buffer.from(text,'utf8'));return result.filePath;});
   handle('color:profile',async kind=>{let file=path.join(process.env.WINDIR,'System32','spool','drivers','color','RSWOP.icm');if(kind==='custom'){const r=await dialog.showOpenDialog(win,{title:'选择 CMYK ICC 配置文件',filters:[{name:'ICC 配置文件',extensions:['icc','icm']}],properties:['openFile']});if(r.canceled)return null;file=r.filePaths[0];}const b=await fs.readFile(file);if(b.length<128||b.length>4*1024*1024||b.toString('ascii',36,40)!=='acsp'||b.toString('ascii',16,20)!=='CMYK')throw new Error('请选择 CMYK ICC 配置文件。');return b.toString('base64');});
-  handle('recent:source',async payload=>{const file=payload.path;if(!path.isAbsolute(file)||!['.psd','.ccomp'].includes(path.extname(file).toLowerCase()))throw new Error('最近项目路径无效。');const stat=await fs.stat(file),stamp=stat.mtimeMs+':'+stat.size;if(payload.stamp===stamp)return{stamp};const source=path.extname(file).toLowerCase()==='.psd'?await processPsd('preview',await fs.readFile(file)):{project:await readProject(file)};return{...source,stamp};});
+  handle('recent:source',async payload=>{const file=payload.path;if(!path.isAbsolute(file)||!['.psd','.ccomp','.ccompx'].includes(path.extname(file).toLowerCase()))throw new Error('最近项目路径无效。');const stat=await fs.stat(file),stamp=stat.mtimeMs+':'+stat.size;if(payload.stamp===stamp)return{stamp};const source=path.extname(file).toLowerCase()==='.psd'?await processPsd('preview',await fs.readFile(file)):await openEditable(file);return{...source,stamp};});
   handle('project:open', async requestedPath => {
-    if(requestedPath&&(!path.isAbsolute(requestedPath)||!['.ccomp','.psd'].includes(path.extname(requestedPath).toLowerCase())))throw new Error('最近项目路径无效。');
-    const result = requestedPath?{canceled:false,filePaths:[requestedPath]}:await dialog.showOpenDialog(win, { title: '打开项目或 PSD', filters: [{ name: '项目与 Photoshop 文件', extensions: ['ccomp', 'psd'] }, { name: 'Photoshop PSD', extensions: ['psd'] }, { name: 'Compositor 项目', extensions: ['ccomp'] }], properties: ['openFile'] });
+    if(requestedPath&&(!path.isAbsolute(requestedPath)||!['.ccomp','.ccompx','.psd'].includes(path.extname(requestedPath).toLowerCase())))throw new Error('最近项目路径无效。');
+    const result = requestedPath?{canceled:false,filePaths:[requestedPath]}:await dialog.showOpenDialog(win, { title: '打开项目或 PSD', filters: [{ name: '项目与 Photoshop 文件', extensions: ['ccompx','ccomp','psd'] }, { name: 'Photoshop PSD', extensions: ['psd'] }, { name: 'Compositor 项目', extensions: ['ccompx','ccomp'] }], properties: ['openFile'] });
     if (result.canceled) return null;
     const file = result.filePaths[0];
     if (path.extname(file).toLowerCase() === '.psd') {
       const imported = await processPsd('read',await fs.readFile(file)); pendingPath = null;
       return { ...imported, path: file, name: path.basename(file, path.extname(file)) };
     }
-    const project = await readProject(result.filePaths[0]);
+    const opened = await openEditable(result.filePaths[0]);
     pendingPath = result.filePaths[0];
-    return { project, path: result.filePaths[0], name: path.basename(result.filePaths[0], '.ccomp') };
+    return { ...opened, path: result.filePaths[0], name: path.basename(result.filePaths[0], path.extname(result.filePaths[0])) };
   });
   handle('psd:export', async payload => {
     const result = await dialog.showSaveDialog(win, { title: '导出分层 PSD', defaultPath: '作品.psd', filters: [{ name: 'Photoshop PSD', extensions: ['psd'] }] });
@@ -113,8 +123,8 @@ app.whenReady().then(() => {
     const bytes = await processPsd('write',payload); await atomicWrite(result.filePath, bytes); return result.filePath;
   });
   handle('project:save', async (project, saveAs) => {
-    let file = currentPath;
-    if (!file || saveAs) {
+    let file = pendingLegacy||(currentPath&&path.extname(currentPath).toLowerCase()==='.ccomp'?currentPath:null);const selectedLegacy=!!pendingLegacy;pendingLegacy=null;
+    if (!file || saveAs&&!selectedLegacy) {
       const result = await dialog.showSaveDialog(win, { title: '保存项目', defaultPath: file || '未命名.ccomp', filters: [{ name: 'Compositor 中文版项目', extensions: ['ccomp'] }] });
       if (result.canceled) return null;
       file = result.filePath;
@@ -176,7 +186,7 @@ app.whenReady().then(() => {
     return data;
   });
   // The renderer commits a path only after all project images decode successfully.
-  ipcMain.on('document:commit', (event, kind) => { trusted(event); currentPath = kind?.kind==='activate'?kind.path:kind === 'open' ? pendingPath : null; pendingPath = null; });
+  ipcMain.on('document:commit', (event, kind) => { trusted(event);activeDocumentId=kind?.documentId||null; currentPath = kind?.kind==='activate'?kind.path:kind === 'open' ? pendingPath : null; pendingPath = null; });
   ipcMain.on('document:close', event => { trusted(event); if (!dirty) win.close(); });
   ipcMain.on('automation:reply',(event,value)=>{trusted(event);automation?.reply(value);});
   ipcMain.on('renderer:ready',event => { trusted(event); win.webContents.send('startup:complete');automation??=require('./automation-pipe.cjs').createAutomationPipe(request=>win.webContents.send('automation:request',request)); });
@@ -185,4 +195,4 @@ app.whenReady().then(() => {
 });
 app.on('window-all-closed', () => app.quit());
 let exportShutdown=false;
-app.on('before-quit',event => {if(!exportShutdown&&(!win||win.isDestroyed())){event.preventDefault();exportShutdown=true;Promise.all([pngExports.close(),rasterCache?.close(),imageImports.close()]).finally(()=>app.quit());return;}automation?.close();pngBatches.clear();psdWorker?.terminate();});
+app.on('before-quit',event => {if(!exportShutdown&&(!win||win.isDestroyed())){event.preventDefault();exportShutdown=true;Promise.all([pngExports.close(),rasterCache?.close(),imageImports.close(),projectFiles.close().then(()=>recovery?.close())]).finally(()=>app.quit());return;}automation?.close();pngBatches.clear();psdWorker?.terminate();});

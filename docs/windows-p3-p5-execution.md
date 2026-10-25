@@ -1,5 +1,7 @@
 # P3–P5 实施与验收记录
 
+> 后续状态：P6已增加0.11.0/v16 `.ccompx`，同一96MP高熵源的工程保存重开及全部像素已通过；本报告保留P5当时的v15限制与历史证据。当前存储/恢复/发行状态见[P6记录](windows-p6-execution.md)。
+
 2026-10-24，E:\Compositor，`codex/windows-advanced`。WinForms/WebView2 正式宿主和 Electron 兼容宿主不变，产品 0.10.0、项目 v15、16384 尺寸上限不变。仅更新源码和开发构建，未安装、提交或推送。
 
 ## 当前结论

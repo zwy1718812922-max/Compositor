@@ -1,0 +1,8 @@
+#checkpoint-recovery { max-width: 1000px; margin: 0 auto 24px; padding: 18px; border: 1px solid #5b6878; border-radius: 8px; background: #303944; }
+#checkpoint-recovery h2 { margin: 0 0 8px; font-size: 18px; }
+#checkpoint-recovery p { color: #c5ccd6; }
+#checkpoint-recovery-list { display: grid; gap: 10px; }
+#checkpoint-recovery-list article { padding: 12px; border: 1px solid #576170; border-radius: 5px; }
+#checkpoint-recovery-list article p { margin: 5px 0 10px; }
+#checkpoint-recovery-list button { margin-right: 10px; padding: 6px 12px; }
+#checkpoint-recovery[aria-busy="true"] button { pointer-events: none; opacity: .6; }

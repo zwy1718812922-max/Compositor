@@ -298,34 +298,35 @@ export function hitLayer(project, point) {
   }
   return project.layers.slice().reverse().find(l=>l.artboard&&isVisible(project,l)&&l.opacity>0&&point.x>=l.x&&point.y>=l.y&&point.x<l.x+l.artboard.width&&point.y<l.y+l.artboard.height)||null;
 }
-export function serialize(project, forHistory = false,encodedPixels=new Map()) {
+export function serialize(project, forHistory = false,encodedPixels=new Map(),pixelFields) {
   const bitmapFields = item => {
-    if(!forHistory)return {data:encodedPixels.get(item.canvas)||item.data||(item.data=item.canvas.toDataURL('image/png'))};
+    if(pixelFields)return pixelFields(item);
+    if(!forHistory)return {data:encodedPixels.get(item.canvas)||(item.data?.startsWith('data:image/png;base64,')?item.data:item.canvas.toDataURL('image/png'))};
     return {_tiles:captureHistoryPixels(item.canvas,pixelRevision(item.canvas)),...(item._bounds?{_bounds:{...item._bounds}}:{})};
   };
   return {
     format: PROJECT_FORMAT, version: CURRENT_PROJECT_VERSION,colorMode:project.colorMode||'RGB',...(project.colorProfile?{colorProfile:structuredClone(project.colorProfile)}:{}), guides:(project.guides || []).map(g=>({...g})), ruler:structuredClone(project.ruler || {unit:'px',origin:{x:0,y:0},visible:true,guidesVisible:true,locked:false}), width: project.width, height: project.height, resolution: project.resolution ?? 72, colorSpace: 'sRGB', activeId: project.activeId,
     layers: project.layers.map(layer => {
-      const { canvas: pixels, mask, data, _bitmap,_tiles, _surface, _bounds, _fill, _pattern, ...metadata } = layer;
+      const { canvas: pixels, mask, data, asset, _bitmap,_tiles, _surface, _bounds, _fill, _pattern, ...metadata } = layer;
       const settings=forHistory?structuredClone(metadata):persistentMetadata(metadata),output=pixels?{...settings,...bitmapFields(layer)}:settings;
-      if (mask) { const { canvas: bitmap, data, _bitmap,_tiles, _surface, _bounds, ...settings } = mask; output.mask = { ...(forHistory?settings:persistentMetadata(settings)), ...bitmapFields(mask) }; }
+      if (mask) { const { canvas: bitmap, data, asset, _bitmap,_tiles, _surface, _bounds, ...settings } = mask; output.mask = { ...(forHistory?settings:persistentMetadata(settings)), ...bitmapFields(mask) }; }
       return output;
     })
   };
 }
 export async function decodeImage(data) {
   const image = new Image();
-  if(data.startsWith('https://compositor-import.local/')||data.startsWith('compositor-image:'))image.crossOrigin='anonymous';
+  if(data.startsWith('https://compositor-import.local/')||data.startsWith('compositor-image:')||data.startsWith('compositor-project:'))image.crossOrigin='anonymous';
   image.src = data;
   await image.decode().catch(() => { throw new Error('图片无法读取，可能已损坏或格式不受支持。'); });
   if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth > 16384 || image.naturalHeight > 16384 || image.naturalWidth * image.naturalHeight > MAX_PIXELS) throw new Error('图片超过当前绘图引擎的单边尺寸范围。');
   return image;
 }
-export async function serializeForSave(project){const encoded=new Map();for(const layer of project.layers)for(const item of [layer,layer.mask])if(item?.canvas&&isPagedCanvas(item.canvas)&&!encoded.has(item.canvas)){const source=item.canvas,revision=pixelRevision(source),data=item.data||await source.toDataURLAsync();if(item.canvas!==source||pixelRevision(source)!==revision)throw new Error('保存时源像素已改变，请重试。');item.data=data;encoded.set(source,data);}return serialize(project,false,encoded);}
+export async function serializeForSave(project){const encoded=new Map();for(const layer of project.layers)for(const item of [layer,layer.mask])if(item?.canvas&&isPagedCanvas(item.canvas)&&!encoded.has(item.canvas)){const source=item.canvas,revision=pixelRevision(source),data=(item.data?.startsWith('data:image/png;base64,')?item.data:null)||await source.toDataURLAsync();if(item.canvas!==source||pixelRevision(source)!==revision)throw new Error('保存时源像素已改变，请重试。');item.data=data;encoded.set(source,data);}return {...serialize(project,false,encoded),version:15};}
 export function releaseRasterPixels(project){const seen=new Set();for(const layer of project.layers)for(const item of [layer,layer.mask])if(item?.canvas&&isPagedCanvas(item.canvas)&&!seen.has(item.canvas)){seen.add(item.canvas);disposePixelCanvas(item.canvas);}}
 async function restoreLayerPixels(item){
  const {pixels:raw,_bitmap,_tiles}=item;let pixels;
- if(!raw&&!_tiles&&!_bitmap)return importRasterPixels(item.data,decodeImage);
+ if(!raw&&!_tiles&&!_bitmap)return importRasterPixels(item.data,decodeImage,{pixelCount:item.asset?item.asset.width*item.asset.height:undefined});
  try{const image=raw||_tiles||_bitmap,width=image.width,height=image.height;pixels=createPixelCanvas(width,height);if(_tiles)restoreHistoryPixels(pixels,_tiles);else if(raw)pixels.getContext('2d').putImageData(new ImageData(raw.data,raw.width,raw.height),0,0);else pixels.getContext('2d').drawImage(image,0,0);return pixels;}
  catch(error){if(pixels)disposePixelCanvas(pixels);throw error;}
 }

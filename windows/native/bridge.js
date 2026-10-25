@@ -27,6 +27,8 @@ window.desktop={
   cancelScreenColor:id=>invoke('screen:cancelColor',id),
   exportWorkspace:text=>invoke('workspace:export',text),
   importImages:()=>invoke('image:import'),
+  beginProjectSave:p=>invoke('project:begin',p),beginProjectAsset:p=>invoke('project:assetBegin',p),writeProjectAsset:p=>invoke('project:assetWrite',p),finishProjectAsset:p=>invoke('project:assetEnd',p),commitProjectSave:p=>invoke('project:commit',p),abortProjectSave:p=>invoke('project:abort',p),releaseProjectSource:p=>invoke('project:sourceRelease',p),projectStoreStats:p=>invoke('project:stats',p),listRecoveries:p=>invoke('recovery:list',p),openRecovery:p=>invoke('recovery:open',p),discardRecovery:p=>invoke('recovery:discard',p),releaseRecoveryClaim:p=>invoke('recovery:release',p),forgetCheckpoint:p=>invoke('recovery:forget',p),
+
   releaseImportedImage:token=>invoke('project:release',token),
   async exportArtboards(items,format,resolution){try{if(!['png','jpeg'].includes(format)||!Array.isArray(items)||!items.length)throw new Error('画板导出数据无效。');const encoded=items.map(item=>({name:exportName(item.name),data:setImageResolution(Buffer.from(item.data.split(',')[1],'base64'),format,resolution).toString('base64')}));return await invoke('artboards:export',{items:encoded,format});}catch(error){return {ok:false,error:error.message};}},
   async exportImage(data,format,resolution){try{const bytes=setImageResolution(Buffer.from(data.split(',')[1],'base64'),format,resolution);return await invoke('image:export',{data:bytes.toString('base64'),format});}catch(error){return{ok:false,error:error.message};}},

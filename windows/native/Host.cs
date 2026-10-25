@@ -37,7 +37,7 @@ internal sealed class EditorWindow : Form {
     const string Origin="https://compositor.local/",PageUrl=Origin+"src/index.html";
     readonly WebView2 web=new WebView2();readonly StartupPanel splash=new StartupPanel();
     readonly bool testing=Environment.GetEnvironmentVariable("COMPOSITOR_TEST")=="1";
-    bool dirty;string currentPath,pendingPath,exportPath,mockOpen,mockSave;AutomationPipe automation;RasterStore rasterCache;readonly ExportSessions pngExports=new ExportSessions();readonly Dictionary<string,string> pngBatches=new Dictionary<string,string>();
+    bool dirty;string currentPath,activeDocumentId,pendingPath,pendingLegacy,exportPath,mockOpen,mockSave;AutomationPipe automation;RasterStore rasterCache;RecoveryStore recovery;readonly ExportSessions pngExports=new ExportSessions();readonly ProjectContainers projectFiles=new ProjectContainers();readonly Dictionary<string,string> pngBatches=new Dictionary<string,string>();
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam);
     static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength=int.MaxValue,RecursionLimit=128 }; }
@@ -48,7 +48,7 @@ internal sealed class EditorWindow : Form {
     static bool Flag(object value) { return value is bool && (bool)value; }
     static double Number(object value) { return Convert.ToDouble(value); }
     public EditorWindow() {
-        Text="Compositor 中文版 0.10.0"; ClientSize=new Size(1440,960);MinimumSize=new Size(1024,720);StartPosition=FormStartPosition.CenterScreen;
+        Text="Compositor 中文版 0.11.0"; ClientSize=new Size(1440,960);MinimumSize=new Size(1024,720);StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.None;BackColor=Color.FromArgb(38,38,38);Padding=new Padding(1);AutoScaleMode=AutoScaleMode.Dpi;
         MaximizedBounds=Screen.FromControl(this).WorkingArea;var icon=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"assets","icon.ico");if(File.Exists(icon))Icon=new Icon(icon);
         web.Dock=DockStyle.Fill;web.DefaultBackgroundColor=BackColor;Controls.Add(web);Controls.Add(splash);splash.BringToFront();
@@ -59,12 +59,14 @@ internal sealed class EditorWindow : Form {
         try {
             var profile=Environment.GetEnvironmentVariable("COMPOSITOR_PROFILE");if(String.IsNullOrEmpty(profile))profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CompositorZH","WebView2");
             var options=new CoreWebView2EnvironmentOptions();options.Language="zh-CN";var port=Environment.GetEnvironmentVariable("COMPOSITOR_DEBUG_PORT");int debugPort;if(testing&&Int32.TryParse(port,out debugPort)&&debugPort>0&&debugPort<65536)options.AdditionalBrowserArguments="--remote-debugging-port="+debugPort;
-            rasterCache=new RasterStore(Path.Combine(profile,"RasterCache"));
+            rasterCache=new RasterStore(Path.Combine(profile,"RasterCache"));recovery=new RecoveryStore(Path.Combine(profile,"Recovery"));projectFiles.AuthorizeWrite=recovery.Authorize;
             var environment=await CoreWebView2Environment.CreateAsync(null,profile,options);await web.EnsureCoreWebView2Async(environment);
             var core=web.CoreWebView2;core.SetVirtualHostNameToFolderMapping("compositor.local",AppDomain.CurrentDomain.BaseDirectory,CoreWebView2HostResourceAccessKind.DenyCors);
             core.AddWebResourceRequestedFilter("https://compositor-import.local/_import/*",CoreWebView2WebResourceContext.All);
             core.AddWebResourceRequestedFilter("https://compositor-import.local/_raster/*",CoreWebView2WebResourceContext.All);
+            core.AddWebResourceRequestedFilter("https://compositor-import.local/_project/*",CoreWebView2WebResourceContext.All);
             core.WebResourceRequested+=delegate(object sender,CoreWebView2WebResourceRequestedEventArgs e){
+                if(new Uri(e.Request.Uri).AbsolutePath.StartsWith("/_project/")){try{var parts=new Uri(e.Request.Uri).AbsolutePath.Substring(10).Split('/');if(e.Request.Method!="GET"||parts.Length!=2)throw new Exception();var stream=projectFiles.ReadAsset(parts[0],parts[1]);e.Response=core.Environment.CreateWebResourceResponse(stream,200,"OK","Content-Type: image/png\r\nAccess-Control-Allow-Origin: https://compositor.local\r\nCache-Control: no-store");}catch{e.Response=core.Environment.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store\r\nAccess-Control-Allow-Origin: https://compositor.local");}return;}
                 if(new Uri(e.Request.Uri).AbsolutePath.StartsWith("/_raster/")){try{var parts=new Uri(e.Request.Uri).AbsolutePath.Substring(9).Split('/');if(e.Request.Method!="GET"||parts.Length!=2)throw new Exception();var bytes=rasterCache.Read(parts[0],parts[1]);e.Response=core.Environment.CreateWebResourceResponse(new MemoryStream(bytes),200,"OK","Content-Type: application/octet-stream\r\nAccess-Control-Allow-Origin: https://compositor.local\r\nCache-Control: no-store");}catch{e.Response=core.Environment.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");}return;}
                 var token=new Uri(e.Request.Uri).AbsolutePath.Substring("/_import/".Length);string file;
                 if(e.Request.Method!="GET"||!imports.TryGetValue(token,out file)){e.Response=core.Environment.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");return;}
@@ -72,7 +74,7 @@ internal sealed class EditorWindow : Form {
                 try {Stream stream;if(!importStreams.TryGetValue(token,out stream)){stream=File.OpenRead(file);importStreams[token]=stream;}var mime=Path.GetExtension(file).Equals(".png",StringComparison.OrdinalIgnoreCase)?"image/png":"application/octet-stream";e.Response=core.Environment.CreateWebResourceResponse(stream,200,"OK","Content-Type: "+mime+"\r\nAccess-Control-Allow-Origin: https://compositor.local\r\nCache-Control: no-store");}
                 catch {e.Response=core.Environment.CreateWebResourceResponse(null,404,"Not Found","Cache-Control: no-store");}
             };
-            FormClosed+=delegate {if(rasterCache!=null)rasterCache.Dispose();pngExports.Dispose();pngBatches.Clear();if(automation!=null)automation.Dispose();if(screenPicker!=null)screenPicker.Finish(null);foreach(var stream in importStreams.Values)stream.Dispose();importStreams.Clear();imports.Clear();};
+            FormClosed+=delegate {projectFiles.Dispose();if(recovery!=null)recovery.Dispose();if(rasterCache!=null)rasterCache.Dispose();pngExports.Dispose();pngBatches.Clear();if(automation!=null)automation.Dispose();if(screenPicker!=null)screenPicker.Finish(null);foreach(var stream in importStreams.Values)stream.Dispose();importStreams.Clear();imports.Clear();};
             core.Settings.AreDefaultContextMenusEnabled=false;core.Settings.AreDevToolsEnabled=testing;core.Settings.IsStatusBarEnabled=false;core.Settings.IsZoomControlEnabled=false;
             core.Settings.IsGeneralAutofillEnabled=false;core.Settings.IsPasswordAutosaveEnabled=false;
             core.NavigationStarting+=delegate(object sender,CoreWebView2NavigationStartingEventArgs e){if(e.Uri!=PageUrl)e.Cancel=true;};
@@ -80,6 +82,7 @@ internal sealed class EditorWindow : Form {
             core.PermissionRequested+=delegate(object sender,CoreWebView2PermissionRequestedEventArgs e){e.State=CoreWebView2PermissionState.Deny;};
             core.DownloadStarting+=delegate(object sender,CoreWebView2DownloadStartingEventArgs e){e.Cancel=true;};
             core.WebMessageReceived+=ReceiveMessage;
+            core.ProcessFailed+=delegate(object sender,CoreWebView2ProcessFailedEventArgs e){if(e.ProcessFailedKind==CoreWebView2ProcessFailedKind.RenderProcessExited||e.ProcessFailedKind==CoreWebView2ProcessFailedKind.BrowserProcessExited){dirty=false;Close();}};
             var bridge=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"native","bridge.js"),Encoding.UTF8);
             await core.AddScriptToExecuteOnDocumentCreatedAsync((testing?"window.__COMPOSITOR_TEST_HOST__=true;":"")+bridge);
             core.Navigate(PageUrl);
@@ -96,6 +99,7 @@ internal sealed class EditorWindow : Form {
     void Command(string action) { web.CoreWebView2.PostWebMessageAsJson(Json().Serialize(new {command=action})); }
     string OpenPath(string filter,bool images=false) { if(testing&&!String.IsNullOrEmpty(mockOpen))return mockOpen;using(var d=new OpenFileDialog { Title=images?"导入图片为图层":"打开项目或 PSD",Filter=filter,CheckFileExists=true,Multiselect=images })return d.ShowDialog(this)==DialogResult.OK?d.FileName:null; }
     string SavePath(string filter,string name) { if(testing&&!String.IsNullOrEmpty(mockSave))return mockSave;using(var d=new SaveFileDialog { Title="选择保存位置",Filter=filter,FileName=name,AddExtension=true,OverwritePrompt=true })return d.ShowDialog(this)==DialogResult.OK?d.FileName:null; }
+    static bool ContainerFile(string file){using(var input=File.OpenRead(file)){var bytes=new byte[8];return input.Read(bytes,0,8)==8&&ProjectContainers.Equal(ProjectContainers.Magic,bytes);}}
     static byte[] ReadBytes(string file) { return File.ReadAllBytes(file); }
     object StagePNG(string file,List<string> created) {
         if(imports.Count+importStreams.Count>=32)throw new Exception("待导入图片过多。");var stream=File.OpenRead(file);
@@ -110,6 +114,20 @@ internal sealed class EditorWindow : Form {
     async Task<object> Dispatch(string method,object payload) {
         var p=Object(payload);
         switch(method) {
+            case "project:begin":{if(Get(p,"recovery")!=null){var info=recovery.Begin(Object(Get(p,"recovery")));var context=Object(Get(info,"context"));Dictionary<string,object> checkpoint;try{checkpoint=projectFiles.Begin(Field(info,"target"),context);}catch{recovery.FailedBegin();throw;}recovery.Bind(Field(checkpoint,"sessionId"),context);return checkpoint;}var file=currentPath;if(file==null||Flag(Get(p,"saveAs"))||!Path.GetExtension(file).Equals(".ccompx",StringComparison.OrdinalIgnoreCase))file=SavePath("Compositor v16 项目|*.ccompx|旧版v15项目|*.ccomp",currentPath==null?"未命名.ccompx":Path.ChangeExtension(currentPath,".ccompx"));if(file==null)return null;if(Path.GetExtension(file).Equals(".ccomp",StringComparison.OrdinalIgnoreCase)){pendingLegacy=file;return new{legacy=true};}if(!Path.GetExtension(file).Equals(".ccompx",StringComparison.OrdinalIgnoreCase))file+=".ccompx";return projectFiles.Begin(file,new Dictionary<string,object>{{"documentId",Get(p,"documentId")}});}
+            case "project:assetBegin":return projectFiles.BeginAsset(p);
+            case "project:assetWrite":return projectFiles.WriteAsset(p);
+            case "project:assetEnd":return projectFiles.FinishAsset(p);
+            case "project:commit":{var saved=projectFiles.Commit(p);var context=Object(Get(saved,"context"));if(Flag(Get(context,"recovery")))return recovery.Accept(saved);if(Get(context,"documentId")==null||Field(context,"documentId")==activeDocumentId)currentPath=Field(saved,"path");return saved;}
+            case "project:abort":{var id=Field(p,"sessionId");projectFiles.Abort(id);recovery.Aborted(id);return true;}
+            case "project:sourceRelease":return projectFiles.Release(StringValue(payload));
+            case "project:stats":{var stats=Object(projectFiles.Stats());stats["recovery"]=recovery.Stats();return stats;}
+            case "recovery:list":return recovery.List();
+            case "recovery:open":return recovery.Open(Field(p,"id"),projectFiles);
+            case "recovery:discard":return recovery.Discard(Field(p,"id"),Get(p,"claim")==null?null:Field(p,"claim"));
+            case "recovery:release":return recovery.Release(Field(p,"id"),Get(p,"claim")==null?null:Field(p,"claim"));
+            case "recovery:forget":return recovery.Forget(Field(p,"documentId"));
+
             case "raster:create":return rasterCache.Create();
             case "raster:begin":return rasterCache.Begin(p);
             case "raster:write":return await rasterCache.Append(p);
@@ -132,25 +150,27 @@ internal sealed class EditorWindow : Form {
             case "color:profile":{var file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","spool","drivers","color","RSWOP.icm");if(StringValue(payload)=="custom")file=OpenPath("CMYK ICC 配置文件|*.icc;*.icm");if(file==null)return null;var b=await Task.Run(()=>ReadBytes(file));if(b.Length<128||b.Length>4*1024*1024||Encoding.ASCII.GetString(b,36,4)!="acsp"||Encoding.ASCII.GetString(b,16,4)!="CMYK")throw new Exception("请选择 CMYK ICC 配置文件。");return Convert.ToBase64String(b);}
             case "renderer:ready":splash.Hide();splash.Dispose();if(automation==null)automation=AutomationPipe.Start(message=>{if(!IsDisposed)BeginInvoke(new Action(()=>{if(!IsDisposed)web.CoreWebView2.PostWebMessageAsJson(message);}));});return true;
             case "document:dirty":dirty=Flag(payload);return true;
-            case "document:commit":currentPath=Get(p,"kind")!=null?StringValue(Get(p,"path")):StringValue(payload)=="open"?pendingPath:null;if(String.IsNullOrEmpty(currentPath))currentPath=null;pendingPath=null;return true;
+            case "document:commit":activeDocumentId=Field(p,"documentId");currentPath=Get(p,"kind")!=null?StringValue(Get(p,"path")):StringValue(payload)=="open"?pendingPath:null;if(String.IsNullOrEmpty(currentPath))currentPath=null;pendingPath=null;return true;
             case "document:close":if(!dirty)Close();return true;
             case "window:drag":ReleaseCapture();SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero);return true;
             case "window:action":switch(StringValue(payload)){case "minimize":WindowState=FormWindowState.Minimized;break;case "maximize":WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;break;case "close":Close();break;default:throw new Exception("未知窗口操作。");}return true;
             case "recent:source": {
-                var file=Field(p,"path");if(!Path.IsPathRooted(file)||(!String.Equals(Path.GetExtension(file),".psd",StringComparison.OrdinalIgnoreCase)&&!String.Equals(Path.GetExtension(file),".ccomp",StringComparison.OrdinalIgnoreCase)))throw new Exception("最近项目路径无效。");
+                var file=Field(p,"path");if(!Path.IsPathRooted(file)||(!String.Equals(Path.GetExtension(file),".psd",StringComparison.OrdinalIgnoreCase)&&!(String.Equals(Path.GetExtension(file),".ccomp",StringComparison.OrdinalIgnoreCase)||String.Equals(Path.GetExtension(file),".ccompx",StringComparison.OrdinalIgnoreCase))))throw new Exception("最近项目路径无效。");
                 var info=new FileInfo(file);var stamp=info.LastWriteTimeUtc.Ticks.ToString()+":"+info.Length.ToString();if(Field(p,"stamp")==stamp)return new {stamp};
                 if(String.Equals(Path.GetExtension(file),".psd",StringComparison.OrdinalIgnoreCase)){var token=Guid.NewGuid().ToString("N");imports[token]=file;return new {stamp,source="psd",url="https://compositor-import.local/_import/"+token};}
+                if(ContainerFile(file)){var opened=projectFiles.Open(file);opened["stamp"]=stamp;return opened;}
                 var bytes=await Task.Run(()=>ReadBytes(file));return new {stamp,project=Json().DeserializeObject(Encoding.UTF8.GetString(bytes))};
             }
             case "project:open": {
-                var file=StringValue(payload);if(!String.IsNullOrEmpty(file)){if(!Path.IsPathRooted(file)||(!String.Equals(Path.GetExtension(file),".ccomp",StringComparison.OrdinalIgnoreCase)&&!String.Equals(Path.GetExtension(file),".psd",StringComparison.OrdinalIgnoreCase)))throw new Exception("最近项目路径无效。");}else file=OpenPath("项目和 Photoshop 文件|*.ccomp;*.psd|Compositor 项目|*.ccomp|Photoshop PSD|*.psd");if(file==null)return null;
+                var file=StringValue(payload);if(!String.IsNullOrEmpty(file)){if(!Path.IsPathRooted(file)||(!(String.Equals(Path.GetExtension(file),".ccomp",StringComparison.OrdinalIgnoreCase)||String.Equals(Path.GetExtension(file),".ccompx",StringComparison.OrdinalIgnoreCase))&&!String.Equals(Path.GetExtension(file),".psd",StringComparison.OrdinalIgnoreCase)))throw new Exception("最近项目路径无效。");}else file=OpenPath("项目和 Photoshop 文件|*.ccompx;*.ccomp;*.psd|Compositor 项目|*.ccompx;*.ccomp|Photoshop PSD|*.psd");if(file==null)return null;
                 var name=Path.GetFileNameWithoutExtension(file);if(Path.GetExtension(file).ToLowerInvariant()==".psd"){pendingPath=null;var token=Guid.NewGuid().ToString("N");imports.Clear();imports[token]=file;return new {source="psd",path=file,name,url="https://compositor-import.local/_import/"+token};}
+                if(ContainerFile(file)){var opened=projectFiles.Open(file);opened["path"]=file;opened["name"]=name;pendingPath=file;return opened;}
                 var bytes=await Task.Run(()=>ReadBytes(file));
                 var project=Json().DeserializeObject(Encoding.UTF8.GetString(bytes));pendingPath=file;return new {project,path=file,name};
             }
             case "project:save": {
                 var project=Object(Get(p,"project"));var version=Number(Get(project,"version"));if(Field(project,"format")!=ProjectFormat.Id||version!=Math.Truncate(version)||version<ProjectFormat.MinVersion||version>ProjectFormat.CurrentVersion)throw new Exception("项目格式无效。");
-                var file=currentPath;if(file==null||Flag(Get(p,"saveAs")))file=SavePath("Compositor 项目|*.ccomp",file??"未命名.ccomp");if(file==null)return null;
+                var selectedLegacy=pendingLegacy!=null;var file=pendingLegacy??(currentPath!=null&&Path.GetExtension(currentPath).Equals(".ccomp",StringComparison.OrdinalIgnoreCase)?currentPath:null);pendingLegacy=null;if(file==null||Flag(Get(p,"saveAs"))&&!selectedLegacy)file=SavePath("Compositor 项目|*.ccomp",file??"未命名.ccomp");if(file==null)return null;
                 var bytes=Encoding.UTF8.GetBytes(Json().Serialize(project));await Task.Run(()=>AtomicWrite(file,bytes));currentPath=file;return new {path=file,name=Path.GetFileNameWithoutExtension(file)};
             }
             case "image:import": {

@@ -6,6 +6,7 @@ import { validateFill,validateAdjustment } from '../fill-model.mjs';
 import {validateShape} from '../shape-model.mjs';
 import {curveSegments} from '../curve-model.mjs';
 import {validateArtboard} from '../artboard-model.mjs';
+import {assetReference} from './container-format.mjs';
 import {validateFilters} from '../filter-model.mjs';
 // Validation reads only binary headers; full PNG/ICC decoding belongs to codecs.
 function base64Header(data){const value=atob(data.slice(0,172));return {bytes:Uint8Array.from(value,c=>c.charCodeAt(0)),length:Math.floor(data.length*3/4)-(data.endsWith('==')?2:data.endsWith('=')?1:0)};}
@@ -23,7 +24,7 @@ export function pngPixels(data, limit = 16384) {
   return w * h;
 }
 export function validateProject(p, allowPixels = false) {
-  if (!p || p.format !== FORMAT || !supportsProjectVersion(p.version)) throw new Error('不支持的项目格式或版本。请打开 .ccomp 项目。');
+  if (!p || p.format !== FORMAT || !supportsProjectVersion(p.version)) throw new Error('不支持的项目格式或版本。请打开 .ccompx 或 .ccomp 项目。');
   const limit = p.version === 1 ? 4096 : 16384;
   if (![p.width, p.height].every(n => Number.isInteger(n) && number(n, 1, limit)) || p.width * p.height > 16384 * 16384) throw new Error('画布尺寸超过此项目版本的限制。');
   if (p.version >= 2 && (!number(p.resolution, 1, 9600) || p.colorSpace !== 'sRGB')) throw new Error('分辨率或颜色空间无效。');
@@ -33,6 +34,7 @@ export function validateProject(p, allowPixels = false) {
   const ids = new Set();
   let pixels = 0;
   const bitmapPixels = item => {
+    if(item.asset){if(p.version<16)throw new Error('二进制资产需要v16项目。');return assetReference(item.asset);}
     if (!allowPixels || !item.pixels) return pngPixels(item.data, limit);
     const {width,height,data}=item.pixels;
     if(![width,height].every(n=>Number.isInteger(n)&&number(n,1,limit))||width*height>64*1024*1024||!(data instanceof Uint8Array||data instanceof Uint8ClampedArray)||data.byteLength!==width*height*4)throw new Error('PSD 像素数据无效。');
@@ -40,7 +42,7 @@ export function validateProject(p, allowPixels = false) {
   };
   for (const l of p.layers) {
     if (!l || typeof l.id !== 'string' || !l.id.length || l.id.length > 200 || ids.has(l.id)) throw new Error('图层标识无效或重复。');
-    ids.add(l.id);
+    ids.add(l.id);if(l.asset&&l.type!=='raster'&&!l.textRasterCache)throw new Error('此图层类型不支持像素资产。');
     if (typeof l.name !== 'string' || l.name.length > 200 || !(p.version >= 3 ? (p.version>=5?(p.version>=7?['raster','text','group','fill','adjustment','shape']:['raster','text','group','fill','adjustment']):['raster','text','group']) : ['raster', 'text']).includes(l.type)) throw new Error('图层信息无效。');
     if (!number(l.x, -100000, 100000) || !number(l.y, -100000, 100000) || !number(l.rotation, -36000, 36000) || !number(l.scale, 0.01, 100) || !number(l.opacity, 0, 1) || !(blends.includes(l.blend) || l.type === 'group' && l.blend === 'pass-through') || typeof l.visible !== 'boolean' || typeof l.locked !== 'boolean') throw new Error('图层属性无效。');
     if (p.version < 3 && (l.mask || l.parentId || l.clipping)) throw new Error('蒙版、图层组和剪贴蒙版需要 v3 项目格式。');
@@ -64,7 +66,7 @@ export function validateProject(p, allowPixels = false) {
     else if(l.type==='adjustment'){validateAdjustment(l);if(p.version<9&&(l.adjustment.values.points||l.adjustment.values.lut))throw new Error('多点曲线和导入 LUT 需要 v9。');}
     else if (l.type === 'raster') {
       pixels += bitmapPixels(l);
-      if(l.cornerRadii!==undefined){const image=allowPixels&&l.pixels?l.pixels:null,bytes=image?null:base64Header(l.data.slice(22));validateImageCorners(l.cornerRadii,image?image.width:uint32(bytes,16),image?image.height:uint32(bytes,20));}
+      if(l.cornerRadii!==undefined){const image=l.asset||(allowPixels&&l.pixels?l.pixels:null),bytes=image?null:base64Header(l.data.slice(22));validateImageCorners(l.cornerRadii,image?image.width:uint32(bytes,16),image?image.height:uint32(bytes,20));}
     } else if (l.type === 'text') {
       if (typeof l.text !== 'string' || l.text.length > 10000 || typeof l.font !== 'string' || l.font.length > 200 || !number(l.fontSize, 1, 1000) || !/^#[\da-f]{6}$/i.test(l.color) || typeof l.bold !== 'boolean') throw new Error('文字图层信息无效。');
       if(l.paragraph){if(p.version<7)throw new Error('段落属性需要 v7。');for(const key of ['leftIndent','rightIndent','firstIndent','spaceBefore','spaceAfter'])if(l.paragraph[key]!==undefined&&!number(l.paragraph[key],key==='firstIndent'?-1000:0,10000))throw new Error('段落间距无效。');if(l.paragraph.list&&!['none','bullet','number'].includes(l.paragraph.list)||l.paragraph.direction&&!['ltr','rtl'].includes(l.paragraph.direction))throw new Error('段落属性无效。');}
@@ -74,7 +76,7 @@ export function validateProject(p, allowPixels = false) {
       if (l.textMode !== undefined && !['point', 'paragraph'].includes(l.textMode) || l.align !== undefined && !['left','center','right',...(p.version>=8?['justify-left','justify-center','justify-right','justify-all']:[])].includes(l.align) || l.lineHeight !== undefined && !number(l.lineHeight, .5, 5) || l.letterSpacing !== undefined && !number(l.letterSpacing, -100, 1000)) throw new Error('文字排版属性无效。');
       if (l.textMode === 'paragraph' && (!number(l.boxWidth, 1, 16384) || !number(l.boxHeight, 1, 16384))) throw new Error('段落文字框尺寸无效。');
       if (l.textRasterCache) pixels += bitmapPixels(l);
-      if(l.cornerRadii!==undefined){const image=allowPixels&&l.pixels?l.pixels:null,bytes=image?null:base64Header(l.data.slice(22));validateImageCorners(l.cornerRadii,image?image.width:uint32(bytes,16),image?image.height:uint32(bytes,20));}
+      if(l.cornerRadii!==undefined){const image=l.asset||(allowPixels&&l.pixels?l.pixels:null),bytes=image?null:base64Header(l.data.slice(22));validateImageCorners(l.cornerRadii,image?image.width:uint32(bytes,16),image?image.height:uint32(bytes,20));}
     } else if (l.data !== undefined || !l.artboard&&(l.x !== 0 || l.y !== 0) || l.scale !== 1 || l.rotation !== 0 || typeof l.collapsed !== 'boolean') throw new Error('图层组的变换或折叠状态无效。');
     if (l.mask) {
       const m = l.mask;
