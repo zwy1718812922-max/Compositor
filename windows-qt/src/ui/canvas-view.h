@@ -18,6 +18,7 @@ class CanvasSurface;
 class CanvasTextSurface;
 class CanvasView : public QWidget {
 public:
+    double wheelZoomStep=1.08;
     explicit CanvasView(std::shared_ptr<Document> document, QWidget *parent = nullptr);
     ~CanvasView() override;
     void update();

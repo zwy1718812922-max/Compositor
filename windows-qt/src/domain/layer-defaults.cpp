@@ -8,7 +8,7 @@
 namespace compositor {
 static QString s(const char *value){return QString::fromLatin1(value);}
 static QString category(const QJsonObject &layer){const auto type=layer.value(s("type")).toString();if(layer.contains(s("artboard")))return s("artboard");for(const auto &kind:{s("shape"),s("fill"),s("adjustment")})if(type==kind)return type+s("-")+layer.value(kind).toObject().value(s("kind")).toString();return type;}
-static const QStringList &keys(){static const QStringList value{s("opacity"),s("blend"),s("fillOpacity"),s("font"),s("fontSize"),s("fontWeight"),s("bold"),s("italic"),s("underline"),s("strike"),s("align"),s("lineHeight"),s("letterSpacing"),s("color"),s("paragraph"),s("styles"),s("stylesEnabled"),s("fill"),s("adjustment")};return value;}
+static const QStringList &keys(){static const QStringList value{s("opacity"),s("blend"),s("fillOpacity"),s("cornerRadii"),s("stroke"),s("font"),s("fontSize"),s("fontWeight"),s("bold"),s("italic"),s("underline"),s("strike"),s("align"),s("lineHeight"),s("letterSpacing"),s("color"),s("paragraph"),s("styles"),s("stylesEnabled"),s("fill"),s("adjustment")};return value;}
 static const QStringList &curveKeys(){static const QStringList value{s("degree"),s("stroke"),s("strokeWidth"),s("pathStyle"),s("lineCap"),s("dashLength"),s("dashGap"),s("closure"),s("dashMetric")};return value;}
 static void validate(const QJsonObject &layer){auto trial=layer;trial.remove(s("parentId"));trial[s("clipping")]=false;validateMetadata({{s("format"),s("com.compositor.windows")},{s("version"),16},{s("width"),16384},{s("height"),16384},{s("resolution"),300},{s("colorSpace"),s("sRGB")},{s("colorMode"),s("RGB")},{s("activeId"),trial.value(s("id"))},{s("layers"),QJsonArray{trial}}});}
 bool LayerDefaults::remember(const QJsonObject &layer){

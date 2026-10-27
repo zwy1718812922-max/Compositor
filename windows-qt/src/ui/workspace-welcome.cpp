@@ -1,3 +1,4 @@
+#include <QCryptographicHash>
 #include "main-window.h"
 #include "dialog-layout.h"
 #include "editor-icons.h"
@@ -50,6 +51,6 @@ void MainWindow::setupWorkspaceWelcome(){
     for(auto *entry:menuBar()->actions())if(auto *menu=entry->menu();menu&&menu->title().contains(QStringLiteral("帮助"))){menu->addSeparator();menu->addAction(action(s("about"),QStringLiteral("关于 Compositor…"),{},[this]{showAbout(this);}));menu->addAction(action(s("licenses"),QStringLiteral("第三方许可…"),{},[this]{showLicenses(this);}));break;}
 }
 void MainWindow::refreshWorkspaceWelcome(bool showHome){
-    auto *welcome=tabs_->findChild<QWidget *>(s("empty-workspace"));if(!welcome)return;welcome->setVisible(showHome||tabs_->count()==0);if(!showHome&&tabs_->count())return;welcome->raise();auto *list=welcome->findChild<QListWidget *>(s("welcome-recents"));list->clear();for(const auto &path:settings_->value(s("recentProjects")).toStringList()){auto *item=new QListWidgetItem(editorIcon(s("photo")),QFileInfo(path).fileName(),list);item->setData(Qt::UserRole,path);item->setToolTip(path);}if(!list->count()){auto *empty=new QListWidgetItem(QStringLiteral("暂无最近项目"),list);empty->setFlags(Qt::NoItemFlags);}
+    auto *welcome=tabs_->findChild<QWidget *>(s("empty-workspace"));if(!welcome)return;welcome->setVisible(showHome||tabs_->count()==0);if(!showHome&&tabs_->count())return;welcome->raise();auto *list=welcome->findChild<QListWidget *>(s("welcome-recents"));list->clear();for(const auto &path:settings_->value(s("recentProjects")).toStringList()){const auto thumbnail=QFileInfo(settings_->fileName()).absolutePath()+s("/thumbnails/")+QString::fromLatin1(QCryptographicHash::hash(QFileInfo(path).absoluteFilePath().toUtf8(),QCryptographicHash::Sha256).toHex())+s(".png");list->setIconSize({96,64});auto *item=new QListWidgetItem(QFileInfo::exists(thumbnail)?QIcon(thumbnail):editorIcon(s("photo")),QFileInfo(path).fileName(),list);item->setData(Qt::UserRole,path);item->setToolTip(path);}if(!list->count()){auto *empty=new QListWidgetItem(QStringLiteral("暂无最近项目"),list);empty->setFlags(Qt::NoItemFlags);}
 }
 }

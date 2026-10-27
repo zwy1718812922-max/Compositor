@@ -373,7 +373,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event) {
     if (panning_) { pan_ += event->position()-last_; last_ = event->position(); update(); return; }
     if(colorSampleDragging()||colorPicking()||tool==s("eyedropper")||((tool==s("brush")||tool==s("eraser"))&&event->modifiers().testFlag(Qt::AltModifier))){requestColorSample(documentPoint(event->position()),colorSampleDragging());return;}
     if(!dragging_&&curveDraft_&&(tool==s("penControl")||tool==s("penInterpolate"))){updateCurveHover(documentPoint(event->position()),event->modifiers());return;}
-    if (!dragging_) {if(!spacePanning_){if(shapeCornerHit(event->position())>=0)setCursor(Qt::PointingHandCursor);else if(cursor().shape()==Qt::PointingHandCursor)unsetCursor();}return;}
+    if (!dragging_) {update();if(!spacePanning_){if(shapeCornerHit(event->position())>=0)setCursor(Qt::PointingHandCursor);else if(cursor().shape()==Qt::PointingHandCursor)unsetCursor();}return;}
     const auto point = documentPoint(event->position());
     try {
         if(guideDragging()){moveGuideGesture(event->position(),event->modifiers().testFlag(Qt::ShiftModifier));}
@@ -426,7 +426,7 @@ void CanvasView::wheelEvent(QWheelEvent *event) {
         // Windows can report Alt + vertical wheel on the horizontal axis.
         const auto movement=event->pixelDelta().isNull()?event->angleDelta():event->pixelDelta();
         const double delta=movement.y()!=0?movement.y():movement.x();
-        setZoom(zoom_*std::pow(1.15,delta/120.),event->position());
+        setZoom(zoom_*std::pow(wheelZoomStep,delta/120.),event->position());
     }else{
         QPointF distance=event->pixelDelta().isNull()?QPointF(event->angleDelta())/120.*60.:QPointF(event->pixelDelta());
         if(event->modifiers().testFlag(Qt::ShiftModifier)&&distance.x()==0)distance={distance.y(),0};

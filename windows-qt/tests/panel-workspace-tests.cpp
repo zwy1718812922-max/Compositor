@@ -81,7 +81,7 @@ private slots:
             auto *splitter=manager->findChild<QSplitter *>();QVERIFY(splitter);auto sizes=splitter->sizes();if(sizes.size()>1){sizes[0]+=40;sizes[1]=std::max(100,sizes[1]-40);splitter->setSizes(sizes);}
             floating->move(-12000,-12000);manager->recoverFloatingWindows();QVERIFY(window.screen()->availableGeometry().intersects(floating->frameGeometry()));
             for(auto *dock:history->dockAreaWidget()->dockWidgets())original.append(dock->objectName());saved=manager->layoutState();manager->saveCurrent();
-            auto *workspaces=window.findChild<QMenu *>(s("panel-workspaces-menu"));QVERIFY(workspaces);QTimer::singleShot(0,&window,[]{auto *dialog=qobject_cast<QInputDialog *>(QApplication::activeModalWidget());QVERIFY(dialog);dialog->setTextValue(QStringLiteral("修图工作区"));dialog->accept();});workspaces->actions().first()->trigger();
+            auto *workspaces=window.findChild<QMenu *>(s("panel-workspaces-menu"));QVERIFY(workspaces);QTimer::singleShot(0,&window,[]{auto *dialog=qobject_cast<QInputDialog *>(QApplication::activeModalWidget());QVERIFY(dialog);dialog->setTextValue(QStringLiteral("修图工作区"));dialog->accept();});for(auto *entry:workspaces->actions())if(entry->text()==QStringLiteral("新建工作区…")){entry->trigger();break;}
             QVERIFY(!manager->restoreLayout("invalid"));QCOMPARE(properties->widget(),content);QVERIFY(history->isInFloatingContainer());
         }
         {

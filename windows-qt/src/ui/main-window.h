@@ -25,6 +25,11 @@ public:
     explicit MainWindow(QWidget *parent = nullptr,const QString &profile = {});
     ~MainWindow() override;
     CanvasView *canvas() const;
+    template<class T> T findChild(QAnyStringView name={},Qt::FindChildOptions options=Qt::FindChildrenRecursively)const{
+        if(auto found=QMainWindow::findChild<T>(name,options))return found;
+        for(auto *root:panelContentRoots())if(auto found=root->findChild<T>(name,options))return found;
+        return nullptr;
+    }
     void addDocument(Snapshot snapshot, bool dirty = true, const QString &path = {},const QString &displayName={});
     void openPath(const QString &path,const QByteArray &sourceProfile={});
     void importImagePaths(const QStringList &paths,CanvasView *target=nullptr);
@@ -45,6 +50,7 @@ private:
     LayerInspector *maskInspector_=nullptr;
     QByteArray defaultLayout_;
     PanelWorkspace *panelWorkspace_=nullptr;
+    QList<QWidget *> panelContentRoots()const;
     void setupPanelDocking();
     void showPanel(const QString &name);
     QString shownMaskTarget_;
@@ -146,6 +152,7 @@ private:
     void checkpoint();
     void offerRecovery();
 protected:
+    bool eventFilter(QObject *,QEvent *) override;
     void showEvent(QShowEvent *) override;
     void changeEvent(QEvent *) override;
     void closeEvent(QCloseEvent *) override;

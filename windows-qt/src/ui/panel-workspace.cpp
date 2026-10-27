@@ -1,3 +1,7 @@
+#include <QMessageBox>
+#include <QFileDialog>
+#include <QSaveFile>
+#include <QFile>
 #include "panel-workspace.h"
 #include "main-window.h"
 #include "editor-icons.h"
@@ -154,6 +158,8 @@ void PanelWorkspace::initialize(QMenu *menu){
 }
 void PanelWorkspace::updateWorkspaceMenu(){
     workspaceMenu_->clear();
+    workspaceMenu_->addAction(QStringLiteral("导出工作区…"),this,[this]{const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出工作区"),{},QStringLiteral("Compositor 工作区 (*.cworkspace)"));if(path.isEmpty())return;QSaveFile file(path);if(file.open(QIODevice::WriteOnly)){file.write(layoutState());file.commit();}});
+    workspaceMenu_->addAction(QStringLiteral("导入工作区…"),this,[this]{const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("导入工作区"),{},QStringLiteral("Compositor 工作区 (*.cworkspace)"));if(path.isEmpty())return;QFile file(path);if(file.open(QIODevice::ReadOnly)&&file.size()<=2*1024*1024&&restoreLayout(file.readAll()))saveCurrent();});
     workspaceMenu_->addAction(QStringLiteral("新建工作区…"),this,[this]{
         bool okay=false;const auto name=QInputDialog::getText(this,QStringLiteral("保存工作区"),QStringLiteral("名称"),QLineEdit::Normal,currentWorkspace_,&okay).trimmed();if(!okay||name.isEmpty())return;
         const auto key=QString::fromLatin1(name.toUtf8().toHex());currentWorkspace_=name;settings_->setValue(s("panels/v1/workspaces/")+key,layoutState());saveCurrent();updateWorkspaceMenu();
@@ -321,6 +327,7 @@ bool PanelWorkspace::eventFilter(QObject *object,QEvent *event){
     return CDockManager::eventFilter(object,event);
 }
 
+QList<QWidget *> MainWindow::panelContentRoots()const{QList<QWidget *> roots;if(panelWorkspace_)for(auto *dock:panelWorkspace_->dockWidgetsMap())if(dock->widget())roots.append(dock->widget());return roots;}
 void MainWindow::showPanel(const QString &name){if(panelWorkspace_)panelWorkspace_->showPanel(name);}
 void MainWindow::setupPanelDocking(){
     using Manager=ads::CDockManager;
@@ -348,5 +355,7 @@ void MainWindow::setupPanelDocking(){
     if(auto *floating=findChild<QAction *>(s("floatCanvas"))){disconnect(floating,nullptr,this,nullptr);connect(floating,&QAction::triggered,this,[this]{auto *dock=panelWorkspace_->findDockWidget(s("canvas-dock"));if(dock->isFloating())panelWorkspace_->addDockWidget(ads::LeftDockWidgetArea,dock);else dock->setFloating();dock->toggleView(true);});}
     for(auto *old:oldDocks)delete old;
     panelWorkspace_->initialize(menu);
+    menu->addAction(QStringLiteral("PSD 兼容报告…"),this,[this]{QMessageBox::information(this,QStringLiteral("PSD 兼容报告"),property("lastPsdReport").toString().isEmpty()?QStringLiteral("本次会话尚未导入 PSD。"):property("lastPsdReport").toString());});
+    if(auto *row=findChild<QToolBar *>(s("workspace-options-row"))){auto *button=new QToolButton(row);button->setObjectName(s("workspace-menu-button"));button->setText(QStringLiteral("工作区"));button->setToolTip(QStringLiteral("保存、导入或导出工作区"));button->setPopupMode(QToolButton::InstantPopup);button->setMenu(findChild<QMenu *>(s("panel-workspaces-menu")));row->addWidget(button);}
 }
 }

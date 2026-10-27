@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.12.8 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.12.9 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -197,3 +197,6 @@ endforeach()
 
 qt_add_executable(panel_workspace_tests tests/panel-workspace-tests.cpp)
 target_link_libraries(panel_workspace_tests PRIVATE compositor_ui Qt6::Test)
+
+qt_add_executable(real_psd_review tests/real-psd-review.cpp)
+target_link_libraries(real_psd_review PRIVATE compositor_ui)

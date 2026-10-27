@@ -1,0 +1,16 @@
+#include "interop/psd-store.h"
+#include "render/compositor.h"
+#include <QApplication>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QElapsedTimer>
+using namespace compositor;
+int main(int argc,char **argv){QApplication app(argc,argv);if(argc!=3)return 2;QElapsedTimer timer;timer.start();try{
+ auto pool=std::make_shared<PagePool>();auto imported=PsdStore::load(QString::fromLocal8Bit(argv[1]),pool);QJsonArray layers;int editable=0;for(const auto &layer:imported.snapshot.layers){layers.append(layer.properties);if(!layer.pixels.isNull())++editable;}
+ const auto area=QRect({},imported.snapshot.size());auto before=render(imported.snapshot,area,.125).convertToFormat(QImage::Format_RGBA8888);auto reference=imported.preview.region(area).scaled(before.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBA8888);before.save(QString::fromLocal8Bit(argv[2])+QStringLiteral("-render.png"));reference.save(QString::fromLocal8Bit(argv[2])+QStringLiteral("-reference.png"));double sum=0;int maximum=0;double samples=0;const auto composed=renderTiled(imported.snapshot,area,pool);for(int row=0;row<4;++row)for(int col=0;col<3;++col){const QRect patch(QPoint((area.width()-256)*col/2,(area.height()-256)*row/3),QSize(256,256));const auto actual=composed.region(patch).convertToFormat(QImage::Format_RGBA8888),expected=imported.preview.region(patch).convertToFormat(QImage::Format_RGBA8888);for(int y=0;y<256;++y)for(int x=0;x<256;++x){const auto a=actual.pixelColor(x,y),b=expected.pixelColor(x,y);for(int delta:{qAbs(a.red()-b.red()),qAbs(a.green()-b.green()),qAbs(a.blue()-b.blue())}){sum+=delta;maximum=std::max(maximum,delta);++samples;}}}
+
+ Document document(imported.snapshot);QString edited;for(const auto &layer:imported.snapshot.layers)if(!layer.pixels.isNull()&&!layer.properties.value(QStringLiteral("locked")).toBool()){edited=layer.id();break;}if(edited.isEmpty())throw std::runtime_error("No editable pixel layer");document.edit(QStringLiteral("PSD layer edit"),[&](Snapshot &state){auto *layer=state.find(edited);layer->properties[QStringLiteral("x")]=layer->properties.value(QStringLiteral("x")).toDouble()+17;});const auto changed=ProjectStore::metadata(document.snapshot());QTemporaryDir files;auto path=files.filePath(QStringLiteral("review.ccompx"));ProjectStore::save(path,document.snapshot());auto reopened=ProjectStore::load(path,pool);bool roundtrip=ProjectStore::metadata(reopened)==changed;bool undo=document.undo()&&ProjectStore::metadata(document.snapshot())==ProjectStore::metadata(imported.snapshot);
+ QJsonObject report{{QStringLiteral("layers"),layers},{QStringLiteral("pixelLayers"),editable},{QStringLiteral("warnings"),QJsonArray::fromStringList(imported.warnings)},{QStringLiteral("colorMeanAbsoluteError"),sum/samples},{QStringLiteral("colorMaximumError"),maximum},{QStringLiteral("editedLayer"),edited},{QStringLiteral("savedReopenedMetadataEqual"),roundtrip},{QStringLiteral("undoRestored"),undo},{QStringLiteral("ms"),double(timer.elapsed())}};QFile output(QString::fromLocal8Bit(argv[2]));if(!output.open(QIODevice::WriteOnly))return 3;output.write(QJsonDocument(report).toJson());return roundtrip&&undo?0:1;
+ }catch(const std::exception &e){fprintf(stderr,"%s\n",e.what());return 1;}}
