@@ -1,0 +1,199 @@
+cmake_minimum_required(VERSION 3.24)
+project(CompositorNative VERSION 0.12.8 LANGUAGES C CXX)
+configure_file(src/app/version.h.in generated/version.h @ONLY)
+configure_file(src/app/version.rc.in generated/version.rc @ONLY)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent Network OpenGLWidgets Svg JpegPrivate BundledLibjpeg)
+qt_standard_project_setup()
+add_subdirectory(third_party)
+set(ADS_VERSION 4.4.1)
+set(BUILD_STATIC OFF CACHE BOOL "Build docking as replaceable shared library" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "No docking examples" FORCE)
+add_subdirectory(third_party/qtads)
+set_target_properties(qtadvanceddocking-qt6 PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+add_library(compositor_core
+    src/raster/tiled-image.cpp
+    src/raster/brush-stroke.cpp
+    src/raster/selection.cpp
+    src/raster/paint-result.cpp
+    src/raster/resample.cpp
+    src/domain/document.cpp
+    src/domain/layer-defaults.cpp
+    src/domain/ai-commands.cpp
+    src/domain/layer-commands.cpp
+    src/domain/layer-flatten.cpp
+    src/domain/pixel-commands.cpp
+    src/domain/quick-adjust.cpp
+    src/domain/document-geometry.cpp
+    src/domain/image-resize.cpp
+    src/domain/guides.cpp
+    src/domain/snapping.cpp
+    src/domain/artboards.cpp
+    src/domain/shapes.cpp
+    src/domain/free-transform.cpp
+    src/domain/affine.cpp
+    src/domain/curves.cpp
+    src/domain/schema.cpp
+    src/domain/color-profile.cpp
+    src/domain/color-values.cpp
+    src/persistence/project-store.cpp
+    src/persistence/recovery-store.cpp
+    src/jobs/scheduler.cpp
+    src/platform/ai-process.cpp
+    src/platform/ai-installation.cpp
+    src/automation/service.cpp
+    src/automation/pipe.cpp
+    src/render/compositor.cpp
+    src/render/color-sampler.cpp
+    src/render/paged-compositor.cpp
+    src/render/render-budget.cpp
+    src/render/filters.cpp
+    src/render/filtered-raster.cpp
+    src/render/beauty.cpp
+    src/render/fills.cpp
+    src/render/effects.cpp
+    src/render/canvas-blur.cpp
+    src/render/text-layout.cpp
+    src/render/gpu-compositor.cpp
+    src/interop/png-stream.cpp
+    src/interop/jpeg-encoder.c
+    src/interop/jpeg-stream.cpp
+    src/interop/image-export.cpp
+    src/interop/image-import.cpp
+    src/interop/psd-binary.cpp
+    src/interop/psd-metadata.cpp
+    src/interop/psd-effects.cpp
+    src/interop/psd-adjustments.cpp
+    src/interop/psd-store.cpp
+)
+target_include_directories(compositor_core PUBLIC src)
+target_link_libraries(compositor_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::OpenGL)
+target_link_libraries(compositor_core PRIVATE compositor_lcms compositor_zlib compositor_skia Qt6::JpegPrivate Qt6::BundledLibjpeg)
+if(WIN32)
+    target_link_libraries(compositor_core PRIVATE advapi32)
+endif()
+target_compile_definitions(compositor_core PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
+if(MSVC)
+    target_compile_options(compositor_core PUBLIC /utf-8 /W4 /permissive-)
+endif()
+add_library(compositor_ui STATIC
+    src/ui/editor-theme.cpp
+    src/ui/workspace-welcome.cpp
+    src/ui/reference-workspace.cpp
+    src/ui/editor-icons.qrc
+    src/ui/editor-icons.cpp
+    src/ui/workspace-compatibility.cpp
+    src/ui/main-window.cpp
+    src/ui/curve-operation-dialog.cpp
+    src/ui/ai-dialog.cpp
+    src/ui/beauty-dialog.cpp
+    src/ui/preferences-dialog.cpp
+    src/ui/new-document-dialog.cpp
+    src/ui/canvas-view.cpp
+    src/ui/color-sampling.cpp
+    src/ui/artboard-view.cpp
+    src/ui/transform-view.cpp
+    src/ui/shape-view.cpp
+    src/ui/curve-view.cpp
+    src/ui/gradient-view.cpp
+    src/ui/filter-dialog.cpp
+    src/ui/filter-stack-dialog.cpp
+    src/ui/layer-inspector.cpp
+    src/ui/inspector-layout.cpp
+    src/ui/dialog-layout.cpp
+    src/ui/export-dialog.cpp
+    src/ui/panel-workspace.cpp
+    src/ui/panel-rail.cpp
+    src/ui/layer-thumbnails.cpp
+    src/ui/text-tool-options.cpp
+    src/ui/curve-properties.cpp
+    src/ui/color-picker-layout.cpp
+    src/ui/fill-dialog.cpp
+    src/ui/geometry-dialog.cpp
+    src/ui/workspace-panels.cpp
+    src/ui/quick-adjust-dialog.cpp
+    src/ui/curve-tool-options.cpp
+    src/ui/shape-tool-options.cpp
+    src/ui/parameter-layer-create.cpp
+    src/ui/color-picker.cpp
+)
+target_link_libraries(compositor_ui PUBLIC compositor_core ads::qtadvanceddocking-qt6 Qt6::Widgets Qt6::Network Qt6::OpenGLWidgets Qt6::Svg)
+if(WIN32)
+    target_link_libraries(compositor_ui PRIVATE dwmapi)
+endif()
+qt_add_executable(compositor WIN32 src/app/main.cpp src/app/ui-benchmark.cpp)
+target_link_libraries(compositor PRIVATE compositor_ui)
+target_include_directories(compositor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+if(WIN32)
+    target_sources(compositor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/version.rc")
+endif()
+set_target_properties(compositor PROPERTIES OUTPUT_NAME "Compositor 中文版")
+enable_testing()
+qt_add_executable(core_tests tests/core-tests.cpp)
+target_link_libraries(core_tests PRIVATE compositor_core Qt6::Test)
+target_compile_definitions(core_tests PRIVATE COMPOSITOR_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME core COMMAND core_tests)
+qt_add_executable(recovery_fixture tests/recovery-fixture.cpp)
+target_link_libraries(recovery_fixture PRIVATE compositor_core)
+qt_add_executable(capacity_fixture tests/capacity-fixture.cpp)
+target_link_libraries(capacity_fixture PRIVATE compositor_core)
+qt_add_executable(capacity_lifecycle_fixture tests/capacity-lifecycle-fixture.cpp)
+target_link_libraries(capacity_lifecycle_fixture PRIVATE compositor_core)
+qt_add_executable(image_export_fixture tests/image-export-fixture.cpp)
+target_link_libraries(image_export_fixture PRIVATE compositor_core)
+qt_add_executable(mask_capacity_fixture tests/mask-capacity-fixture.cpp)
+target_link_libraries(mask_capacity_fixture PRIVATE compositor_core)
+qt_add_executable(quick_adjust_capacity_fixture tests/quick-adjust-capacity-fixture.cpp)
+target_link_libraries(quick_adjust_capacity_fixture PRIVATE compositor_ui)
+qt_add_executable(filter_capacity_fixture tests/filter-capacity-fixture.cpp)
+target_link_libraries(filter_capacity_fixture PRIVATE compositor_ui)
+
+qt_add_executable(sampling_capacity_fixture tests/sampling-capacity-fixture.cpp)
+target_link_libraries(sampling_capacity_fixture PRIVATE compositor_core)
+qt_add_executable(gpu_probe tests/gpu-probe.cpp)
+target_link_libraries(gpu_probe PRIVATE compositor_core Qt6::OpenGL)
+qt_add_executable(gpu_fixture tests/gpu-fixture.cpp)
+target_link_libraries(gpu_fixture PRIVATE compositor_core Qt6::OpenGL)
+qt_add_executable(gpu_gui_tests tests/gpu-gui-tests.cpp)
+target_link_libraries(gpu_gui_tests PRIVATE compositor_ui Qt6::Test)
+add_dependencies(core_tests recovery_fixture)
+qt_add_executable(gui_tests tests/gui-tests.cpp)
+target_link_libraries(gui_tests PRIVATE compositor_ui Qt6::Test)
+target_compile_definitions(gui_tests PRIVATE COMPOSITOR_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_test(NAME gui COMMAND gui_tests -platform offscreen)
+set_tests_properties(core gui PROPERTIES ENVIRONMENT "QT_LOGGING_RULES=qt.qpa.*=false")
+
+qt_add_executable(ai_fixture tests/ai-fixture.cpp)
+target_link_libraries(ai_fixture PRIVATE compositor_core)
+
+add_custom_target(ai_scripts
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/ai" "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/ai"
+    COMMENT "Deploying native AI worker scripts")
+foreach(target compositor gui_tests ai_fixture)
+    add_dependencies(${target} ai_scripts)
+endforeach()
+
+qt_add_executable(ai_gui_tests tests/ai-gui-tests.cpp)
+target_link_libraries(ai_gui_tests PRIVATE compositor_ui Qt6::Test)
+target_compile_definitions(ai_gui_tests PRIVATE COMPOSITOR_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+add_dependencies(ai_gui_tests ai_scripts)
+
+qt_add_executable(lifecycle_gui_tests tests/lifecycle-gui-tests.cpp)
+target_link_libraries(lifecycle_gui_tests PRIVATE compositor_ui Qt6::Test)
+
+# Every executable uses the same pinned native rasterizer, including isolated fixtures.
+get_property(NATIVE_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(target IN LISTS NATIVE_TARGETS)
+    get_target_property(kind ${target} TYPE)
+    if(kind STREQUAL "EXECUTABLE")
+        add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:compositor_skia>" "$<TARGET_FILE_DIR:${target}>/libSkiaSharp.dll")
+    endif()
+endforeach()
+
+
+qt_add_executable(panel_workspace_tests tests/panel-workspace-tests.cpp)
+target_link_libraries(panel_workspace_tests PRIVATE compositor_ui Qt6::Test)

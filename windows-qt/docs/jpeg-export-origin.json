@@ -1,0 +1,34 @@
+{
+  "library": "Qt bundled libjpeg-turbo",
+  "version": "3.2.0",
+  "sdk": "6.11.3",
+  "sourceArchiveSha256": "46de0710b594945a5d446ae44354daa386141c6903c53781b2ca547bc62f8f8f",
+  "exportOracle": "tests/fixtures/jpeg-export-oracles.json",
+  "exportOracleSha256": "6a2750b725224760a10f027a1509fa718cc91917095417c852a0517a720ad68f",
+  "exportReferenceCases": 8,
+  "defaultQuality": 92,
+  "qualityRange": [
+    10,
+    100
+  ],
+  "transparentBackground": "white before layer blending",
+  "apiProbeNote": "jpeg-oracles.json is an earlier generic Canvas .76/.95 black-matte codec probe; its original fixed-default description is inaccurate. It is not the product export contract or part of the 8 counted export reference cases. The actual export fixture and original index.html prove default92.",
+  "licenses": [
+    {
+      "path": "licenses\\libjpeg-turbo\\LICENSE",
+      "sha256": "ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579"
+    },
+    {
+      "path": "licenses\\libjpeg-turbo\\COPYRIGHT.txt",
+      "sha256": "e5b349c6a98d997a8d0f5fcfe5cc900b1f76bbc32743674c52a70981498748c0"
+    },
+    {
+      "path": "licenses\\libjpeg-turbo\\README.ijg",
+      "sha256": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6"
+    },
+    {
+      "path": "licenses\\libjpeg-turbo\\ijg-license.txt",
+      "sha256": "1cb448f5e2e6d3aca60943f4eee1a04675628dc0266a074a42bc1560ebc28d61"
+    }
+  ]
+}

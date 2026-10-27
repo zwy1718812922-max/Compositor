@@ -1,0 +1,28 @@
+#pragma once
+#include "domain/document.h"
+#include <functional>
+
+class QSaveFile;
+
+namespace compositor {
+class WriteTicket {
+public:
+    WriteTicket()=default;
+    bool valid() const {return bool(state_);}
+    bool current() const;
+    bool commit(QSaveFile &file) const;
+private:
+    struct State;
+    std::shared_ptr<State> state_;
+    quint64 serial_=0;
+    friend class ProjectStore;
+};
+class ProjectStore {
+public:
+    static WriteTicket beginWrite(const QString &path);
+    static Snapshot load(const QString &path, std::shared_ptr<PagePool> pool);
+    static void save(const QString &path, const Snapshot &snapshot, bool legacy = false,
+                     const std::function<bool()> &cancelled = {},const WriteTicket &ticket = {});
+    static QJsonObject metadata(const Snapshot &snapshot);
+};
+}

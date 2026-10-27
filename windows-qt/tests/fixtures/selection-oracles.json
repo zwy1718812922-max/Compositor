@@ -1,0 +1,335 @@
+{
+  "source": "E:\\Compositor\\windows\\src\\selection-model.mjs",
+  "sourceSHA256": "e5cbef417f814e5391e23fea86c84498c8494462ccc68df5a8bb4c111f08a9bc",
+  "width": 29,
+  "height": 23,
+  "input": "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",
+  "cases": [
+    {
+      "contiguous": false,
+      "tolerance": 0,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "AAAAAAAAAAD/AAD/AAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAD/AAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAD/AAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAD/AAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAD/AAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    },
+    {
+      "contiguous": false,
+      "tolerance": 0,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "/////wAAAAAAAAAAAAD/AP////8AAAAAAAAAAAD/////AAAAAAAAAAAA/wAA/////wAAAAAAAAAA//////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAD/AP////8AAAAAAAAAAAD/////AAAAAAAAAAAA/wAA/////wAAAAAAAAAA/wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/AAAAAAAAAAD/AAD//////wAAAAAAAAAAAAD/AP8AAAAAAAAAAAAA/wD/////AAAAAAAAAAAA/wAA/wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/AAAAAAAAAAD/AAD//////wAAAAAAAAAAAAD/AP8AAAAA/wAA//////8AAAAAAAAAAAAA/wD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAAAAAD/AAD/////AAAAAAAAAAD/AAD//////wAAAAAA/wAA//////8AAAAAAAAAAAAA/wD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAD/AP////8AAAAAAAAAAAD/AAD/////AAAAAAAA/wAA/////wAAAAAAAAAA/wAA//////8AAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAD/AP////8AAAAAAAAAAAD/AAD/////AAAAAAAA/wAA/////wAAAAAAAAAA/wAA//////8AAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAD/AP////8AAAAAAAAAAAD/////AAAAAAAAAAAA/wAA/////wAAAAAAAAAA/w=="
+    },
+    {
+      "contiguous": false,
+      "tolerance": 2,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "AAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/wAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AA=="
+    },
+    {
+      "contiguous": false,
+      "tolerance": 2,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "/////wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA//////8AAAAAAAAAAP//////////AAAAAAAAAAD//////wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA/wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA//////8AAAAAAAAAAP//////////AAAAAAAAAAD//////wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA//////8AAAAA//////////8AAAAAAAAAAP//////////AAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAP//////////AAAAAAAAAAD//////////wAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAD//////////wAAAAAAAAAA//////////8A//////////8AAAAAAAAAAP//////////AAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAP//////////AAAAAAAAAAD//////////wAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAP////8AAAAAAAAAAP//////////AAAAAAAAAAD//////wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA/w=="
+    },
+    {
+      "contiguous": false,
+      "tolerance": 32,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "AAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAP8AAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/wAAAAAAAAAA/////wAAAAAAAAAAAAAAAP////8AAAAAAAAAAAD/////AAAAAAAAAAAAAAAA/////wAAAAAAAAAAAP////8AAAAAAAAAAAAAAAD/////AA=="
+    },
+    {
+      "contiguous": false,
+      "tolerance": 32,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "/////wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA//////8AAAAAAAAAAP//////////AAAAAAAAAAD//////wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA/wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA//////8AAAAAAAAAAP//////////AAAAAAAAAAD//////wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA//////8AAAAA//////////8AAAAAAAAAAP//////////AAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAP//////////AAAAAAAAAAD//////////wAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAD//////////wAAAAAAAAAA//////////8A//////////8AAAAAAAAAAP//////////AAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAP//////////AAAAAAAAAAD//////////wAAAAAA//////////8AAAAAAAAAAP//////////AAAAAAD//////////wAAAAAAAAAA//////////8AAAAAAP////8AAAAAAAAAAP//////////AAAAAAAAAAD//////wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA/w=="
+    },
+    {
+      "contiguous": false,
+      "tolerance": 128,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "AAAAAP///////////////wAAAAD///////////8AAAAA////////////////AAAAAP///////////wAAAAD///////////////8AAAAA////////////AAAAAP///////////////wAAAAD///////////8AAAAA////////////////AAAAAP///////////////////////////wAAAAD///////////////8A////////////////AAAAAP///////////////wD///////////////8AAAAA////////////////AP///////////////wAAAAD///////////////8A////////////////AAAAAP///////////////wD//////////wAAAAD///////////////8AAAAA////////////AAAAAP///////////////wAAAAD///////////8AAAAA////////////////AAAAAP///////////wAAAAD///////////////8AAAAA////////////AAAAAP///////////////wAAAAD//////wAAAAD///////////////8AAAAA////////////AAAAAP///////////////wAAAAD///////////8AAAAA////////////////AAAAAP///////////wAAAAD///////////////8AAAAA////////////AAAAAP///////////////wAAAAD//////wAAAAD///////////////8AAAAA////////////AAAAAP///////////////wAAAAD///////////8AAAAA////////////////AAAAAP///////////w=="
+    },
+    {
+      "contiguous": false,
+      "tolerance": 128,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////w=="
+    },
+    {
+      "contiguous": false,
+      "tolerance": 255,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////w=="
+    },
+    {
+      "contiguous": false,
+      "tolerance": 255,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////w=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 0,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 0,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/w=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 2,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 2,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/w=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 32,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 32,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/w=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 128,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "AAAAAP///////////////wAAAAAAAAAAAAAAAAAAAAAA////////////////AAAAAAAAAAAAAAAAAAAAAAD///////////////8AAAAAAAAAAAAAAAAAAAAAAP///////////////wAAAAAAAAAAAAAAAAAAAAAA////////////////AAAAAAAAAAAAAAAAAP///////////////wAAAAAAAAAAAAAAAAAAAAAA////////////////AAAAAAAAAAAAAAAAAAAAAAD///////////////8AAAAAAAAAAAAAAAAAAAAAAP///////////////wAAAAAAAAAAAAAAAAAAAAAA////////////////AAAAAAAAAAAAAAAAAAAAAAD//////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAP//////////AAAAAAAAAAAAAAAAAAAAAAAAAAAA//////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAD//////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAP//////////AAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 128,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "//////////8AAAAAAAAAAAAAAAAAAAAA/////////////////wAAAAAAAAAAAAAAAAAAAAD/////////////////AAAAAAAAAAAAAAAAAAAAAP////////////////8AAAAAAAAAAAAAAAAAAAAA/////////////////wAAAAAAAAAAAAAAAAAAAAD///////////8AAAAAAAAAAAAAAAAAAAAA//////////8A/////wAAAAAAAAAAAAAAAAAAAAD//////////wD/////AAAAAAAAAAAAAAAAAAAAAP//////////AP////8AAAAAAAAAAAAAAAAAAAAA//////////8A/////wAAAAAAAAAAAAAAAAAAAAD//////////wAAAAAAAAAAAAAAAAAAAAAA//////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAD//////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAP//////////AAAAAAAAAAAAAAAAAAAAAAAAAAAA//////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAD//////////wAAAAAAAAAAAAAAAAAAAAAA//////////8AAAAAAAAAAP8AAAAAAAAAAAAAAAD//////////wAAAAAAAAAA/wAAAAAAAAAAAAAAAP//////////AAAAAAAAAAD/AAAAAAAAAAAAAAAA//////////8AAAAAAAAAAP8AAAAAAAAAAAAAAAD//////////wAAAAAAAAAA/wAAAAAAAAAA//////////8AAAAAAAAAAP//////AAAAAAAAAAD//////////wAAAAAAAAAA//////8AAAAAAAAAAP//////////AAAAAAAAAAD//////w=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 255,
+      "seeds": [
+        {
+          "x": 5,
+          "y": 6
+        }
+      ],
+      "output": "/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////w=="
+    },
+    {
+      "contiguous": true,
+      "tolerance": 255,
+      "seeds": [
+        {
+          "x": -3,
+          "y": 1
+        },
+        {
+          "x": 16.5,
+          "y": 18.4
+        },
+        {
+          "x": 90,
+          "y": 90
+        }
+      ],
+      "output": "/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////w=="
+    }
+  ],
+  "combinations": [
+    {
+      "mode": "replace",
+      "a": "AEeO1RxjqvE4f8YNVJviKXC3/kWM0xphqO82fcQLUpngJ261/EOK0Rhfpu00e8IJUJfeJWyz+kGIzxZdpOsyeQ==",
+      "b": "DTRbgqnQ9x5FbJO64QgvVn2ky/IZQGeOtdwDKlF4n8btFDtiibDX/iVMc5rB6A82XYSr0vkgR26VvOMKMVh/pg==",
+      "output": "DTRbgqnQ9x5FbJO64QgvVn2ky/IZQGeOtdwDKlF4n8btFDtiibDX/iVMc5rB6A82XYSr0vkgR26VvOMKMVh/pg=="
+    },
+    {
+      "mode": "add",
+      "a": "AEeO1RxjqvE4f8YNVJviKXC3/kWM0xphqO82fcQLUpngJ261/EOK0Rhfpu00e8IJUJfeJWyz+kGIzxZdpOsyeQ==",
+      "b": "DTRbgqnQ9x5FbJO64QgvVn2ky/IZQGeOtdwDKlF4n8btFDtiibDX/iVMc5rB6A82XYSr0vkgR26VvOMKMVh/pg==",
+      "output": "DUeO1anQ9/FFf8a64ZviVn23/vKM02eOte82fcR4n8btJ261/LDX/iVfpu3B6MI2XZfe0vmz+m6Vz+NdpOt/pg=="
+    },
+    {
+      "mode": "subtract",
+      "a": "AEeO1RxjqvE4f8YNVJviKXC3/kWM0xphqO82fcQLUpngJ261/EOK0Rhfpu00e8IJUJfeJWyz+kGIzxZdpOsyeQ==",
+      "b": "DTRbgqnQ9x5FbJO64QgvVn2ky/IZQGeOtdwDKlF4n8btFDtiibDX/iVMc5rB6A82XYSr0vkgR26VvOMKMVh/pg==",
+      "output": "ABMzUwAAANMAEzMAAJOzAAATMwBzkwAAABMzU3MAAAAAEzNTcwAAAAATM1MAALMAABMzAACTswAAEwBTc5MAAA=="
+    },
+    {
+      "mode": "intersect",
+      "a": "AEeO1RxjqvE4f8YNVJviKXC3/kWM0xphqO82fcQLUpngJ261/EOK0Rhfpu00e8IJUJfeJWyz+kGIzxZdpOsyeQ==",
+      "b": "DTRbgqnQ9x5FbJO64QgvVn2ky/IZQGeOtdwDKlF4n8btFDtiibDX/iVMc5rB6A82XYSr0vkgR26VvOMKMVh/pg==",
+      "output": "ADRbghxjqh44bJMNVAgvKXCky0UZQBphqNwDKlELUpngFDtiiUOK0RhMc5o0ew8JUISrJWwgR0GIvBYKMVgyeQ=="
+    }
+  ]
+}

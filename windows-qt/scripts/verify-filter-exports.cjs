@@ -1,0 +1,18 @@
+// Decode the produced files with the unchanged old container reader/pngjs/ag-psd.
+const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const baseline='E:/Compositor/windows',root=path.resolve(__dirname,'..'),evidence=path.resolve(process.argv[2]);
+const {readContainer}=require(path.join(baseline,'project-container.cjs')),{PNG}=require(path.join(baseline,'node_modules/pngjs'));
+require(path.join(baseline,'psd.cjs'));
+const {readPsd}=require(path.join(baseline,'node_modules/ag-psd'));
+const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex'),decode=png=>PNG.sync.read(Buffer.isBuffer(png)?png:Buffer.from(png,'base64'));
+function compare(a,b,label){assert.equal(a.width,b.width,label+' width');assert.equal(a.height,b.height,label+' height');let alpha=0,color=0,bad=0;const first=[];for(let i=0;i<a.data.length;i+=4){const da=Math.abs(a.data[i+3]-b.data[i+3]);let dc=0;for(let c=0;c<3;c++)dc=Math.max(dc,Math.abs(Math.floor((a.data[i+c]*a.data[i+3]+127)/255)-Math.floor((b.data[i+c]*b.data[i+3]+127)/255)));alpha=Math.max(alpha,da);color=Math.max(color,dc);if(da>1||dc>2){bad++;if(first.length<5)first.push({x:i/4%a.width,y:Math.floor(i/4/a.width),alpha:da,premultipliedRgb:dc});}}assert.equal(bad,0,label+': '+JSON.stringify({alpha,color,bad,first}));return{alpha,premultipliedRgb:color,pixels:a.width*a.height};}
+(async()=>{
+ const manifest=JSON.parse(await fsp.readFile(path.join(evidence,'filter-exports/manifest.json'),'utf8')),exportsFixture=JSON.parse(await fsp.readFile(path.join(root,'tests/fixtures/filter-export-software-oracles.json'),'utf8')),results=[];
+ for(const row of manifest){
+  const fixtureBytes=await fsp.readFile(row.fixture);assert.equal(sha(fixtureBytes),row.fixtureSHA256);const fixture=JSON.parse(fixtureBytes),reference=fixture.cases.find(c=>c.name===row.name),stack=reference.stack||fixture.stacks[reference.stackName],expected=exportsFixture.cases.find(c=>c.name===row.name);assert(expected);assert.equal(expected.fixtureSha256,row.fixtureSHA256);
+  const oldPng=decode(expected.png),png=decode(await fsp.readFile(row.png)),psd=readPsd(await fsp.readFile(row.psd),{useImageData:true,skipThumbnail:true});assert.equal(psd.children.length,1);assert(psd.children[0].imageData,'PSD layer pixels missing');
+  const result={name:row.name,pngVsActualOldExport:compare(png,oldPng,row.name+' PNG'),psdCompositeVsPng:compare({width:psd.width,height:psd.height,...psd.imageData},png,row.name+' PSD merged'),psdLayerCount:psd.children.length,psdWarnings:row.psdWarnings};
+  const reader=await readContainer(row.project);try{await reader.verifyAll();assert.deepEqual(reader.project.layers[0].filters,stack);const stream=await reader.stream(reader.project.layers[0].asset.id),chunks=[];for await(const chunk of stream)chunks.push(chunk);const source=decode(Buffer.concat(chunks));assert.equal(sha(source.data),row.sourceSHA256);result.editableSourceAndStackExact=true;}finally{await reader.close();}results.push(result);
+ }
+ const report=path.join(evidence,'independent-filter-exports.json');await fsp.writeFile(report,JSON.stringify({passed:true,results,decoders:['unchanged old container reader','original pngjs','original ag-psd'],reference:'Actual unchanged old software PNG exporter, not its whole viewport frame.'},null,2),{flag:'wx'});console.log(JSON.stringify({passed:true,cases:results.length,report}));
+})().catch(async error=>{await fsp.writeFile(path.join(evidence,'independent-filter-exports-failure-'+Date.now()+'.json'),JSON.stringify({error:error.stack},null,2),{flag:'wx'});console.error(error);process.exitCode=1;});

@@ -1,0 +1,53 @@
+#pragma once
+#include <DockManager.h>
+#include <QJsonArray>
+#include <QPointer>
+#include <QTimer>
+
+class QSettings;
+class QMenu;
+class QMainWindow;
+class QSplitter;
+namespace compositor {
+class PanelWorkspace final : public ads::CDockManager {
+    Q_OBJECT
+public:
+    PanelWorkspace(QMainWindow *window, QSettings *settings);
+    ads::CDockWidget *addPanel(const QString &id, const QString &title, const QIcon &icon, QWidget *content);
+    void initialize(QMenu *menu);
+    void showPanel(const QString &id);
+    void resetLayout();
+    void saveCurrent();
+    QByteArray layoutState() const;
+    bool restoreLayout(const QByteArray &state);
+    void toggleColumn(ads::SideBarLocation side);
+    void recoverFloatingWindows();
+    void togglePanels(bool includeTools=false);
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override;
+private:
+    void decorate();
+    void decorateArea(ads::CDockAreaWidget *area);
+    void rememberGroup(ads::CDockAreaWidget *area);
+    void positionRail();
+    void scheduleSave();
+    void updateWorkspaceMenu();
+    QSettings *settings_;
+    QMenu *workspaceMenu_=nullptr;
+    QTimer saveTimer_, decorateTimer_;
+    QJsonArray collapsedGroups_;
+    QHash<int,int> railWidths_;
+    QPointer<QWidget> resizingRail_;
+    QPoint resizeStart_;
+    int resizeWidth_=0;
+    QPointer<QSplitter> resizingColumn_;
+    QList<int> columnStartSizes_;
+    bool compactInitialColumn_=false;
+    bool restoring_=false, ready_=false;
+    bool positioning_=false;
+    QPointer<QSplitter> railSplitter_;
+    QByteArray hiddenLayout_;
+    QList<QPointer<QWidget>> hiddenTools_;
+    QString currentWorkspace_;
+};
+}

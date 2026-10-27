@@ -1,0 +1,46 @@
+#include "ui/main-window.h"
+#include "persistence/project-store.h"
+#include "interop/image-export.h"
+#include "render/compositor.h"
+#include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QCryptographicHash>
+#include <QDialog>
+#include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QLabel>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QSpinBox>
+#include <QThread>
+#include <cstdio>
+
+using namespace compositor;
+static QString s(const char *value){return QString::fromLatin1(value);}
+static void require(bool value,const char *message){if(!value)throw std::runtime_error(message);}
+static QByteArray digest(const QString &path){QFile file(path);require(file.open(QIODevice::ReadOnly),"Cannot hash input");QCryptographicHash hash(QCryptographicHash::Sha256);while(!file.atEnd())hash.addData(file.read(1024*1024));return hash.result().toHex();}
+int main(int argc,char **argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);try{
+    const auto args=app.arguments();require(args.size()==3,"Provide a generated 96MP project and new output directory");const auto input=args[1],output=args[2];require(!QFileInfo::exists(output)&&QDir().mkpath(output),"Output must be new");const auto path=[&](const char *name){return QDir(output).filePath(s(name));};QJsonObject report;const auto inputHash=digest(input);auto pool=std::make_shared<PagePool>();QElapsedTimer total;total.start();
+    const auto stamp=[&](const char *name){report[s(name)]=total.elapsed();std::printf("%s\n",name);std::fflush(stdout);};
+    {
+        auto initial=ProjectStore::load(input,pool);require(initial.size()==QSize(12000,8000)&&initial.layers.size()==2,"Wrong capacity fixture");const auto id=initial.activeId();const auto *layer=initial.find(id);require(layer&&!layer->pixels.isNull()&&layer->properties.value(s("filters")).toArray().isEmpty(),"Expected an unfiltered active raster");const auto identity=layer->pixels.contentIdentity(),hash=layer->pixels.pixelHash();const auto metadata=ProjectStore::metadata(initial);report[s("sourceRgbaSha256")]=QString::fromLatin1(hash.toHex());stamp("loadedAndHashedMs");
+        MainWindow window(nullptr,path("profile"));window.resize(1200,800);window.show();window.addDocument(std::move(initial),false);auto *view=window.canvas();const auto document=view->document();view->actualSize();window.refresh();const auto drain=[&]{QElapsedTimer timeout;timeout.start();while(view->scheduler->pending()&&timeout.elapsed()<300000){app.processEvents();QThread::msleep(1);}require(!view->scheduler->pending()&&!view->scheduler->reserved(),"Preview jobs failed to drain");};drain();const int baseline=PagePool::globalStats().pages;
+        const auto dialogRun=[&](bool cancel){int phase=0,ticks=0;bool partial=false,applied=false;QString failure;QElapsedTimer elapsed,heartbeat;elapsed.start();heartbeat.start();qint64 gap=0;QTimer poll;poll.setInterval(1);QObject::connect(&poll,&QTimer::timeout,&window,[&]{++ticks;gap=std::max(gap,heartbeat.restart());auto *dialog=window.findChild<QDialog *>(s("filter-dialog"));if(!dialog)return;if(elapsed.elapsed()>300000){failure=s("Filter dialog timed out");dialog->reject();return;}
+            if(phase==0){dialog->findChild<QDoubleSpinBox *>(s("parameter-radius"))->setValue(2.7);phase=1;return;}
+            if(cancel){if(dialog->property("previewPending").toBool()&&view->scheduler->pending()>0&&PagePool::globalStats().pages>baseline){partial=true;report[s("cancelExtraPages")]=PagePool::globalStats().pages-baseline;report[s("cancelPendingJobs")]=view->scheduler->pending();dialog->reject();}else if(!dialog->property("previewPending").toBool()){failure=s("Preview finished before partial-page cancellation evidence");dialog->reject();}return;}
+            if(dialog->property("previewPending").toBool())return;auto *apply=dialog->findChild<QPushButton *>(s("filter-apply"));if(!apply->isEnabled()){failure=dialog->findChild<QLabel *>(s("filter-stage"))->text();dialog->reject();return;}
+            if(phase==1){require(dialog->findChild<QLabel *>(s("filter-preview"))->pixmap().save(path("fit.png")),"Cannot save fit preview");auto *zoom=dialog->findChild<QComboBox *>(s("filter-zoom"));zoom->setCurrentIndex(zoom->findData(s("100")));dialog->findChild<QSpinBox *>(s("filter-x"))->setValue(6017);dialog->findChild<QSpinBox *>(s("filter-y"))->setValue(4011);phase=2;return;}
+            if(phase==2){auto *kinds=dialog->findChild<QComboBox *>(s("filter-add-kind"));kinds->setCurrentIndex(kinds->findData(s("usm")));dialog->findChild<QPushButton *>(s("filter-add"))->click();auto *presets=dialog->findChild<QComboBox *>(s("filter-preset"));presets->setCurrentIndex(presets->findData(s("soft")));dialog->findChild<QDoubleSpinBox *>(s("filter-strength"))->setValue(73);phase=3;return;}
+            require(dialog->findChild<QLabel *>(s("filter-preview"))->pixmap().save(path("detail.png")),"Cannot save detail preview");require(dialog->grab().save(path("filter-window.png")),"Cannot capture actual filter window");applied=true;apply->click();});poll.start();window.findChild<QAction *>(s("filter:gaussian"))->trigger();poll.stop();require(failure.isEmpty(),failure.toUtf8().constData());require(cancel?partial:applied,"Real filter controls were not exercised");report[cancel?s("cancelHeartbeatTicks"):s("applyHeartbeatTicks")]=ticks;report[cancel?s("cancelMaximumHeartbeatGapMs"):s("applyMaximumHeartbeatGapMs")]=gap;require(ticks>1&&gap<1000,"Filter UI stopped responding for a second");};
+        dialogRun(true);drain();require(!document->dirty()&&!document->canUndo()&&!document->inTransaction(),"Cancel changed history");require(ProjectStore::metadata(document->snapshot())==metadata&&document->snapshot().find(id)->pixels.contentIdentity()==identity&&document->snapshot().find(id)->pixels.pixelHash()==hash,"Cancel changed source/metadata");std::printf("cancel pages baseline=%d actual=%lld\n",baseline,static_cast<long long>(PagePool::globalStats().pages));std::fflush(stdout);require(PagePool::globalStats().pages==baseline,"Cancel retained candidate pages");stamp("cancelAndDrainMs");
+        dialogRun(false);drain();require(document->dirty()&&!document->inTransaction(),"Apply did not commit");const auto applied=ProjectStore::metadata(document->snapshot());require(document->snapshot().find(id)->properties.value(s("filters")).toArray().size()==2,"Stack was lost");require(document->snapshot().find(id)->pixels.contentIdentity()==identity&&document->snapshot().find(id)->pixels.pixelHash()==hash,"Filters changed original pixels");require(document->undo()&&!document->dirty()&&!document->canUndo()&&ProjectStore::metadata(document->snapshot())==metadata,"Filters were not one undo step");require(document->redo()&&ProjectStore::metadata(document->snapshot())==applied,"Redo lost filters");const auto token=document->beginSave();ProjectStore::save(path("filtered.ccompx"),token.snapshot);require(document->completeSave(token,path("filtered.ccompx"))&&!document->dirty(),"Save point failed");stamp("applyUndoRedoAndSaveMs");
+        report[s("stack")]=document->snapshot().find(id)->properties.value(s("filters"));const QRect region(6017,4011,480,318);const auto detail=render(document->snapshot(),region,1,false);require(detail.convertToFormat(QImage::Format_ARGB32_Premultiplied)==QImage(path("detail.png")).convertToFormat(QImage::Format_ARGB32_Premultiplied),"UI detail differs from composition");require(detail.save(path("composite-detail.png")),"Cannot save composite detail");
+        {QSaveFile file(path("filtered.png"));require(file.open(QIODevice::WriteOnly),"Cannot create output");writeRenderedImage(file,document->snapshot(),s("png"),92,false);require(file.commit(),"PNG commit failed");}stamp("fullPngExportMs");
+        {auto fresh=std::make_shared<PagePool>();const auto reopened=ProjectStore::load(path("filtered.ccompx"),fresh);require(ProjectStore::metadata(reopened)==applied&&reopened.find(id)->pixels.pixelHash()==hash,"Fresh reopen lost editable source/filters");require(render(reopened,region,1,false)==detail,"Fresh reopen changed filter rendering");}stamp("freshReopenMs");
+    }
+    app.sendPostedEvents(nullptr,QEvent::DeferredDelete);pool->trim();const auto released=PagePool::globalStats();require(!released.pages&&!released.resident&&!released.disk&&!released.pendingDeletes,"Filter pages/backing did not release");require(digest(input)==inputHash,"Input project changed");report[s("passed")]=true;report[s("releasedPages")]=released.pages;report[s("inputFileSha256")]=QString::fromLatin1(inputHash);report[s("scope")]=s("Actual MainWindow 96MP Gaussian/USM filter menus, partial-page cancel, fit/100% controls, heartbeat, original source hash, one undo, editable save/fresh reopen, full PNG export and resource release. Independent export comparison is a separate check.");QSaveFile file(path("results.json"));require(file.open(QIODevice::WriteOnly),"Cannot write report");file.write(QJsonDocument(report).toJson());require(file.commit(),"Report commit failed");std::puts("96MP filter lifecycle passed");return 0;
+}catch(const std::exception &error){std::fprintf(stderr,"%s\n",error.what());return 1;}}

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "seedBackground": "0x3e295d71",
+  "seedTarget": "0xa38bc419",
+  "curveFirstPoint": {
+    "x": 650,
+    "y": 540
+  },
+  "curvePoints": 1024,
+  "files": {
+    "curve-1024.ccomp": {
+      "sha256": "ebf55b8a8ab3ecba3b1d5ffa5b01005377b5ac913456442aad649f13c89513af",
+      "bytes": 44922
+    },
+    "text-shapes-effects.ccomp": {
+      "sha256": "8a71cdbac763decb143a41ddbda835f77ca68e77ef28aee8874a9034e075a3aa",
+      "bytes": 8366002
+    }
+  },
+  "sources": {
+    "curve-model.mjs": "5c9ef9de6ef76f0a88b053dfdaca9d8403a113421585ea7a2ee5d1b6a5cba5c3",
+    "shape-model.mjs": "fa79f6130978a29b631b4b610d8c767ebb42576962fc73b94e77f3830b7fac1f",
+    "effect-model.mjs": "330ce9a9350f523f60c67815d02e4ef850ad47985de0d9c41cb9b3b221059e24",
+    "persistence/project-schema.mjs": "e583fbe27559f15597dcdabb5bf184410e17962708a3390c83fe091c1e0f0b51"
+  },
+  "generatedAt": "2026-10-27T03:07:38.390Z"
+}

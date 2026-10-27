@@ -1,0 +1,19 @@
+Qt Advanced Docking System 4.4.1
+https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System
+Commit: 258340842056271ec207f9b112ac5efc45d9b5f5
+Copyright Uwe Kindler and contributors; LGPL-2.1-or-later, see LICENSE.
+
+Corresponding library source: src/, cmake/, CMakeLists.txt. Demo/examples omitted.
+Build shared with ADS_VERSION=4.4.1, BUILD_STATIC=OFF, BUILD_EXAMPLES=OFF.
+Compositor local integration changes, 2026-10-28:
+- src/CMakeLists.txt: Qt6 GuiPrivate dependency is only needed on Linux.
+- src/DockOverlay.cpp: hit test and preview the interior right-hand icon rail.
+- src/AutoHideDockContainer.cpp: interior rail flyouts open left toward the canvas;
+  retain the right-hand inspector column and limit resizing to available space.
+- src/DockAreaTitleBar.cpp: opt-in allowFloatingGroupDrag property permits dragging
+  a sole floating group using its client title bar, as well as its system title.
+
+Rebuild in the existing workspace:
+cmake --build windows-qt/build/Release --config Release --target qtadvanceddocking-qt6
+Result: windows-qt/build/Release/Release/qtadvanceddocking-qt6.dll
+The matching headers/source above are retained for modification and rebuilding.

@@ -1,0 +1,7 @@
+{
+  "url": "https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual-C-V14-License-Redistributable_and_Runtime_ENU.docx",
+  "sha256": "08651651a7602fc7c0e2763de0fde1ff9f868df2780597cd1775ee9d6441c783",
+  "redistributionList": "https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution",
+  "runtimeSource": "Visual Studio Community 2026 VC/Redist/MSVC/14.51.36231/x64/Microsoft.VC145.CRT",
+  "scope": "Unmodified app-local release DLLs; no global runtime installer or system changes."
+}

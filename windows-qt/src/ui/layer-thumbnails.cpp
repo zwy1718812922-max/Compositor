@@ -1,0 +1,36 @@
+#include "main-window.h"
+#include "domain/layer-commands.h"
+#include "render/compositor.h"
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QStyledItemDelegate>
+#include <QTreeWidgetItemIterator>
+#include <QDockWidget>
+#include <QApplication>
+#include <QSignalBlocker>
+#include <QtMath>
+#include <QScrollBar>
+#include <QTimer>
+
+namespace compositor {
+static QString s(const char *v){return QString::fromLatin1(v);}
+class LayerThumbnailDelegate final:public QStyledItemDelegate {
+public:
+    std::function<void(QString,bool)> selectTarget;
+    using QStyledItemDelegate::QStyledItemDelegate;
+    bool editorEvent(QEvent *event,QAbstractItemModel *model,const QStyleOptionViewItem &option,const QModelIndex &index)override{
+        if(event->type()==QEvent::MouseButtonRelease){auto *mouse=static_cast<QMouseEvent *>(event);QStyleOptionViewItem styled(option);initStyleOption(&styled,index);const auto rectangle=styled.widget->style()->subElementRect(QStyle::SE_ItemViewItemDecoration,&styled,styled.widget);if(mouse->button()==Qt::LeftButton&&rectangle.contains(mouse->position().toPoint())&&selectTarget){const bool mask=mouse->position().x()-rectangle.x()>=38;if(!mask||index.data(Qt::UserRole+2).toBool()){selectTarget(index.data(Qt::UserRole).toString(),mask);return true;}}}return QStyledItemDelegate::editorEvent(event,model,option,index);
+    }
+};
+void MainWindow::setupLayerThumbnails(){auto *delegate=new LayerThumbnailDelegate(layers_);layers_->setItemDelegate(delegate);layers_->setIconSize({72,32});connect(layers_->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{refreshLayerThumbnails();});delegate->selectTarget=[this](const QString &id,bool mask){if(!canvas())return;auto *view=canvas();view->finishText(true);view->cancelGesture();view->document()->selectLayer(id);view->setMaskTarget(mask);refresh();if(mask){showPanel(s("mask-dock"));}};}
+void MainWindow::refreshLayerThumbnails(){
+    const QSignalBlocker block(layers_);auto *view=canvas();if(!view)return;const auto document=view->document();const auto owner=document->id();if(layerThumbnails_.size()>256)layerThumbnails_.clear();for(QTreeWidgetItemIterator it(layers_);*it;++it){auto *item=*it;const auto *layer=document->snapshot().find(item->data(0,Qt::UserRole).toString());if(!layer)continue;item->setData(0,Qt::UserRole+2,!layer->mask.isNull());auto bytes=QJsonDocument(layer->properties).toJson(QJsonDocument::Compact)+layer->pixels.contentIdentity()+layer->mask.contentIdentity();const auto key=owner+s("/")+layer->id()+s("/")+QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());item->setData(0,Qt::UserRole+3,key);if(layerThumbnails_.contains(key)){item->setIcon(0,layerThumbnails_.value(key));continue;}if(pendingThumbnails_.contains(key)||pendingThumbnails_.size()>=4||!layers_->visualItemRect(item).intersects(layers_->viewport()->rect()))continue;pendingThumbnails_.insert(key);const Layer captured=*layer;auto result=std::make_shared<QImage>();const auto snapshot=document->snapshot();jobs_.submit(owner,QStringLiteral("图层缩略图"),8LL*1024*1024,[captured,snapshot,result](const Scheduler::Cancellation &cancel)->QVariant{
+        QImage image(72,32,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);QPainter painter(&image);for(int y=0;y<32;y+=4)for(int x=0;x<32;x+=4)painter.fillRect(x,y,4,4,(x/4+y/4)%2?QColor(130,130,130):QColor(190,190,190));
+        const auto sample=[&](const TiledImage &source){QImage small(32,32,QImage::Format_ARGB32_Premultiplied);small.fill(Qt::transparent);const auto fit=source.size().scaled(30,30,Qt::KeepAspectRatio);const QPoint offset((32-fit.width())/2,(32-fit.height())/2);for(int y=0;y<fit.height();++y){if(cancel->load())return small;for(int x=0;x<fit.width();++x)small.setPixelColor(offset.x()+x,offset.y()+y,source.pixel(std::min(source.width()-1,int((x+.5)*source.width()/fit.width())),std::min(source.height()-1,int((y+.5)*source.height()/fit.height()))));}return small;};
+        if(!captured.pixels.isNull())painter.drawImage(0,0,sample(captured.pixels));else{auto scene=snapshot;auto layer=captured;const auto size=layerSize(layer);layer.mask={};for(const auto &key:{s("parentId"),s("filters"),s("styles")})layer.properties.remove(key);layer.properties[s("visible")]=true;layer.properties[s("x")]=0;layer.properties[s("y")]=0;layer.properties[s("scale")]=1;layer.properties[s("scaleY")]=1;layer.properties[s("rotation")]=0;layer.properties[s("skew")]=0;scene.layers={layer};const QRect rectangle(0,0,std::max(1,qCeil(size.width())),std::max(1,qCeil(size.height())));const auto content=compositor::render(scene,rectangle,std::min(30./rectangle.width(),30./rectangle.height()),false);painter.drawImage(QPoint((32-content.width())/2,(32-content.height())/2),content);}
+        painter.setPen(QColor(180,180,180));painter.drawRect(0,0,31,31);if(!captured.mask.isNull()){painter.fillRect(40,0,32,32,Qt::white);painter.drawImage(40,0,sample(captured.mask));painter.drawRect(40,0,31,31);}painter.end();*result=image;return true;
+    },[this,key,result,owner](const Scheduler::Result &outcome){const QSignalBlocker block(layers_);pendingThumbnails_.remove(key);if(outcome.cancelled||!outcome.error.isEmpty()||result->isNull())return;layerThumbnails_[key]=QIcon(QPixmap::fromImage(*result));if(!canvas()||canvas()->document()->id()!=owner)return;for(QTreeWidgetItemIterator it(layers_);*it;++it)if((*it)->data(0,Qt::UserRole+3)==key)(*it)->setIcon(0,layerThumbnails_.value(key));QTimer::singleShot(0,this,[this]{refreshLayerThumbnails();});});}
+}
+}

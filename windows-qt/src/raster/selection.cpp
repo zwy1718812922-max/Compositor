@@ -1,0 +1,50 @@
+#include "selection.h"
+#include <QPainter>
+#include <cmath>
+#include <stdexcept>
+
+namespace compositor {
+static QString s(const char *v){return QString::fromLatin1(v);}
+TiledImage scaleSelectionAlpha(const QByteArray &alpha,QSize source,QSize target,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
+    if(source.isEmpty()||qint64(source.width())*source.height()!=alpha.size())throw std::runtime_error("Selection alpha size is invalid");TiledImage mask(target.width(),target.height(),std::move(pool));
+    for(int y=0;y<target.height();y+=512)for(int x=0;x<target.width();x+=512){if(cancelled&&cancelled())throw std::runtime_error("Selection cancelled");const auto part=QRect(x,y,512,512).intersected(QRect({},target));QImage tile(part.size(),QImage::Format_RGBA8888);tile.fill(Qt::transparent);for(int yy=0;yy<part.height();++yy){auto *row=tile.scanLine(yy);const int sy=int(((qint64(y+yy)*2+1)*source.height()-1)/(qint64(target.height())*2));for(int xx=0;xx<part.width();++xx){const int sx=int(((qint64(x+xx)*2+1)*source.width()-1)/(qint64(target.width())*2));const auto value=uchar(alpha[sy*source.width()+sx]);row[xx*4]=row[xx*4+1]=row[xx*4+2]=value?255:0;row[xx*4+3]=value;}}mask.replaceRegion(part.topLeft(),tile);}return mask;
+}
+Selection::Selection(QRect rectangle){if(rectangle.width()>0&&rectangle.height()>0){bounds_=rectangle;vector_.addRect(bounds_);}}
+Selection Selection::fromAlpha(TiledImage pixels,QPoint origin){
+    if(pixels.isNull())return {};QRect tight;
+    for(int y=0;y<pixels.height();y+=512)for(int x=0;x<pixels.width();x+=512){const auto part=QRect(x,y,512,512).intersected(QRect({},pixels.size()));const auto tile=pixels.region(part);for(int yy=0;yy<tile.height();++yy){const auto *row=tile.constScanLine(yy);for(int xx=0;xx<tile.width();++xx)if(row[xx*4+3]>=128)tight=tight.united(QRect(x+xx,y+yy,1,1));}}
+    if(tight.isEmpty())return {};Selection result;result.bounds_=tight.translated(origin);result.pixels_=TiledImage(tight.width(),tight.height(),pixels.pool());
+    for(int y=0;y<tight.height();y+=512)for(int x=0;x<tight.width();x+=512){const auto part=QRect(x,y,512,512).intersected(QRect({},tight.size()));auto image=pixels.region(part.translated(tight.topLeft()));for(int yy=0;yy<image.height();++yy){auto *row=image.scanLine(yy);for(int xx=0;xx<image.width();++xx){auto *p=row+xx*4;p[0]=p[1]=p[2]=p[3]?255:0;}}result.pixels_.replaceRegion(part.topLeft(),image);}return result;
+}
+QImage Selection::region(QRect documentRect)const{
+    if(documentRect.isEmpty())return {};if(qint64(documentRect.width())*documentRect.height()>16LL*1024*1024)throw std::runtime_error("Selection workspace exceeds its tile budget");
+    QImage image(documentRect.size(),QImage::Format_RGBA8888);image.fill(Qt::transparent);if(isEmpty())return image;
+    if(!pixels_.isNull())return pixels_.region(documentRect.translated(-bounds_.topLeft()));
+    QPainter painter(&image);painter.translate(-documentRect.x(),-documentRect.y());painter.fillPath(vector_,Qt::white);return image;
+}
+QPainterPath Selection::path(QRect documentRect)const{
+    if(pixels_.isNull())return vector_;if(documentRect.isEmpty())documentRect=bounds_;documentRect=documentRect.intersected(bounds_);QPainterPath result;if(documentRect.isEmpty())return result;
+    for(int top=documentRect.top();top<=documentRect.bottom();top+=128){const auto part=QRect(documentRect.left(),top,documentRect.width(),128).intersected(documentRect);const auto image=region(part);for(int y=0;y<image.height();++y){int start=-1;const auto *row=image.constScanLine(y);for(int x=0;x<=image.width();++x){const bool on=x<image.width()&&row[x*4+3]>=128;if(on&&start<0)start=x;if(!on&&start>=0){result.addRect(part.x()+start,part.y()+y,x-start,1);start=-1;}}}}return result;
+}
+QPainterPath Selection::outline(QRect documentRect)const{
+    if(pixels_.isNull())return vector_;if(documentRect.isEmpty())documentRect=bounds_;documentRect=documentRect.intersected(bounds_);QPainterPath result;
+    for(int top=documentRect.top();!documentRect.isEmpty()&&top<=documentRect.bottom();top+=128){const auto part=QRect(documentRect.left(),top,documentRect.width(),128).intersected(documentRect);const auto image=region(part.adjusted(-1,-1,1,1));const auto on=[&](int x,int y){return image.constScanLine(y+1)[(x+1)*4+3]>=128;};const auto line=[&](int x,int y,int dx,int dy){result.moveTo(part.x()+x,part.y()+y);result.lineTo(part.x()+x+dx,part.y()+y+dy);};for(int y=0;y<part.height();++y)for(int x=0;x<part.width();++x)if(on(x,y)){if(!on(x,y-1))line(x,y,1,0);if(!on(x,y+1))line(x,y+1,1,0);if(!on(x-1,y))line(x,y,0,1);if(!on(x+1,y))line(x+1,y,0,1);}}return result;
+}
+Selection Selection::combined(const Selection &other,const QString &mode,QSize documentSize,std::shared_ptr<PagePool> pool)const{
+    if(!QStringList{s("replace"),s("add"),s("subtract"),s("intersect")}.contains(mode))throw std::runtime_error("Unknown selection combination");
+    const QRect document({},documentSize);
+    if(pixels_.isNull()&&other.pixels_.isNull()){
+        Selection result;if(mode==s("replace"))result.vector_=other.vector_;else if(mode==s("add"))result.vector_=vector_.united(other.vector_);else if(mode==s("subtract"))result.vector_=vector_.subtracted(other.vector_);else result.vector_=vector_.intersected(other.vector_);QPainterPath clip;clip.addRect(document);result.vector_=result.vector_.intersected(clip);result.bounds_=result.vector_.boundingRect().toAlignedRect();return result;
+    }
+    auto bounds=(mode==s("replace")?other.bounds_:mode==s("subtract")?bounds_:mode==s("intersect")?bounds_.intersected(other.bounds_):bounds_.united(other.bounds_)).intersected(document);if(bounds.isEmpty())return {};
+    TiledImage output(bounds.width(),bounds.height(),std::move(pool));for(int y=bounds.top();y<=bounds.bottom();y+=512)for(int x=bounds.left();x<=bounds.right();x+=512){const auto part=QRect(x,y,512,512).intersected(bounds);auto a=region(part),b=other.region(part);for(int yy=0;yy<part.height();++yy){auto *dst=b.scanLine(yy);const auto *src=a.constScanLine(yy);for(int xx=0;xx<part.width();++xx){const int aa=src[xx*4+3],bb=dst[xx*4+3];const int value=mode==s("add")?std::max(aa,bb):mode==s("subtract")?std::max(0,aa-bb):mode==s("intersect")?std::min(aa,bb):bb;dst[xx*4]=dst[xx*4+1]=dst[xx*4+2]=value?255:0;dst[xx*4+3]=uchar(value);}}output.replaceRegion(part.topLeft()-bounds.topLeft(),b);}return fromAlpha(std::move(output),bounds.topLeft());
+}
+QByteArray colorSelection(const QImage &input,const std::vector<QPointF> &seeds,int tolerance,bool contiguous,const std::function<bool()> &cancelled){
+    if(input.isNull()||input.width()>16384||input.height()>16384)throw std::runtime_error("Selection source size is invalid");const qint64 count=qint64(input.width())*input.height();if(count*10+8LL*1024*1024>512LL*1024*1024)throw std::runtime_error("Color selection exceeds its working memory budget");
+    const auto image=input.convertToFormat(QImage::Format_RGBA8888);QByteArray mask(count,0),seen(count,0);std::vector<quint32> queue;queue.reserve(size_t(count));tolerance=std::clamp(tolerance,0,255);const int w=image.width(),h=image.height();const auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("Selection cancelled");};
+    for(const auto &seed:seeds){check();if(!std::isfinite(seed.x())||!std::isfinite(seed.y()))throw std::runtime_error("Selection seed is invalid");const int x=int(std::clamp(std::floor(seed.x()+.5),0.,double(w-1))),y=int(std::clamp(std::floor(seed.y()+.5),0.,double(h-1)));const auto *base=image.constScanLine(y)+x*4;const auto matches=[&](quint32 at){const auto *p=image.constScanLine(int(at)/w)+(int(at)%w)*4;return std::abs(int(p[3])-base[3])<=tolerance&&(base[3]==0||std::max({std::abs(int(p[0])-base[0]),std::abs(int(p[1])-base[1]),std::abs(int(p[2])-base[2])})<=tolerance);};
+        if(!contiguous){for(quint32 i=0;i<quint32(count);++i){if((i&4095)==0)check();if(matches(i))mask[i]=char(255);}continue;}
+        const quint32 start=quint32(y*w+x);if(mask[start])continue;seen.fill(0);queue.clear();queue.push_back(start);seen[start]=1;for(size_t head=0;head<queue.size();++head){if((head&4095)==0)check();const auto i=queue[head];if(!matches(i))continue;mask[i]=char(255);const int xx=int(i)%w;for(const qint64 next:{xx?qint64(i)-1:-1,xx<w-1?qint64(i)+1:-1,i>=quint32(w)?qint64(i)-w:-1,qint64(i)+w<count?qint64(i)+w:-1})if(next>=0&&!seen[next]){seen[next]=1;queue.push_back(quint32(next));}}}
+    return mask;
+}
+}

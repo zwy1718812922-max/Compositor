@@ -1,0 +1,18 @@
+#pragma once
+#include "domain/document.h"
+#include "domain/affine.h"
+#include <QPainter>
+#include <QTransform>
+
+namespace compositor {
+QSizeF layerSize(const Layer &layer);
+QPainter::CompositionMode blendMode(const QString &name);
+QImage render(const Snapshot &snapshot, QRect rectangle, double scale = 1,bool proof = true,bool whiteBackground=false);
+TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof=true,const std::function<bool()> &cancelled={},bool whiteBackground=false);
+bool hasLayerEffects(const Snapshot &snapshot);
+bool layerIsRendered(const Snapshot &snapshot,const Layer &layer);
+qint64 renderReservation(const Snapshot &snapshot,QSize tileSize=QSize(512,512),QSize outputSize={});
+QPainterPath shapePath(const QJsonObject &shape);
+QImage renderMask(const Layer &layer,QRect rectangle,double scale=1);
+QImage renderLayerContent(const Layer &layer,QRect rectangle);
+}

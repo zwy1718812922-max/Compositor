@@ -1,0 +1,82 @@
+#include "cancellation.h"
+#include "compositor.h"
+#include "effects.h"
+#include "filters.h"
+#include "filtered-raster.h"
+#include <QJsonArray>
+#include <QSet>
+#include <QPainterPath>
+#include <algorithm>
+#include <cmath>
+
+namespace compositor {
+static QString s(const char *value){return QString::fromLatin1(value);}
+static bool hasEffects(const Layer &layer){
+    if(!layer.properties.value(s("stylesEnabled")).toBool(true))return false;
+    const auto styles=layer.properties.value(s("styles")).toObject();
+    for(auto it=styles.begin();it!=styles.end();++it)if(it.value().toObject().value(s("enabled")).toBool())return true;
+    return false;
+}
+bool layerIsRendered(const Snapshot &snapshot,const Layer &layer){
+    const Layer *current=&layer;QSet<QString> seen;
+    while(current){
+        if(!current->properties.value(s("visible")).toBool(true)||current->properties.value(s("opacity")).toDouble(1)==0)return false;
+        if(seen.contains(current->id()))throw std::runtime_error("Cyclic layer hierarchy");seen.insert(current->id());const auto parent=current->properties.value(s("parentId")).toString();if(parent.isEmpty())break;current=snapshot.find(parent);if(!current)throw std::runtime_error("Layer parent is missing");
+    }
+    return true;
+}
+bool hasLayerEffects(const Snapshot &snapshot){return std::any_of(snapshot.layers.begin(),snapshot.layers.end(),[&](const Layer &layer){return hasEffects(layer)&&layerIsRendered(snapshot,layer);});}
+static int maskHalo(const Snapshot &snapshot){
+    int halo=2;for(const auto &layer:snapshot.layers)if(layerIsRendered(snapshot,layer))halo=std::max(halo,int(std::ceil(layer.properties.value(s("mask")).toObject().value(s("feather")).toDouble()*3))+2);return halo;
+}
+static QRect surfaceBounds(const Snapshot &snapshot,const Layer &layer){
+    const auto properties=layer.properties;
+    const auto mask=properties.value(s("mask")).toObject();
+    const double maskPad=!layer.mask.isNull()&&mask.value(s("enabled")).toBool(true)?mask.value(s("feather")).toDouble()*3:0;
+    if(layer.type()==s("group")){
+        QRectF bounds;bool first=true;
+        if(properties.contains(s("artboard")))bounds=QRectF({properties.value(s("x")).toDouble(),properties.value(s("y")).toDouble()},layerSize(layer));
+        else for(const auto &child:snapshot.layers)if(child.properties.value(s("parentId")).toString()==layer.id()&&child.type()!=s("adjustment")&&child.properties.value(s("visible")).toBool(true)&&child.properties.value(s("opacity")).toDouble(1)>0){const auto rectangle=surfaceBounds(snapshot,child);bounds=first?QRectF(rectangle):bounds.united(rectangle);first=false;}
+        const double pad=effectPadding(properties)+maskPad;return bounds.adjusted(-pad,-pad,pad,pad).toAlignedRect();
+    }
+    QRectF local(QPointF(),layerSize(layer));double stroke=0;
+    if(layer.type()==s("shape")){const auto shape=properties.value(s("shape")).toObject();local=shapePath(shape).boundingRect();if(shape.value(s("stroke")).toString()!=s("none"))stroke=shape.value(s("strokeWidth")).toDouble(1)*(shape.value(s("lineJoin"))==s("miter")?10:1);}
+    double filters=0;for(const auto &entry:properties.value(s("filters")).toArray()){const auto filter=entry.toObject();if(filter.value(s("enabled")).toBool(true))filters+=filterHalo(filter);}
+    const double scale=std::max(properties.value(s("scale")).toDouble(1),properties.value(s("scaleY")).toDouble(properties.value(s("scale")).toDouble(1)));
+    const double text=layer.type()==s("text")&&layer.pixels.isNull()?properties.value(s("fontSize")).toDouble()*scale:2;
+    const double pad=effectPadding(properties)+filters*scale+maskPad+text;
+    return layerTransform(properties).mapRect(local.adjusted(-stroke,-stroke,stroke,stroke)).adjusted(-pad,-pad,pad,pad).toAlignedRect();
+}
+TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof,const std::function<bool()> &cancelled,bool whiteBackground){
+    const RenderCancellationScope cancellation(cancelled);const auto check=[]{checkRenderCancellation();};check();
+    const FilterRenderSession filterSession;
+    if(rectangle.isEmpty())throw std::runtime_error("Empty composition rectangle");
+    auto prepared=snapshot;std::vector<std::pair<int,QString>> styled;
+    for(const auto &layer:snapshot.layers)if(hasEffects(layer)&&layerIsRendered(snapshot,layer)){
+        int depth=0;auto parent=layer.properties.value(s("parentId")).toString();QSet<QString> seen;
+        while(!parent.isEmpty()){if(seen.contains(parent))throw std::runtime_error("Cyclic layer hierarchy");seen.insert(parent);const auto *ancestor=snapshot.find(parent);if(!ancestor)break;++depth;parent=ancestor->properties.value(s("parentId")).toString();}
+        styled.push_back({depth,layer.id()});
+    }
+    std::stable_sort(styled.begin(),styled.end(),[](const auto &a,const auto &b){return a.first>b.first;});
+    for(const auto &[depth,id]:styled){
+        Q_UNUSED(depth);check();const auto *found=prepared.find(id);if(!found)continue;const auto owner=*found;
+        auto raw=prepared;QSet<QString> members;
+        for(const auto &layer:prepared.layers){const Layer *current=&layer;while(current&&current->id()!=id)current=prepared.find(current->properties.value(s("parentId")).toString());if(current)members.insert(layer.id());}
+        std::erase_if(raw.layers,[&](const Layer &layer){return !members.contains(layer.id());});auto *root=raw.find(id);
+        root->properties[s("parentId")]=QJsonValue();root->properties[s("stylesEnabled")]=false;root->properties[s("opacity")]=1;root->properties[s("fillOpacity")]=1;root->properties[s("blend")]=s("source-over");root->properties[s("visible")]=true;root->properties[s("clipping")]=false;
+        auto bounds=surfaceBounds(prepared,owner);
+        // Match the existing editor's bounded local surfaces and its document fallback.
+        if(bounds.isEmpty()||bounds.width()>16384||bounds.height()>16384||qint64(bounds.width())*bounds.height()>32LL*1024*1024)bounds=QRect({},snapshot.size());
+        const int halo=maskHalo(raw);TiledImage pixels(bounds.width(),bounds.height(),pool);
+        for(int y=0;y<bounds.height();y+=512)for(int x=0;x<bounds.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},bounds.size()));const auto region=part.translated(bounds.topLeft()).adjusted(-halo,-halo,halo,halo);pixels.replaceRegion(part.topLeft(),render(raw,region,1,false).copy(halo,halo,part.width(),part.height()));}
+        auto effected=applyEffectsTiled(pixels,owner.properties,pool,bounds.topLeft(),cancelled);
+        Layer replacement{baseLayer(s("raster"),owner.properties.value(s("name")).toString()),std::move(effected),{}};
+        for(const auto *key:{"id","parentId","opacity","blend","visible","locked","clipping"})if(owner.properties.contains(s(key)))replacement.properties[s(key)]=owner.properties.value(s(key));
+        replacement.properties[s("x")]=bounds.x();replacement.properties[s("y")]=bounds.y();
+        std::erase_if(prepared.layers,[&](const Layer &layer){return layer.id()!=id&&members.contains(layer.id());});*prepared.find(id)=std::move(replacement);
+    }
+    const int halo=maskHalo(prepared);TiledImage output(rectangle.width(),rectangle.height(),pool);
+    for(int y=0;y<rectangle.height();y+=512)for(int x=0;x<rectangle.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},rectangle.size()));const auto region=part.translated(rectangle.topLeft()).adjusted(-halo,-halo,halo,halo);output.replaceRegion(part.topLeft(),render(prepared,region,1,proof,whiteBackground).copy(halo,halo,part.width(),part.height()));}
+    check();return output;
+}
+}

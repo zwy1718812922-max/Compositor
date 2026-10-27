@@ -1,0 +1,117 @@
+[
+  {
+    "source": "E:\\Compositor\\windows\\ai\\segment.py",
+    "sha256": "b0b48f2d716f461301e84a0cd10391e9c580b806d5ceda56d87b59a58d3a7b23",
+    "change": "Optional cacheRoot isolates compiled-model cache; inference math unchanged."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty.py",
+    "sha256": "d76445b630f9ae48b5e0ca0f79828dec6fba6f24a6604ad80d46d27cd49c38ad",
+    "change": "Optional cacheRoot isolates compiled-model cache; inference math unchanged."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\install.ps1",
+    "sha256": "4dcf863c2447de0a60432103099c85e128ca764a97d71f26a19640be66e0c0be",
+    "change": "Native process bridge retains pinned bootstrap. SHA256 uses .NET stream API to avoid PowerShell module-path dependency. Never executed against production root during validation."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\runtime.json",
+    "sha256": "fdfc810aab4baeae5e43e2482e3bbb06594a3b5fce9047ed5dc5891976947f95",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty-install.py",
+    "sha256": "e0b30dd45f15673da13ae8c3a257391e1ef7d83c678a7aa79cab3f0893619d24",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty-export.py",
+    "sha256": "b73e0305964933e1b8a0248a114f14c20c2798b868a54b45ba4b47ad2d150e1f",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty-manifest.json",
+    "sha256": "261edd47f491fab254ccb0628f8de755196c71909c92be014374d968badad48d",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\BEAUTY_MODELS.md",
+    "sha256": "85c6a30d0d2d25f7874f2d435442c8755e7f45a783093093cb40e372b17e59d7",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\U2NET-LICENSE.txt",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\detection_module.py",
+    "sha256": "5895878030d73bf411eb6a21ada9500a705ee8ee781f64fc6bcd669981851451",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\detection_unet_in.py",
+    "sha256": "4807ec5df21d1a16d2b49113a419700e8dd12799370656562edbdd366421bddb",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\gconv.py",
+    "sha256": "cb2099206b426e3875b04a1bddee0b966916add082e84f7f1f37f45fab6cc6b6",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\inpainting_unet.py",
+    "sha256": "d400979e915396125faee6493ff25ec03e236082264583f8d8b1c33c1c22db4e",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\LICENSE",
+    "sha256": "3ddf9be5c28fe27dad143a5dc76eea25222ad1dd68934a047064e56ed2fa40c5",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\net.py",
+    "sha256": "64eed814ffcd63cbfb1f0c5ce79e180c2e5fd336dd2be8ca1fe7b7d546db5447",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\resnet.py",
+    "sha256": "1cbc9dc6282ed1ed4e388a9769b6ac1f30c47de49930065d48296d76a79e56b5",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\RetinaFace-LICENSE",
+    "sha256": "41034e3430e3b7fd63031bcc6f9dd9740fa910328f3168208ca032807f026147",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\RetinaFace-MODELCARD.md",
+    "sha256": "4e780714de089d15388a042509c22e2d01423497191f27273056a96a58e787e4",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\retinaface.py",
+    "sha256": "b9ee665ffbf44113f39f5ad0847bf3477792883b98719050b20313865ef790ba",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\Retouch-MODELCARD.md",
+    "sha256": "77780bbc14517556f0bda6512be8cc2d02a92ce6ef25f0440b7c3fd31aa2685c",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\unet_deploy.py",
+    "sha256": "7068253890fc02fb1420eae95758bc9cf97fbacd5f5a4fe68cd9238760c77db3",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\weights_init.py",
+    "sha256": "afb77e21a9c491650becbccc820d312904a49d25f134d70fb2aca44229cd7b34",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  },
+  {
+    "source": "E:\\Compositor\\windows\\ai\\beauty_models\\__init__.py",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "change": "Copied existing pinned preparation implementation and license; no runtime/model installation performed."
+  }
+]

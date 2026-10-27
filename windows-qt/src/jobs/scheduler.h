@@ -1,0 +1,42 @@
+#pragma once
+#include <QFuture>
+#include <QFutureWatcher>
+#include <QObject>
+#include <QString>
+#include <QVariant>
+#include <atomic>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+
+namespace compositor {
+class Scheduler : public QObject {
+public:
+    using Cancellation = std::shared_ptr<std::atomic_bool>;
+    struct Result { QVariant value; QString error; bool cancelled = false; };
+    using Work = std::function<QVariant(const Cancellation &)>;
+    using Completion = std::function<void(const Result &)>;
+    explicit Scheduler(QObject *parent = nullptr,int concurrency = 2,qint64 budget = 512LL*1024*1024);
+    ~Scheduler() override;
+    quint64 submit(const QString &owner,const QString &label,qint64 reservation,Work work,Completion completion);
+    void cancel(quint64 id);
+    void cancelOwner(const QString &owner);
+    int pending() const { return int(queue_.size()+active_.size()); }
+    qint64 reserved() const { return reserved_; }
+    std::function<void()> changed;
+    std::function<void(const QString &)> completionError;
+private:
+    struct Job { quint64 id; QString owner,label; qint64 reservation; Work work; Completion completion; Cancellation cancel; };
+    struct Active { std::shared_ptr<Job> job; QFutureWatcher<Result> *watcher; };
+    std::deque<std::shared_ptr<Job>> queue_;
+    std::map<quint64,Active> active_;
+    quint64 serial_ = 0;
+    int concurrency_;
+    qint64 budget_, reserved_ = 0;
+    QString lastOwner_;
+    bool closing_ = false;
+    void pump();
+    void deliver(const std::shared_ptr<Job> &job,const Result &result);
+};
+}

@@ -1,0 +1,1363 @@
+{
+  "F01.01": {
+    "tests": [
+      {
+        "name": "newDocumentPhysicalUnitsPresetAndArtboard",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "guidesPhysicalUnitsLimitsAndRollback",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "nativeIccMatchesBaselineWasm",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F01.03": {
+    "tests": [
+      {
+        "name": "closeSavesAsynchronouslyAndKeepsFailedDocument",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "transactionIdentityAndSave",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "obsoleteDestinationCannotReplaceNewerSave",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F01.04": {
+    "tests": [
+      {
+        "name": "layerDefaultsFollowCommittedPropertiesRestartAndReset",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "preferencesPersistInIsolatedProfile",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "nativePanelsExposeAllSixAndRestoreTheirLayout",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F02.01": {
+    "tests": [
+      {
+        "name": "layerTreesSelectionAndAtomicGuards",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "nativeDocumentAndControls",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "multiSelectGroupingUndoAndCopy",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F02.02": {
+    "tests": [
+      {
+        "name": "layerTreesSelectionAndAtomicGuards",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "multiSelectGroupingUndoAndCopy",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F02.03": {
+    "tests": [
+      {
+        "name": "baselineComposition",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "pagedCompositionPreviousPixels",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "layerTreesSelectionAndAtomicGuards",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F02.04": {
+    "tests": [
+      {
+        "name": "flattenLayersPixelsHiddenContentAndRollback",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "rasterizePreviousMetadata",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "rasterizeAndMergeMenuUndo",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F03.01": {
+    "tests": [
+      {
+        "name": "canvasKeyboardDeleteNudgeAndTemporaryHand",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "toolShortcutsSupportHeldGesturesAndFocusCancellation",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "nativeColorPickerSamplingCancelAndSwatches",
+        "evidence": [
+          "color-native-20261027-212408/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F03.02": {
+    "tests": [
+      {
+        "name": "freeTransformPreviousReference",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "freeTransformHandlesHistoryAndCancellation",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "affineLinkedMasksAndGroupMovement",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F03.03": {
+    "tests": [
+      {
+        "name": "snappingPreviousReferenceAndPagedBounds",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "nativeRulerGuideGesturesHistoryAndLock",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "snappingControlBypassCopyAndCancelledGesture",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "preferencesPersistInIsolatedProfile",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F03.04": {
+    "tests": [
+      {
+        "name": "canvasGeometryPreservesSourcesAndCoordinates",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "nativeImageSizeUnitsPreviewUndoAndCancellation",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "artboardCreationHandlesCopyPropertiesAndUndo",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "artboardExportsUseIndependentFilesAndPreserveDocument",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F04.01": {
+    "tests": [
+      {
+        "name": "selectionWidgetsCombinationAndAsyncGuards",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "subjectCombinedMaskPreviousPixels",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "subjectRefinementPreviousPixels",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F04.02": {
+    "tests": [
+      {
+        "name": "selectionReferenceAndSparseCombinations",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "selectionWidgetsCombinationAndAsyncGuards",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F04.03": {
+    "tests": [
+      {
+        "name": "asynchronousFillMasksUndoAndCancelledDelivery",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "imageClipboardPendingCopyPasteAndQueuedImports",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "mergedClipboardRejectsOversizedOutputAndCopiesSmallStyledSelection",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F04.04": {
+    "tests": [
+      {
+        "name": "selectedPixelCommandsMasksAndBytePreservation",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "shapeMaskSelectionAndAtomicCancellation",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "freeTransformPreviousReference",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F05.01": {
+    "tests": [
+      {
+        "name": "selectedPixelCommandsMasksAndBytePreservation",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "styledMaskApplicationIsPagedAndPreservesUndoCancellation",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "asynchronousFillMasksUndoAndCancelledDelivery",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F05.02": {
+    "tests": [
+      {
+        "name": "maskDensityRoundingMatchesPreviousMaskSurface",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "affineLinkedMasksAndGroupMovement",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F05.03": {
+    "tests": [
+      {
+        "name": "brushStrokeOpacityMaskAndLargeSelection",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "maskTargetRestoresColorsAcrossCommandsAndSavedDefaults",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "shapeMaskUiStaysOnMaskAndUndo",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F05.04": {
+    "tests": [
+      {
+        "name": "affineLinkedMasksAndGroupMovement",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "pagedCompositionPreviousPixels",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F06.01": {
+    "tests": [
+      {
+        "name": "brushPresetsOpacityAndParentGuard",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "brushStrokeOpacityMaskAndLargeSelection",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F06.02": {
+    "tests": [
+      {
+        "name": "brushPresetsOpacityAndParentGuard",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "gestureAndCancel",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "toolShortcutsSupportHeldGesturesAndFocusCancellation",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F06.03": {
+    "tests": [
+      {
+        "name": "crossPageCopyOnWrite",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "gestureAndCancel",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "toolShortcutsSupportHeldGesturesAndFocusCancellation",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F06.04": {
+    "tests": [
+      {
+        "name": "brushStrokeOpacityMaskAndLargeSelection",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "shapeMaskUiStaysOnMaskAndUndo",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F07.01": {
+    "tests": [
+      {
+        "name": "textInputConfirmAndCancel",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "paragraphDragImeAndExistingEdit",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "transformedTextEditingPreservesImeAndTransaction",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F07.02": {
+    "tests": [
+      {
+        "name": "fractionalTextSizeChangesGlyphMetricsAndRendering",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "fractionalTextInspectorAndInlineEditing",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "textParagraphsAndCachedAffineEditing",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F07.03": {
+    "tests": [
+      {
+        "name": "textParagraphsAndCachedAffineEditing",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "transformedParagraphHandlesResizeWithinOneEdit",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "paragraphDragImeAndExistingEdit",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F07.04": {
+    "tests": [
+      {
+        "name": "psdUsesBackgroundOpenAndKeepsSource",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "textParagraphsAndCachedAffineEditing",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "transformedTextEditingPreservesImeAndTransaction",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F08.01": {
+    "tests": [
+      {
+        "name": "shapeGeometryPreviousReference",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "drawShapesAndRadiusUndo",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "shapeInspectorIndependentCornersAndNoPaint",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F08.02": {
+    "tests": [
+      {
+        "name": "shapeToolbarDefaultsMultiSelectionFillCancelAndLockAreAtomic",
+        "evidence": [
+          "color-native-20261027-212408/gui.xml",
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "curveToolbarEditsDraftsExistingPathsDefaultsAndNestedCancel",
+        "evidence": [
+          "color-native-20261027-212408/gui.xml",
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "fillAndShapeActualLayerBoundsMatchOldUi",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F08.03": {
+    "tests": [
+      {
+        "name": "curveParametersPreviousReference",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "curveOperationsPreviousReference",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "curveCoordinatesSnappingDistanceAndDraftUndo",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "curveInsertionBoxSelectionAndDelete",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F08.04": {
+    "tests": [
+      {
+        "name": "curveDrawingNodesExtendAndCancel",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "curveConnectPreviewCancelAndApply",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "curveRebuildPreviewApplyAndUndo",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "shapeToolbarDefaultsMultiSelectionFillCancelAndLockAreAtomic",
+        "evidence": [
+          "color-native-20261027-212408/gui.xml",
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F09.01": {
+    "tests": [
+      {
+        "name": "fillPixelsPreviousReference",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "fillAndShapeActualLayerBoundsMatchOldUi",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "selectedFillLayerPreviewPixelsDefaultsUndoAndFreshReopen",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "fillPatternImportLimitsOpacityAndCancel",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F09.02": {
+    "tests": [
+      {
+        "name": "fillDialogGradientStopsCancelAndUndo",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "fillLivePreviewMultiShapeRampNestedCancelAndPersistence",
+        "evidence": [
+          "color-native-20261027-212408/gui.xml",
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "affineGradientProjectsOpenSaveAndReopenThroughRealWindow",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F09.03": {
+    "tests": [
+      {
+        "name": "gradientCanvasHandlesSelectionMaskAndCancellation",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "gradientMaskRespectsPartialAndZeroOpacity",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "fillAndShapeActualLayerBoundsMatchOldUi",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F09.04": {
+    "tests": [
+      {
+        "name": "selectedFillLayerPreviewPixelsDefaultsUndoAndFreshReopen",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "fillLivePreviewMultiShapeRampNestedCancelAndPersistence",
+        "evidence": [
+          "color-native-20261027-212408/gui.xml",
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F10.01": {
+    "tests": [
+      {
+        "name": "preservedPsdEffectsMatchOriginalAdapter",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "effectAlphaPreviousSampling",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "styleFieldsDefaultsNestedColorAndCancel",
+        "evidence": [
+          "color-native-20261027-212408/gui.xml",
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F10.02": {
+    "tests": [
+      {
+        "name": "preservedPsdEffectsMatchOriginalAdapter",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "maskedShadowIntermediateReference",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "effectAlphaPreviousSampling",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F10.03": {
+    "tests": [
+      {
+        "name": "preservedPsdEffectsMatchOriginalAdapter",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "effectAlphaPreviousSampling",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "effectsViewportCachePreservesOriginsPixelsAndCancelledPreviews",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F10.04": {
+    "tests": [
+      {
+        "name": "tiledEffectsKeepGlobalGradientTextureAndCancel",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "styleMenuGradientPresetsPreviewSaveUndoAndPersistence",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "styledPngExportAndMergeKeepGlobalCoordinates",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F11.01": {
+    "tests": [
+      {
+        "name": "baselineFilterAndAdjustmentOracles",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "filterViewportMatchesOldSoftwareTileStore",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "filterStackMenuDetailsPresetsCancelAndFreshReopen",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F11.02": {
+    "tests": [
+      {
+        "name": "baselineFilterAndAdjustmentOracles",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "filterViewportMatchesOldSoftwareTileStore",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "filterKernelsCancelInsideTheirWork",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F11.03": {
+    "tests": [
+      {
+        "name": "quickAdjustmentMatchesPreviousWorker",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "adjustmentColorRangeCubeAndChannelOracles",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "lookupLutControlRejectsBadCubeAndPersistsValidCube",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "editableAdjustmentControlsPersistAndReopen",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F11.04": {
+    "tests": [
+      {
+        "name": "actualBeautyCachesMatchPreviousEditableRendering",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "filterStackMenuDetailsPresetsCancelAndFreshReopen",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "filterStackRejectsForeignTransactionsOwnerDestructionAndLockedParent",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F12.01": {
+    "tests": [
+      {
+        "name": "nativeIccMatchesBaselineWasm",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "containerAndLegacyRoundtrip",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F12.02": {
+    "tests": [
+      {
+        "name": "nativeIccMatchesBaselineWasm",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "jpegMatchesPreviousExport",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "containerAndLegacyRoundtrip",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F12.03": {
+    "tests": [
+      {
+        "name": "pagedCompositionPreviousPixels",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "effectAlphaPreviousSampling",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "nativeColorPickerSamplingCancelAndSwatches",
+        "evidence": [
+          "color-native-20261027-212408/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F13.01": {
+    "tests": [
+      {
+        "name": "containerAndLegacyRoundtrip",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "streamedPngAndCrc",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "atomicCancelAndCorruption",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F13.02": {
+    "tests": [
+      {
+        "name": "containerAndLegacyRoundtrip",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "atomicCancelAndCorruption",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F13.03": {
+    "tests": [
+      {
+        "name": "jpegMatchesPreviousExport",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "jpegMetadataCancellationAndWriteFailure",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "jpegExportDialogQualityCancellationAndPersistence",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "artboardExportsUseIndependentFilesAndPreserveDocument",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F13.04": {
+    "tests": [
+      {
+        "name": "preservedPsdEffectsMatchOriginalAdapter",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "psdAtomicFailureAndMalformedInput",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "psdUsesBackgroundOpenAndKeepsSource",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F14.01": {
+    "tests": [
+      {
+        "name": "transactionSerialDistinguishesCancelledAndNoOpEdits",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "cancelAndFailureRollback",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F14.02": {
+    "tests": [
+      {
+        "name": "boundedHistoryRetainsDirtyState",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "transactionIdentityAndSave",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "obsoleteDestinationCannotReplaceNewerSave",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F14.03": {
+    "tests": [
+      {
+        "name": "cancellationBeforeCompletedResultDelivery",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "boundedJobsCancellationAndFailure",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "propertyCallbacksAndJobsRespectDocumentAndWindowLifetime",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "rasterAdjustmentRejectsStaleTransactionAndDestroyedOwner",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F14.04": {
+    "tests": [
+      {
+        "name": "layerTreesSelectionAndAtomicGuards",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "parameterLayerMaskPreparationRejectsChangedSelectionAndCancelsQueue",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "filterStackRejectsForeignTransactionsOwnerDestructionAndLockedParent",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F15.01": {
+    "tests": [
+      {
+        "name": "productionPoolsShareProcessBudgetAndKeepOwnership",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "pageQuotaRefusalKeepsEveryExistingSourceReadable",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "pendingDeletionConsumesQuotaWithoutBlockingExistingReads",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "failedPageDeletionKeepsPhysicalQuotaAndRetries",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F15.02": {
+    "tests": [
+      {
+        "name": "filteredProjectPngAndPsdExportsPreserveEditableSources",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "filterWorkspaceRejectsHaloBeforeAllocatingAndPreservesSource",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F15.03": {
+    "tests": [
+      {
+        "name": "closingFinalDocumentReleasesInspectorPixelsAndUndo",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "productionPoolsShareProcessBudgetAndKeepOwnership",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F15.04": {
+    "tests": [
+      {
+        "name": "crashedProcessRecoveryFallbackAndClaim",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      },
+      {
+        "name": "recoveryEpochAndActiveSessionProtection",
+        "evidence": [
+          "20261027-190532/core.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F16.01": {
+    "tests": [
+      {
+        "name": "localFileDropImportsAtomicallyWithoutChangingSources",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "imageClipboardPendingCopyPasteAndQueuedImports",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      },
+      {
+        "name": "closeSavesAsynchronouslyAndKeepsFailedDocument",
+        "evidence": [
+          "release-followup-20261027-191052/gui.xml"
+        ]
+      }
+    ],
+    "basis": "Observed passed testcases; unaffected evidence reused. Independent/capacity limits remain in cited matrix subrows."
+  },
+  "F01.02": {
+    "tests": [
+      {
+        "name": "recentProjectsReopenAndQtScreenPicker",
+        "evidence": [
+          "native-screen-final-20261027-213617/gui.xml"
+        ]
+      }
+    ],
+    "scope": "Private profile reopened in a new MainWindow; recent menu actually opens and validates source pixels/path."
+  },
+  "F12.04": {
+    "tests": [
+      {
+        "name": "recentProjectsReopenAndQtScreenPicker",
+        "evidence": [
+          "native-screen-final-20261027-213617/gui.xml"
+        ]
+      }
+    ],
+    "scope": "Owned screen patch and built-in Qt screen picker; no global cursor movement; not mixed monitor/HDR."
+  }
+}

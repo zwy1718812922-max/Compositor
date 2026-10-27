@@ -1,0 +1,25 @@
+#include "brush-stroke.h"
+#include "paint-result.h"
+#include "render/canvas-blur.h"
+#include <QPainter>
+#include <QPainterPath>
+#include <cmath>
+#include <stdexcept>
+
+namespace compositor {
+BrushStroke::BrushStroke(const TiledImage &baseline,BrushSettings settings):baseline_(baseline),overlay_(baseline.width(),baseline.height(),baseline.pool()),settings_(std::move(settings)){
+    bool valid=false;inverse_=settings_.localToDocument.inverted(&valid);
+    if(!valid||baseline.isNull()||!std::isfinite(settings_.diameter)||settings_.diameter<1||settings_.diameter>500||!std::isfinite(settings_.opacity)||settings_.opacity<0||settings_.opacity>1||!std::isfinite(settings_.hardness)||settings_.hardness<0||settings_.hardness>1)throw std::runtime_error("Invalid brush stroke settings");
+    const double scale=std::hypot(settings_.localToDocument.m11(),settings_.localToDocument.m12());sigma_=settings_.diameter/std::max(.01,scale)*.15*(1-settings_.hardness);canvasBlurRadius(sigma_);
+    if(settings_.mask){const auto light=settings_.erase?255:qRound(settings_.color.red()*.2126+settings_.color.green()*.7152+settings_.color.blue()*.0722);settings_.color=QColor(light,light,light);}settings_.color.setAlpha(255);
+}
+QRect BrushStroke::append(TiledImage &target,QPointF point){
+    if(target.size()!=baseline_.size())throw std::runtime_error("Brush target changed during a stroke");if(!std::isfinite(point.x())||!std::isfinite(point.y()))throw std::runtime_error("Invalid brush point");const auto previous=last_.value_or(point);const double radius=settings_.diameter/2;
+    const auto bounds=QRectF(previous,point).normalized().adjusted(-radius,-radius,radius,radius);const auto changed=inverse_.mapRect(bounds).toAlignedRect().adjusted(-2,-2,2,2).intersected(QRect({},target.size()));last_=point;if(changed.isEmpty()||!settings_.opacity)return {};
+    auto raw=overlay_.region(changed).convertToFormat(QImage::Format_ARGB32_Premultiplied);{QPainter painter(&raw);painter.setRenderHint(QPainter::Antialiasing);painter.translate(-changed.x(),-changed.y());painter.setTransform(inverse_,true);QPen pen(settings_.color,settings_.diameter,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin);painter.setPen(pen);painter.drawLine(previous,point);painter.setPen(Qt::NoPen);painter.setBrush(settings_.color);painter.drawEllipse(point,radius,radius);}overlay_.replaceRegion(changed.topLeft(),raw);
+    const int halo=canvasBlurRadius(sigma_);auto affected=changed.adjusted(-halo,-halo,halo,halo).intersected(QRect({},target.size()));if(!settings_.selection.isEmpty())affected=affected.intersected(inverse_.mapRect(QRectF(settings_.selection.bounds())).toAlignedRect());if(affected.isEmpty())return {};
+    // Recompose each affected tile from the gesture baseline. Opacity is applied
+    // once to the accumulated opaque stroke, so event frequency cannot darken it.
+    for(int y=affected.top();y<=affected.bottom();y+=TiledImage::TileSize)for(int x=affected.left();x<=affected.right();x+=TiledImage::TileSize){const auto part=QRect(x,y,TiledImage::TileSize,TiledImage::TileSize).intersected(affected);const auto padded=part.adjusted(-halo,-halo,halo,halo);const auto filtered=canvasBlur(overlay_.region(padded),sigma_).copy(halo,halo,part.width(),part.height());const auto original=baseline_.region(part);auto output=original.convertToFormat(QImage::Format_ARGB32_Premultiplied);{QPainter painter(&output);painter.translate(-part.x(),-part.y());if(!settings_.selection.isEmpty()){const auto selection=settings_.selection.path(settings_.localToDocument.mapRect(QRectF(part)).toAlignedRect().adjusted(-1,-1,1,1));painter.setClipPath(inverse_.map(selection));}painter.setOpacity(settings_.opacity);painter.setCompositionMode(settings_.erase&&!settings_.mask?QPainter::CompositionMode_DestinationOut:QPainter::CompositionMode_SourceOver);painter.drawImage(part.topLeft(),filtered);}target.replaceRegion(part.topLeft(),preserveUnchangedPixels(original,output));}return affected;
+}
+}

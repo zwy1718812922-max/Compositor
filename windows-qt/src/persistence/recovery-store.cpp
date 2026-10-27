@@ -1,0 +1,58 @@
+#include "recovery-store.h"
+#include "project-store.h"
+#include <QCryptographicHash>
+#include <QCoreApplication>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMutexLocker>
+#include <QSaveFile>
+#include <QTemporaryFile>
+#include <stdexcept>
+
+namespace compositor {
+static QString s(const char *v){return QString::fromLatin1(v);}
+static void require(bool value,const char *message){if(!value)throw std::runtime_error(message);}
+static QByteArray sha(const QString &path){QFile file(path);if(!file.open(QIODevice::ReadOnly))return {};QCryptographicHash hash(QCryptographicHash::Sha256);if(!hash.addData(&file))return {};return hash.result().toHex();}
+static bool identifier(const QString &id){QUuid uuid(id);return !uuid.isNull()&&uuid.toString(QUuid::WithoutBraces)==id;}
+static QJsonObject journal(const QString &path){QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>1024*1024)return {};const auto envelope=QJsonDocument::fromJson(file.readAll()).object();const auto payload=envelope.value(s("payload")).toObject();const auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);if(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()!=envelope.value(s("sha256")).toString().toLatin1())return {};return payload;}
+RecoveryStore::RecoveryStore(const QString &profile,qint64 quota):quota_(quota){
+    require(quota>0,"Invalid recovery quota");root_=QDir(profile).filePath(s("Recovery"));require(QDir().mkpath(root_),"Cannot create recovery root");
+    session_=QDir(root_).filePath(QString::number(QCoreApplication::applicationPid())+QLatin1Char('-')+QUuid::createUuid().toString(QUuid::WithoutBraces));require(QDir().mkpath(session_),"Cannot create recovery session");lock_=std::make_unique<QLockFile>(QDir(session_).filePath(s("session.lock")));lock_->setStaleLockTime(0);require(lock_->tryLock(),"Cannot own recovery session");
+}
+quint64 RecoveryStore::epoch(const QString &document){require(identifier(document),"Invalid recovery document ID");QMutexLocker guard(&mutex_);return epochs_[document];}
+void RecoveryStore::invalidate(const QString &document){require(identifier(document),"Invalid recovery document ID");QMutexLocker guard(&mutex_);++epochs_[document];}
+void RecoveryStore::checkpoint(const QString &document,const Snapshot &snapshot,quint64 expectedEpoch,const std::function<bool()> &cancelled){require(identifier(document),"Invalid recovery document ID");
+    auto valid=[&]{QMutexLocker guard(&mutex_);return epochs_[document]==expectedEpoch&&!(cancelled&&cancelled());};require(valid(),"Checkpoint superseded");
+    QTemporaryDir staging(QDir(session_).filePath(s("stage-XXXXXX")));require(staging.isValid(),"Cannot stage checkpoint");const auto staged=staging.filePath(s("checkpoint.ccompx"));ProjectStore::save(staged,snapshot,false,[&]{return !valid();});require(valid(),"Checkpoint superseded");
+    QMutexLocker guard(&mutex_);require(epochs_[document]==expectedEpoch&&!(cancelled&&cancelled()),"Late checkpoint rejected");const auto journalPath=QDir(session_).filePath(document+s(".journal"));const auto previous=journal(journalPath);const int next=1-previous.value(s("slot")).toInt(1);const auto target=QDir(session_).filePath(document+QLatin1Char('-')+QString::number(next)+s(".ccompx"));
+    qint64 used=0;QDirIterator files(session_,QDir::Files|QDir::NoSymLinks,QDirIterator::Subdirectories);while(files.hasNext()){files.next();used+=files.fileInfo().size();}require(used+QFileInfo(staged).size()<=quota_,"Recovery session quota exceeded");
+    QFile input(staged);require(input.open(QIODevice::ReadOnly),"Cannot read staged checkpoint");QSaveFile output(target);require(output.open(QIODevice::WriteOnly),"Cannot open checkpoint target");while(!input.atEnd()){require(!(cancelled&&cancelled()),"Checkpoint cancelled");const auto bytes=input.read(1024*1024);require(!bytes.isEmpty()&&output.write(bytes)==bytes.size(),"Checkpoint copy failed");}require(!(cancelled&&cancelled()),"Checkpoint cancelled");require(output.commit(),"Checkpoint replacement failed");
+    QJsonObject payload{{s("document"),document},{s("slot"),next},{s("sha256"),QString::fromLatin1(sha(target))},{s("previousSlot"),previous.value(s("slot"))},{s("previousSha256"),previous.value(s("sha256"))},{s("name"),snapshot.properties.value(s("name")).toString(QStringLiteral("未命名"))}};
+    const auto bytes=QJsonDocument(payload).toJson(QJsonDocument::Compact);const auto envelope=QJsonDocument(QJsonObject{{s("payload"),payload},{s("sha256"),QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex())}}).toJson(QJsonDocument::Compact);QSaveFile commit(journalPath);require(commit.open(QIODevice::WriteOnly)&&commit.write(envelope)==envelope.size()&&commit.commit(),"Checkpoint journal commit failed");
+}
+std::vector<RecoveryStore::Candidate> RecoveryStore::candidates() const {std::vector<Candidate> result;
+    for(const auto &directory:QDir(root_).entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks)){if(directory.absoluteFilePath()==session_)continue;QLockFile sessionLock(QDir(directory.absoluteFilePath()).filePath(s("session.lock")));sessionLock.setStaleLockTime(0);if(!sessionLock.tryLock())continue;
+        for(const auto &entry:QDir(directory.absoluteFilePath()).entryInfoList({s("*.journal")},QDir::Files|QDir::NoSymLinks)){
+            const auto document=entry.completeBaseName();if(!identifier(document))continue;
+            QLockFile claim(QDir(directory.absoluteFilePath()).filePath(document+s(".claim.lock")));claim.setStaleLockTime(0);if(!claim.tryLock())continue;
+            const auto record=journal(entry.absoluteFilePath());bool found=false;
+            if(record.value(s("document"))==document){for(int generation=0;generation<2;++generation){const auto key=generation?s("previousSlot"):s("slot");if(!record.value(key).isDouble())continue;const int slot=record.value(key).toInt(-1);if(slot<0||slot>1)continue;const auto path=QDir(directory.absoluteFilePath()).filePath(document+QLatin1Char('-')+QString::number(slot)+s(".ccompx"));const auto expected=record.value(generation?s("previousSha256"):s("sha256")).toString().toLatin1();if(expected.size()==64&&!QFileInfo(path).isSymLink()&&sha(path)==expected){result.push_back({directory.absoluteFilePath(),document,path,record.value(s("name")).toString(QStringLiteral("未命名")),generation==1});found=true;break;}}}
+            if(!found)for(int slot=0;slot<2;++slot){const auto path=QDir(directory.absoluteFilePath()).filePath(document+QLatin1Char('-')+QString::number(slot)+s(".ccompx"));if(QFileInfo(path).isFile()&&!QFileInfo(path).isSymLink()){try{auto pool=std::make_shared<PagePool>();ProjectStore::load(path,pool);result.push_back({directory.absoluteFilePath(),document,path,QStringLiteral("日志损坏的恢复副本"),true});break;}catch(...){}}}
+        }
+    }return result;
+}
+Snapshot RecoveryStore::recover(const Candidate &candidate,std::shared_ptr<PagePool> pool) const {const auto canonicalRoot=QFileInfo(root_).canonicalFilePath()+QLatin1Char('/');require(QFileInfo(candidate.path).canonicalFilePath().startsWith(canonicalRoot)&&identifier(candidate.document),"Recovery path not owned");QLockFile sessionLock(QDir(candidate.session).filePath(s("session.lock")));sessionLock.setStaleLockTime(0);require(sessionLock.tryLock(),"Recovery session is active");
+    const auto claimPath=QDir(candidate.session).filePath(candidate.document+s(".claim.lock"));
+    QMutexLocker guard(&mutex_);require(!claims_.contains(claimPath),"Recovery already claimed");auto claim=std::make_shared<QLockFile>(claimPath);claim->setStaleLockTime(0);require(claim->tryLock(),"Recovery already claimed");
+    auto result=ProjectStore::load(candidate.path,std::move(pool));claims_[claimPath]=claim;return result;
+}
+void RecoveryStore::releaseRecovered(const Candidate &candidate,bool discard){QMutexLocker guard(&mutex_);const auto claimPath=QDir(candidate.session).filePath(candidate.document+s(".claim.lock"));require(claims_.contains(claimPath),"Recovery claim not owned");
+    if(discard){QLockFile sessionLock(QDir(candidate.session).filePath(s("session.lock")));sessionLock.setStaleLockTime(0);require(sessionLock.tryLock(),"Recovery session became active");for(const auto &suffix:{s("-0.ccompx"),s("-1.ccompx"),s(".journal")}){const auto path=QDir(candidate.session).filePath(candidate.document+suffix);require(!QFileInfo(path).isSymLink(),"Refuse recovery symlink");if(QFile::exists(path))require(QFile::remove(path),"Cannot clear recovered source");}}
+    claims_.remove(claimPath);
+}
+void RecoveryStore::discardOwned(const QString &document){require(identifier(document),"Invalid recovery document ID");QMutexLocker guard(&mutex_);++epochs_[document];for(const auto &suffix:{s("-0.ccompx"),s("-1.ccompx"),s(".journal")}){const auto path=QDir(session_).filePath(document+suffix);require(!QFileInfo(path).isSymLink(),"Refuse recovery symlink");if(QFile::exists(path))require(QFile::remove(path),"Cannot remove owned recovery file");}}
+}

@@ -48,3 +48,10 @@ Desktop.ini
 !.env.example
 *.pem
 *.key
+
+# Native Qt migration: private SDKs and generated evidence
+/windows-qt/.tools/
+/windows-qt/validation/
+/windows-qt/out/
+/windows-qt/CMakeUserPresets.json
+windows-qt/run/

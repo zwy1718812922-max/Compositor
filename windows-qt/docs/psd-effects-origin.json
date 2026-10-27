@@ -1,0 +1,12 @@
+{
+  "dependency": "ag-psd",
+  "version": "31.0.3",
+  "license": "MIT; Copyright (c) 2016 Agamnentzar",
+  "source": "E:\\Compositor\\windows\\node_modules\\ag-psd\\dist\\descriptor.js",
+  "sha256": "48ee681c99fafc614ee353bd6ba1d0e9a3f670713db54a8e3376e837e69ed0d3",
+  "nativeFiles": [
+    "src/interop/psd-effects.cpp",
+    "src/interop/generated/psd-effect-enums.h"
+  ],
+  "contract": "Existing psdEffects JSON metadata and PSD descriptor exchange; no new project format fields."
+}

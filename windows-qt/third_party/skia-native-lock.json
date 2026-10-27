@@ -1,0 +1,42 @@
+{
+  "name": "SkiaSharp.NativeAssets.Win32",
+  "version": "4.153.1",
+  "skiaCommit": "45afab4f1f0921f3feb97f58cf89b136fffa85e6",
+  "packageURL": "https://api.nuget.org/v3-flatcontainer/skiasharp.nativeassets.win32/4.153.1/skiasharp.nativeassets.win32.4.153.1.nupkg",
+  "packageSHA256": "c27b04338d1e4d400c20de534356310b9971e123e081c732af97e56f5572e1ae",
+  "runtimeSHA256": "935ef4a00462e6b0c4dadb870f734fa43679b4f561287fe0d28cbe2ba147e832",
+  "architecture": "win-x64",
+  "headers": [
+    {
+      "path": "include/c/sk_types.h",
+      "url": "https://raw.githubusercontent.com/mono/skia/45afab4f1f0921f3feb97f58cf89b136fffa85e6/include/c/sk_types.h",
+      "sha256": "7dddf9c86567b6f0e5572b0bd3c8cc22394b88f8dae485a8def2ea7b5f6965dd"
+    },
+    {
+      "path": "include/c/sk_surface.h",
+      "url": "https://raw.githubusercontent.com/mono/skia/45afab4f1f0921f3feb97f58cf89b136fffa85e6/include/c/sk_surface.h",
+      "sha256": "2100016fc7a294b2e0ac1db12de5c02f57a505cc3ec31dc21f04a650126830b2"
+    },
+    {
+      "path": "include/c/sk_canvas.h",
+      "url": "https://raw.githubusercontent.com/mono/skia/45afab4f1f0921f3feb97f58cf89b136fffa85e6/include/c/sk_canvas.h",
+      "sha256": "eeaae50ba33330c986db756a570ae5bac8a0304adc732ff27db0754ede0600e1"
+    },
+    {
+      "path": "include/c/sk_image.h",
+      "url": "https://raw.githubusercontent.com/mono/skia/45afab4f1f0921f3feb97f58cf89b136fffa85e6/include/c/sk_image.h",
+      "sha256": "024933408c3abe3be57066b1885177f9615d16957157508bfe8a22739323ed6b"
+    },
+    {
+      "path": "include/c/sk_paint.h",
+      "url": "https://raw.githubusercontent.com/mono/skia/45afab4f1f0921f3feb97f58cf89b136fffa85e6/include/c/sk_paint.h",
+      "sha256": "f32b7ff001ff8ab0774a170a460ccfa18d2c2ebebc469e910381ea5577efa563"
+    },
+    {
+      "path": "Skia-BSD.txt",
+      "url": "https://raw.githubusercontent.com/mono/skia/45afab4f1f0921f3feb97f58cf89b136fffa85e6/LICENSE",
+      "sha256": "5f787c1dee3c56547f09ccc2906ab5f5293c4d8dd6c8654e573216c38e908dbd"
+    }
+  ],
+  "scope": "Native C ABI raster image blitting only; no managed assemblies, CLR or browser runtime."
+}

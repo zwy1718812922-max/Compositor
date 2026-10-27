@@ -1,0 +1,1247 @@
+{
+  "commands": [
+    {
+      "id": "new",
+      "label": "新建…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "open",
+      "label": "打开项目或 PSD…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "import",
+      "label": "导入图片…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "save",
+      "label": "保存项目",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "saveAs",
+      "label": "项目另存为…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "export",
+      "label": "导出 PNG / JPEG / PSD…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "closeDocument",
+      "label": "关闭当前项目",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "close",
+      "label": "退出",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "undo",
+      "label": "后退一步",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "redo",
+      "label": "前进一步",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "copyMerged",
+      "label": "复制可见画面",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "pasteImage",
+      "label": "粘贴图片为图层",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "fillSelection",
+      "label": "前景色填充",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "clearSelection",
+      "label": "清除像素",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "preferences",
+      "label": "首选项…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "imageSize",
+      "label": "图像大小…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "canvasSize",
+      "label": "画布大小…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "cropSelection",
+      "label": "裁剪到选区",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "adjust",
+      "label": "图像调整…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "createFill",
+      "label": "创建填充或调整图层…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "addLayer",
+      "label": "新建图层",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "duplicate",
+      "label": "复制图层",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "deleteLayer",
+      "label": "删除图层",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "raise",
+      "label": "向上移动",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "lower",
+      "label": "向下移动",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "group",
+      "label": "创建图层组",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "ungroup",
+      "label": "取消图层分组",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "clipping",
+      "label": "创建 / 释放剪贴蒙版",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "addMask",
+      "label": "添加显示蒙版",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "hideMask",
+      "label": "添加隐藏蒙版",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "toggleMask",
+      "label": "启用 / 停用蒙版",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "linkMask",
+      "label": "链接 / 取消链接蒙版",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "invertMask",
+      "label": "蒙版反相",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "applyMask",
+      "label": "应用蒙版",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "deleteMask",
+      "label": "删除蒙版",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "rasterize",
+      "label": "栅格化文字",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "mergeDown",
+      "label": "向下合并",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "mergeVisible",
+      "label": "合并可见图层",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "textTool",
+      "label": "新建 / 编辑文字（T 工具）",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "rasterize",
+      "label": "栅格化文字",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "selectSubject",
+      "label": "选择主体 / 移除背景…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "selectAll",
+      "label": "全选",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "deselect",
+      "label": "取消选区",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "cropSelection",
+      "label": "裁剪到选区",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filterStack",
+      "label": "编辑滤镜栈…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:beauty",
+      "label": "AI 美颜…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:gaussian",
+      "label": "高斯模糊…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:box",
+      "label": "方框模糊…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:motion",
+      "label": "动感模糊…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:radial",
+      "label": "径向模糊…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:surface",
+      "label": "表面模糊…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:average",
+      "label": "平均…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:usm",
+      "label": "USM 锐化…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:highpass",
+      "label": "高反差保留…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:median",
+      "label": "中值去噪…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:curves",
+      "label": "曲线…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "filter:lut",
+      "label": "颜色查找 / LUT…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "adjust",
+      "label": "图像调整…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "removeBackground",
+      "label": "AI 移除背景…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "fit",
+      "label": "适合窗口",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "actual",
+      "label": "实际像素",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "toggleSnap",
+      "label": "启用 / 关闭对齐吸附",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "toggleRulers",
+      "label": "显示 / 隐藏标尺",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "toggleGuides",
+      "label": "显示 / 隐藏参考线",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "lockGuides",
+      "label": "锁定 / 解锁参考线",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "clearGuides",
+      "label": "清除参考线",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "resetRulerOrigin",
+      "label": "重置标尺原点",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "panelSwatches",
+      "label": "色板",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "panelProperties",
+      "label": "属性",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "panelMask",
+      "label": "蒙版",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "panelBrush",
+      "label": "画笔",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "panelLayers",
+      "label": "图层",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "panelCanvas",
+      "label": "画布",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "resetPanels",
+      "label": "重置面板布局",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "help",
+      "label": "使用说明与快捷键",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "freeTransform",
+      "label": "自由变换",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "layerStyles",
+      "label": "图层样式…",
+      "source": "windows/src/ui-shell.js"
+    },
+    {
+      "id": "clearStyles",
+      "label": "清除图层样式",
+      "source": "windows/src/ui-shell.js"
+    }
+  ],
+  "controls": [
+    {
+      "tag": "input",
+      "key": "auto-select",
+      "label": "auto-select",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "auto-select-mode",
+      "label": "自动选择类型",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "show-transform",
+      "label": "show-transform",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "snap-enabled",
+      "label": "snap-enabled",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "zoom-step",
+      "label": "Alt 滚轮缩放步进",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "text-options",
+      "label": "text-options",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "type-font",
+      "label": "文字工具字体",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "type-size",
+      "label": "文字工具字号",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "type-bold",
+      "label": "粗体",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "type-color",
+      "label": "文字工具颜色",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "type-align",
+      "label": "文字对齐",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "type-cancel",
+      "label": "type-cancel",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "type-commit",
+      "label": "type-commit",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "tool-color",
+      "label": "选择前景颜色",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "gradient-color",
+      "label": "渐变终点颜色",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "brush-size",
+      "label": "画笔大小",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "brush-hardness",
+      "label": "画笔硬度",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "brush-opacity",
+      "label": "brush-opacity",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "undo",
+      "label": "撤销",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "redo",
+      "label": "重做",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "new",
+      "label": "new",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "open",
+      "label": "open",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "home-back",
+      "label": "home-back",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "move",
+      "label": "移动工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "select",
+      "label": "矩形选区工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "crop",
+      "label": "裁剪工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "eyedropper",
+      "label": "吸管工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "brush",
+      "label": "画笔工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "eraser",
+      "label": "橡皮擦工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "gradient",
+      "label": "渐变工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "penInterpolate",
+      "label": "内插点曲线",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "text",
+      "label": "文字工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "rect",
+      "label": "矩形工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "ellipse",
+      "label": "椭圆工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "hand",
+      "label": "抓手工具",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "actual",
+      "label": "实际像素",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "color",
+      "label": "前景颜色",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "swap-colors",
+      "label": "交换前景色与背景色",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "help",
+      "label": "使用说明",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "show-home",
+      "label": "主页",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "closeDocument",
+      "label": "关闭当前项目",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "new",
+      "label": "新建画布",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "import",
+      "label": "导入图片",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "cropSelection",
+      "label": "cropSelection",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "deselect",
+      "label": "deselect",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "textarea",
+      "key": "inline-text",
+      "label": "画布文字编辑",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "zoom-out",
+      "label": "缩小",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "actual",
+      "label": "actual",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "zoom-in",
+      "label": "放大",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "fit",
+      "label": "fit",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "help",
+      "label": "面板帮助",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "swatch-search",
+      "label": "搜索色板",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "layer-x",
+      "label": "图层 X 坐标",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "layer-y",
+      "label": "图层 Y 坐标",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "layer-scale",
+      "label": "图层缩放",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "layer-scale-y",
+      "label": "图层高度缩放",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "layer-rotation",
+      "label": "图层旋转",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "font-search",
+      "label": "font-search",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "font-favorite",
+      "label": "置顶常用字体",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "editText",
+      "label": "editText",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "font",
+      "label": "字体",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "font-size",
+      "label": "字号",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "bold",
+      "label": "粗体",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "font-style",
+      "label": "字体样式",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "italic",
+      "label": "斜体",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "underline",
+      "label": "下划线",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "text-color",
+      "label": "文字颜色",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "text-leading",
+      "label": "text-leading",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "text-spacing",
+      "label": "text-spacing",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "removeBackground",
+      "label": "removeBackground",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "addMask",
+      "label": "addMask",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "mask-density",
+      "label": "mask-density",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "mask-feather",
+      "label": "mask-feather",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "invertMask",
+      "label": "invertMask",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "toggleMask",
+      "label": "toggleMask",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "linkMask",
+      "label": "linkMask",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "applyMask",
+      "label": "applyMask",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "deleteMask",
+      "label": "deleteMask",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "preset-size",
+      "label": "preset-size",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "brush-search",
+      "label": "搜索画笔",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "layer-search",
+      "label": "搜索图层",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "blend",
+      "label": "混合模式",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "layer-opacity",
+      "label": "layer-opacity",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "linkMask",
+      "label": "链接或取消链接蒙版",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "layerStyles",
+      "label": "FX 图层样式",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "addMask",
+      "label": "添加图层蒙版",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "createFill",
+      "label": "创建填充或调整图层",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "group",
+      "label": "创建图层组",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "addLayer",
+      "label": "新建图层",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "deleteLayer",
+      "label": "删除图层",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "delete-preset",
+      "label": "delete-preset",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "preset-search",
+      "label": "搜索预设",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "search-presets",
+      "label": "search-presets",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "new-name",
+      "label": "画布名称",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "save-preset",
+      "label": "保存预设",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "new-width",
+      "label": "画布宽度",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "new-unit",
+      "label": "尺寸单位",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "new-height",
+      "label": "画布高度",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "portrait",
+      "label": "纵向",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "landscape",
+      "label": "横向",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "new-artboard",
+      "label": "画板",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "new-resolution",
+      "label": "分辨率",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "new-resolution-unit",
+      "label": "分辨率单位",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "new-color-mode",
+      "label": "颜色模式",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "new-bit-depth",
+      "label": "位深度",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "new-background",
+      "label": "背景内容",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "new-background-color",
+      "label": "背景颜色",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "new-color-profile",
+      "label": "颜色配置文件",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "new-profile-import",
+      "label": "new-profile-import",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "new-pixel-aspect",
+      "label": "像素长宽比",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "create-document",
+      "label": "create-document",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "export-scope",
+      "label": "export-scope",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "export-artboard",
+      "label": "导出画板",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "export-format",
+      "label": "export-format",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "export-quality",
+      "label": "export-quality",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "fx-cancel",
+      "label": "取消图层样式",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "fx-presets",
+      "label": "已保存图层样式",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "fx-preset-name",
+      "label": "新样式名称",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "fx-save-style",
+      "label": "fx-save-style",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "fx-apply",
+      "label": "fx-apply",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "fx-reset",
+      "label": "fx-reset",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "fx-preview",
+      "label": "fx-preview",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "size-width",
+      "label": "size-width",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "size-height",
+      "label": "size-height",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "size-resolution",
+      "label": "size-resolution",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "size-anchor",
+      "label": "size-anchor",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "adjust-brightness",
+      "label": "adjust-brightness",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "adjust-contrast",
+      "label": "adjust-contrast",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "adjust-saturation",
+      "label": "adjust-saturation",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "adjust-hue",
+      "label": "adjust-hue",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "adjust-grayscale",
+      "label": "adjust-grayscale",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "adjust-invert",
+      "label": "adjust-invert",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "adjust-blur",
+      "label": "adjust-blur",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "adjust-reset",
+      "label": "adjust-reset",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "pref-canvasBackground",
+      "label": "pref-canvasBackground",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "pref-checkerSize",
+      "label": "pref-checkerSize",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "input",
+      "key": "pref-snap",
+      "label": "pref-snap",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "pref-historySteps",
+      "label": "pref-historySteps",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "select",
+      "key": "pref-recentLimit",
+      "label": "pref-recentLimit",
+      "source": "windows/src/index.html"
+    },
+    {
+      "tag": "button",
+      "key": "preferences-reset",
+      "label": "preferences-reset",
+      "source": "windows/src/index.html"
+    }
+  ],
+  "sources": {
+    "windows/src/ui-shell.js": "1f7ff2a63ca98535725ef8ff188a4a77295ca3c6203e2f6212ec788646cca328",
+    "windows/src/index.html": "1de1f7065806b5f1b0b8d9adcfb94b974a298433820616475f09f84be80ec9cb",
+    "windows/src/tool-groups.js": "c54419ef62bff7a099c978fc949e6d36285dafb1b2ba74cbdf19bd441f382044",
+    "windows/src/persistence/project-schema.mjs": "65fec3571553bcf6d0ecf83bc603899c4ec0869abdc7ff01130dc7a40be110dd",
+    "windows/src/effect-model.mjs": "b3474b8fe79b8defa2a419d7e8578a3601bd2e0ad9e5d3f7b644b82e90c59219",
+    "windows/src/filter-model.mjs": "767b9cf7afd74549a906c37d85d7021b78313947a33007f5868d20ce33a63384",
+    "windows/src/fill-model.mjs": "65f37bbccfd12502582d72b3c2c065a8587d3a472ff36062f3c2f3e8a68b35f4",
+    "windows/src/shape-model.mjs": "cbd6ac95e0c280b46c21406782c82f5478e28ecdcc029825c6c0a01ead145591",
+    "windows/src/curve-model.mjs": "7cd60d0dd45d6ba0e0cf64abde476c581bfabe129f0f9b6d273a93c311891079"
+  }
+}

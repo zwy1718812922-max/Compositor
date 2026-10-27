@@ -1,0 +1,154 @@
+#include "filtered-raster.h"
+#include "cancellation.h"
+#include "compositor.h"
+#include "filters.h"
+#include "canvas-blur.h"
+#include "text-layout.h"
+#include "domain/curves.h"
+#include "domain/shapes.h"
+#include "fills.h"
+#include "effects.h"
+#include <QFont>
+#include <QJsonArray>
+#include <QPainterPath>
+#include <QTextLayout>
+#include <cmath>
+#include <numbers>
+
+namespace compositor {
+static QString s(const char *v) { return QString::fromLatin1(v); }
+QSizeF layerSize(const Layer &layer) {
+    if(layer.properties.contains(s("artboard"))){const auto board=layer.properties.value(s("artboard")).toObject();return {board.value(s("width")).toDouble(),board.value(s("height")).toDouble()};}
+    if (!layer.pixels.isNull()) return layer.pixels.size();
+    if(layer.type()==s("text"))return layoutText(layer.properties).size;
+    const auto shape = layer.properties.value(s("shape")).toObject();
+    if (!shape.isEmpty()) return {shape.value(s("width")).toDouble(), shape.value(s("height")).toDouble()};
+    return {layer.properties.value(s("boxWidth")).toDouble(layer.properties.value(s("width")).toDouble(500)),
+            layer.properties.value(s("boxHeight")).toDouble(layer.properties.value(s("height")).toDouble(150))};
+}
+QPainter::CompositionMode blendMode(const QString &name) {
+    if (name == s("multiply")) return QPainter::CompositionMode_Multiply;
+    if (name == s("screen")) return QPainter::CompositionMode_Screen;
+    if (name == s("overlay")) return QPainter::CompositionMode_Overlay;
+    if (name == s("darken")) return QPainter::CompositionMode_Darken;
+    if (name == s("lighten")) return QPainter::CompositionMode_Lighten;
+    if (name == s("difference")) return QPainter::CompositionMode_Difference;
+    if (name == s("soft-light")) return QPainter::CompositionMode_SoftLight;
+    if (name == s("hard-light")) return QPainter::CompositionMode_HardLight;
+    return QPainter::CompositionMode_SourceOver;
+}
+QPainterPath shapePath(const QJsonObject &shape) {
+    QPainterPath path; const auto kind = shape.value(s("kind")).toString();
+    const double w = shape.value(s("width")).toDouble(100), h = shape.value(s("height")).toDouble(100);
+    if (kind == s("rect")) {
+        const auto radii=shape.value(s("radii")).toArray();std::array<double,4> r{};for(int i=0;i<4;++i)r[size_t(i)]=std::clamp(i<radii.size()?radii[i].toDouble():0.,0.,std::min(w,h)/2);
+        path.moveTo(r[0],0);path.lineTo(w-r[1],0);if(r[1])path.arcTo(QRectF(w-2*r[1],0,2*r[1],2*r[1]),90,-90);else path.lineTo(w,0);
+        path.lineTo(w,h-r[2]);if(r[2])path.arcTo(QRectF(w-2*r[2],h-2*r[2],2*r[2],2*r[2]),0,-90);else path.lineTo(w,h);
+        path.lineTo(r[3],h);if(r[3])path.arcTo(QRectF(0,h-2*r[3],2*r[3],2*r[3]),270,-90);else path.lineTo(0,h);
+        path.lineTo(0,r[0]);if(r[0])path.arcTo(QRectF(0,0,2*r[0],2*r[0]),180,-90);else path.lineTo(0,0);path.closeSubpath();
+    }
+    else if (kind == s("ellipse")) path.addEllipse(QRectF(0,0,w,h));
+    else if (kind == s("line")) { path.moveTo(0,0); path.lineTo(shape.value(s("vertical")).toBool()?0:w,shape.value(s("horizontal")).toBool()?0:h); }
+    else if (kind == s("triangle") || kind == s("polygon")) {
+        const auto corners=shapeCorners(shape);for(size_t i=0;i<corners.size();++i){const auto &c=corners[i];const auto from=c.vertex+c.a*c.cut,to=c.vertex+c.b*c.cut;if(!i)path.moveTo(from);else path.lineTo(from);if(c.radius>0){const double half=std::acos(std::clamp(QPointF::dotProduct(c.a,c.b),-1.,1.))/2;const auto center=c.vertex+c.direction*(c.radius/std::sin(half));const double angle=-std::atan2(from.y()-center.y(),from.x()-center.x())*180/std::numbers::pi;double sweep=-std::atan2(to.y()-center.y(),to.x()-center.x())*180/std::numbers::pi-angle;while(sweep>0)sweep-=360;while(sweep<=-360)sweep+=360;path.arcTo(QRectF(center-QPointF(c.radius,c.radius),QSizeF(2*c.radius,2*c.radius)),angle,sweep);}else path.lineTo(c.vertex);}path.closeSubpath();
+    } else if (kind == s("path")) return curvePath(shape);
+    return path;
+}
+static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect) {
+    checkRenderCancellation();
+    const auto &l = layer.properties; const auto transform = layerTransform(l);
+    bool invertible = false; const auto inverse = transform.inverted(&invertible); if (!invertible) return;
+    painter.save(); painter.setTransform(transform, true);
+    const auto type = layer.type();
+    if (!layer.pixels.isNull()) {
+        if(type==s("raster")&&l.contains(s("cornerRadii"))){const auto corners=l.value(s("cornerRadii")).toArray();QJsonObject rounded{{s("kind"),s("rect")},{s("width"),layer.pixels.width()},{s("height"),layer.pixels.height()},{s("radii"),corners}};painter.setClipPath(shapePath(rounded),Qt::IntersectClip);}
+        const auto deviceInverse=painter.combinedTransform().inverted();const int halo=std::min(16384,int(std::ceil(2*std::max(std::hypot(deviceInverse.m11(),deviceInverse.m12()),std::hypot(deviceInverse.m21(),deviceInverse.m22()))))+2);
+        const auto device=painter.combinedTransform();const auto filters=l.value(s("filters")).toArray();const bool filtered=std::any_of(filters.begin(),filters.end(),[](const QJsonValue &value){const auto filter=value.toObject();return filter.value(s("enabled")).toBool(true)&&filter.value(s("strength")).toDouble(1)>0;});const bool tiled=!filtered&&halo<=1024&&device.m12()==0&&device.m21()==0;
+        if(filtered){drawFilteredRaster(painter,layer.pixels,filters);painter.restore();return;}
+        auto source = inverse.mapRect(QRectF(documentRect)).toAlignedRect().adjusted(-halo,-halo,halo,halo).intersected(QRect({},layer.pixels.size()));
+        // Retain the original image edge geometry for bounded small projections.
+        // Larger sources keep their paged, visible-region path.
+        if(!source.isEmpty()&&!tiled&&!filtered&&qint64(layer.pixels.width())*layer.pixels.height()<=4LL*1024*1024)source=QRect({},layer.pixels.size());
+        if (!source.isEmpty()) {
+            if(!tiled)painter.drawImage(source.topLeft(),filteredRegion(layer.pixels,source,filters));
+            else for(int y=source.top();y<=source.bottom();y+=512)for(int x=source.left();x<=source.right();x+=512){
+                const auto part=QRect(x,y,512,512).intersected(source),padded=part.adjusted(-halo,-halo,halo,halo).intersected(source);
+                painter.save();const bool antialias=painter.testRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::Antialiasing,false);auto clip=QRectF(part);if(part.left()==source.left())clip.setLeft(clip.left()-halo);if(part.top()==source.top())clip.setTop(clip.top()-halo);if(part.right()==source.right())clip.setRight(clip.right()+halo);if(part.bottom()==source.bottom())clip.setBottom(clip.bottom()+halo);painter.setClipRect(clip,Qt::IntersectClip);painter.setRenderHint(QPainter::Antialiasing,antialias);painter.drawImage(padded.topLeft(),layer.pixels.region(padded));painter.restore();
+            }
+        }
+    } else if (type == s("shape")) {
+        const auto shape = l.value(s("shape")).toObject(); const auto path = shapePath(shape);
+        const auto fill = shape.value(s("fill")).toString(s("#ffffff")), stroke = shape.value(s("stroke")).toString(s("none"));
+        auto paint=shape.value(s("paint")).toObject();if(paint.isEmpty())paint={{s("kind"),fill==s("none")?s("none"):s("solid")},{s("color"),fill},{s("opacity"),1}};
+        if(shape.value(s("kind"))!=s("line"))paintFill(painter,path,paint,layerSize(layer),true);
+        painter.setBrush(Qt::NoBrush);
+        if(stroke==s("none")||shape.value(s("strokeWidth")).toDouble(1)<=0){painter.restore();return;}
+        QPen pen(QColor(stroke),shape.value(s("strokeWidth")).toDouble(1));pen.setMiterLimit(10);
+        pen.setJoinStyle(shape.value(s("lineJoin")).toString(s("round")) == s("round") ? Qt::RoundJoin : shape.value(s("lineJoin")) == s("bevel") ? Qt::BevelJoin : Qt::MiterJoin);
+        pen.setCapStyle(shape.value(s("lineCap")) == s("round") ? Qt::RoundCap : Qt::FlatCap);
+        const auto dash = shape.value(s("kind"))==s("path")?shape.value(s("pathStyle")).toString():shape.value(s("dash")).toString();
+        if(shape.value(s("kind"))==s("path")&&dash==s("path")){painter.restore();return;}
+        if (dash == s("dash") || dash == s("dot")) {
+            const double width = std::max(.01,pen.widthF());
+            if(dash==s("dot"))pen.setCapStyle(Qt::RoundCap);const double gap=shape.value(s("dashGap")).toDouble(4)+(dash==s("dot")||(shape.value(s("dashMetric"))==s("visible")&&pen.capStyle()==Qt::RoundCap)?width:0);pen.setDashPattern({(dash==s("dot")?.01:shape.value(s("dashLength")).toDouble(8))/width,gap/width});
+        }
+        const auto alignment=shape.value(s("strokeAlign")).toString();
+        if(shape.value(s("kind"))!=s("line")&&(alignment==s("inside")||alignment==s("outside"))){
+            QPainterPathStroker stroker;stroker.setWidth(pen.widthF()*2);stroker.setJoinStyle(pen.joinStyle());stroker.setCapStyle(pen.capStyle());stroker.setMiterLimit(10);if(!pen.dashPattern().isEmpty()){auto pattern=pen.dashPattern();for(auto &length:pattern)length/=2;stroker.setDashPattern(pattern);}const auto strokePath=stroker.createStroke(path);painter.fillPath(alignment==s("inside")?strokePath.intersected(path):strokePath.subtracted(path),pen.brush());
+        }else{painter.setPen(pen); painter.drawPath(path);}
+    } else if (type == s("text")) {
+        paintText(painter,l);
+    } else if (type == s("fill")) {
+        const auto fill = l.value(s("fill")).toObject(); const auto kind = fill.value(s("kind")).toString(); const auto size = layerSize(layer);
+        QPainterPath path;path.addRect(QRectF({},size));paintFill(painter,path,fill,size);
+    }
+    painter.restore();
+}
+QImage renderLayerContent(const Layer &layer,QRect rectangle){QImage image(rectangle.size(),QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.translate(-rectangle.x(),-rectangle.y());drawLayer(painter,layer,rectangle);return image;}
+QImage renderMask(const Layer &layer,QRect rectangle,double scale){
+    const QSize size(std::max(1,qRound(rectangle.width()*scale)),std::max(1,qRound(rectangle.height()*scale)));
+        QImage mask(size,QImage::Format_ARGB32_Premultiplied);mask.fill(Qt::white);const auto props=layer.properties.value(s("mask")).toObject();if(layer.mask.isNull()||!props.value(s("enabled")).toBool(true))return mask;
+        const double feather=props.value(s("feather")).toDouble()*scale;const int pad=int(std::ceil(feather*3));QImage expanded(size+QSize(2*pad,2*pad),QImage::Format_ARGB32_Premultiplied);const int gray=qRound(props.value(s("defaultColor")).toDouble(255));expanded.fill(QColor(gray,gray,gray));
+        const auto transform=layerTransform(props);const auto region=transform.inverted().mapRect(QRectF(rectangle).adjusted(-pad/scale,-pad/scale,pad/scale,pad/scale)).toAlignedRect().adjusted(-2,-2,2,2).intersected(QRect({},layer.mask.size()));
+        {QPainter painter(&expanded);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.translate(pad,pad);painter.scale(scale,scale);painter.translate(-rectangle.x(),-rectangle.y());painter.setTransform(transform,true);if(!region.isEmpty())painter.drawImage(region.topLeft(),layer.mask.region(region));}
+        if(feather>0)expanded=canvasBlur(expanded,feather);
+        const double density=props.value(s("density")).toDouble(1);for(int y=0;renderingContinues(y,size.height());++y)for(int x=0;x<size.width();++x){const auto color=expanded.pixelColor(x+pad,y+pad);const double value=color.red()*.2126+color.green()*.7152+color.blue()*.0722;mask.setPixel(x,y,qRgba(255,255,255,qRound(255*(1-density)+value*density)));}return mask;
+    }
+QImage render(const Snapshot &snapshot, QRect rectangle, double scale,bool proof,bool whiteBackground) {
+    checkRenderCancellation();
+    if(hasLayerEffects(snapshot)){
+        const auto pixels=renderTiled(snapshot,QRect({},snapshot.size()),std::make_shared<PagePool>(),proof,{},whiteBackground);
+        Snapshot display;display.properties=snapshot.properties;display.properties[s("colorMode")]=s("RGB");display.layers={Layer{baseLayer(s("raster"),s("Display")),pixels,{}}};return render(display,rectangle,scale,false,whiteBackground);
+    }
+    const QSize size(std::max(1,qRound(rectangle.width()*scale)),std::max(1,qRound(rectangle.height()*scale)));
+    if(renderReservation(snapshot,rectangle.size(),size)>512LL*1024*1024)throw std::runtime_error("Composition workspace exceeds budget");
+    QImage output(size,QImage::Format_ARGB32_Premultiplied);output.fill(whiteBackground?Qt::white:Qt::transparent);
+    std::function<void(QImage &,const QString &)> children;
+    std::function<QImage(const Layer &)> surface;
+    auto maskFor=[&](const Layer &layer){return renderMask(layer,rectangle,scale);};
+    auto coverageFor=[&](const Layer &layer,int x,int y){const auto board=layer.properties.value(s("artboard")).toObject();if(board.isEmpty())return 1.;const double left=layer.properties.value(s("x")).toDouble(),top=layer.properties.value(s("y")).toDouble(),right=left+board.value(s("width")).toDouble(),bottom=top+board.value(s("height")).toDouble();const double px=rectangle.x()+x/scale,py=rectangle.y()+y/scale;return std::max(0.,std::min(px+1/scale,right)-std::max(px,left))*scale*std::max(0.,std::min(py+1/scale,bottom)-std::max(py,top))*scale;};
+    auto mix=[&](const QImage &before,const QImage &after,const Layer &layer){QImage result(before.size(),QImage::Format_ARGB32_Premultiplied);const auto mask=maskFor(layer);const double opacity=layer.properties.value(s("opacity")).toDouble(1);for(int y=0;renderingContinues(y,size.height());++y)for(int x=0;x<size.width();++x){const double weight=opacity*qAlpha(mask.pixel(x,y))/255.*coverageFor(layer,x,y);const auto a=before.pixel(x,y),b=after.pixel(x,y);result.setPixel(x,y,qRgba(qRound(qRed(a)*(1-weight)+qRed(b)*weight),qRound(qGreen(a)*(1-weight)+qGreen(b)*weight),qRound(qBlue(a)*(1-weight)+qBlue(b)*weight),qRound(qAlpha(a)*(1-weight)+qAlpha(b)*weight)));}return result;};
+    auto adjustment=[&](QImage &target,const Layer &layer){const auto params=layer.properties.value(s("adjustment")).toObject();const auto adjusted=adjustImage(target,params.value(s("kind")).toString(),params.value(s("values")).toObject()).convertToFormat(QImage::Format_ARGB32_Premultiplied);target=mix(target,adjusted,layer);};
+    auto artboardBackground=[&](QImage &target,const Layer &layer){const auto board=layer.properties.value(s("artboard")).toObject();if(board.isEmpty()||board.value(s("background"))==s("transparent"))return;QPainter painter(&target);painter.scale(scale,scale);painter.translate(-rectangle.x(),-rectangle.y());painter.fillRect(QRectF(layer.properties.value(s("x")).toDouble(),layer.properties.value(s("y")).toDouble(),board.value(s("width")).toDouble(),board.value(s("height")).toDouble()),QColor(board.value(s("background")).toString()));};
+    surface=[&](const Layer &layer){QImage image(size,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);
+        if(layer.type()==s("group")){artboardBackground(image,layer);children(image,layer.id());if(layer.properties.contains(s("artboard")))for(int y=0;renderingContinues(y,size.height());++y)for(int x=0;x<size.width();++x){const double coverage=coverageFor(layer,x,y);const auto p=image.pixel(x,y);image.setPixel(x,y,qRgba(qRound(qRed(p)*coverage),qRound(qGreen(p)*coverage),qRound(qBlue(p)*coverage),qRound(qAlpha(p)*coverage)));}}
+        else {QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.scale(scale,scale);painter.translate(-rectangle.x(),-rectangle.y());drawLayer(painter,layer,rectangle);}
+        if(!layer.mask.isNull()&&layer.properties.value(s("mask")).toObject().value(s("enabled")).toBool(true)){const auto mask=maskFor(layer);QPainter painter(&image);painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);painter.drawImage(0,0,mask);}
+        return applyEffects(image,layer.properties,scale,QPointF(rectangle.topLeft())*scale);
+    };
+    auto clipBlend=[&](QImage &target,const QImage &source,const Layer &layer){const auto mode=layer.properties.value(s("blend")).toString();const double opacity=layer.properties.value(s("opacity")).toDouble(1);auto base=target.convertToFormat(QImage::Format_RGBA8888);const auto top=source.convertToFormat(QImage::Format_RGBA8888);
+        auto channel=[&](double b,double value){if(mode==s("multiply"))return b*value;if(mode==s("screen"))return b+value-b*value;if(mode==s("overlay"))return b<=.5?2*b*value:1-2*(1-b)*(1-value);if(mode==s("hard-light"))return value<=.5?2*b*value:1-2*(1-b)*(1-value);if(mode==s("darken"))return std::min(b,value);if(mode==s("lighten"))return std::max(b,value);if(mode==s("difference"))return std::abs(b-value);if(mode==s("soft-light"))return value<=.5?b-(1-2*value)*b*(1-b):b+(2*value-1)*((b<=.25?((16*b-12)*b+4)*b:std::sqrt(b))-b);return value;};
+        for(int y=0;renderingContinues(y,size.height());++y)for(int x=0;x<size.width();++x){auto *a=base.scanLine(y)+x*4;const auto *b=top.constScanLine(y)+x*4;if(!a[3]||!b[3])continue;const double alpha=b[3]/255.*opacity;for(int c=0;c<3;++c)a[c]=uchar(std::clamp(qRound((1-alpha)*a[c]+alpha*255*channel(a[c]/255.,b[c]/255.)),0,255));}target=base.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    };
+    children=[&](QImage &target,const QString &parent){std::vector<const Layer *> list;for(const auto &layer:snapshot.layers)if(layer.properties.value(s("parentId")).toString()==parent)list.push_back(&layer);
+        for(size_t i=0;renderingContinues(i,list.size());++i){const auto &layer=*list[i];const auto &props=layer.properties;if(props.value(s("clipping")).toBool())continue;std::vector<const Layer *> clipped;if(layer.type()!=s("adjustment"))while(i+1<list.size()&&list[i+1]->properties.value(s("clipping")).toBool())clipped.push_back(list[++i]);
+            if(!props.value(s("visible")).toBool(true)||props.value(s("opacity")).toDouble(1)==0)continue;if(layer.type()==s("adjustment")){adjustment(target,layer);continue;}
+            bool styled=false;if(props.value(s("stylesEnabled")).toBool(true)){const auto styles=props.value(s("styles")).toObject();for(auto it=styles.begin();it!=styles.end();++it)styled|=it.value().toObject().value(s("enabled")).toBool();}
+            if(layer.type()==s("group")&&props.value(s("blend"))==s("pass-through")&&clipped.empty()&&!styled&&props.value(s("fillOpacity")).toDouble(1)==1){auto after=target.copy();artboardBackground(after,layer);children(after,layer.id());target=mix(target,after,layer);continue;}
+            auto image=surface(layer);for(const auto *upper:clipped)if(upper->properties.value(s("visible")).toBool(true)&&upper->properties.value(s("opacity")).toDouble(1)>0){if(upper->type()==s("adjustment"))adjustment(image,*upper);else clipBlend(image,surface(*upper),*upper);}
+            QPainter painter(&target);painter.setOpacity(props.value(s("opacity")).toDouble(1));painter.setCompositionMode(blendMode(props.value(s("blend")).toString()));painter.drawImage(0,0,image);
+        }
+    };children(output,{});
+    if(proof&&snapshot.properties.value(s("colorMode"))==s("CMYK")){if(!snapshot.colorProfile)throw std::runtime_error("CMYK ICC transform is unavailable");return snapshot.colorProfile->proof(output);}return output;
+}
+}

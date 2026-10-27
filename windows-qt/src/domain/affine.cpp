@@ -1,0 +1,27 @@
+#include "affine.h"
+#include "layer-commands.h"
+#include "persistence/project-store.h"
+#include <QJsonArray>
+#include <cmath>
+#include <numbers>
+#include <stdexcept>
+
+namespace compositor {
+static QString s(const char *v){return QString::fromLatin1(v);}
+static void require(bool value,const char *message){if(!value)throw std::runtime_error(message);}
+QTransform layerTransform(const QJsonObject &l) {
+    const double angle=l.value(s("rotation")).toDouble()*std::numbers::pi/180,c=std::cos(angle),si=std::sin(angle),sx=l.value(s("scale")).toDouble(1)*(l.value(s("flipX")).toBool()?-1:1),sy=l.value(s("scaleY")).toDouble(l.value(s("scale")).toDouble(1))*(l.value(s("flipY")).toBool()?-1:1),k=l.value(s("skew")).toDouble();
+    return QTransform(c*sx,si*sx,(c*k-si)*sy,(si*k+c)*sy,l.value(s("x")).toDouble(),l.value(s("y")).toDouble());
+}
+QJsonObject decomposeTransform(const QTransform &m){const double scale=std::hypot(m.m11(),m.m12()),sy=m.determinant()/scale,rotation=std::atan2(m.m12(),m.m11())*180/std::numbers::pi,skew=(m.m11()*m.m21()+m.m12()*m.m22())/(scale*sy);require(std::isfinite(scale)&&std::isfinite(sy)&&std::isfinite(rotation)&&std::isfinite(skew)&&std::min(scale,std::abs(sy))>=.01-1e-8&&std::max(scale,std::abs(sy))<=100+1e-8&&std::abs(skew)<=100&&std::abs(m.dx())<=100000&&std::abs(m.dy())<=100000,"Transform is outside the editable range");return {{s("x"),m.dx()},{s("y"),m.dy()},{s("scale"),std::clamp(scale,.01,100.)},{s("scaleY"),std::clamp(std::abs(sy),.01,100.)},{s("rotation"),rotation},{s("skew"),skew},{s("flipX"),false},{s("flipY"),sy<0}};}
+bool transformProperty(const QString &key){return QStringList{s("x"),s("y"),s("scale"),s("scaleY"),s("rotation"),s("skew"),s("flipX"),s("flipY")}.contains(key);}
+void transformLayerProperties(Layer &layer,const QJsonObject &values){const auto previous=layer.properties;auto next=previous;for(auto it=values.begin();it!=values.end();++it)next[it.key()]=it.value();if(values.contains(s("scale"))&&!values.contains(s("scaleY"))&&previous.contains(s("scaleY")))next[s("scaleY")]=previous.value(s("scaleY")).toDouble()*values.value(s("scale")).toDouble()/previous.value(s("scale")).toDouble();
+    if(!layer.mask.isNull()&&previous.value(s("mask")).toObject().value(s("linked")).toBool()){auto mask=previous.value(s("mask")).toObject();bool valid;const auto inverse=layerTransform(previous).inverted(&valid);require(valid,"Original layer transform is singular");const auto transformed=layerTransform(mask)*inverse*layerTransform(next);const auto geometry=decomposeTransform(transformed);for(auto it=geometry.begin();it!=geometry.end();++it)mask[it.key()]=it.value();next[s("mask")]=mask;}
+    if(layer.type()==s("shape")){const double sx=next.value(s("scale")).toDouble(1),sy=next.value(s("scaleY")).toDouble(sx);if(sx!=1||sy!=1){auto shape=next.value(s("shape")).toObject();const double width=shape.value(s("width")).toDouble()*sx,height=shape.value(s("height")).toDouble()*sy;shape[s("width")]=width;shape[s("height")]=height;for(auto key:{"radii","vertexRadii"})if(shape.contains(s(key))){auto radii=shape.value(s(key)).toArray();for(qsizetype i=0;i<radii.size();++i)radii[i]=std::min(radii[i].toDouble(),std::min(width,height)/2);shape[s(key)]=radii;}if(shape.value(s("kind"))==s("path")){auto points=shape.value(s("points")).toArray();for(qsizetype i=0;i<points.size();++i){auto point=points[i].toObject();point[s("x")]=point.value(s("x")).toDouble()*sx;point[s("y")]=point.value(s("y")).toDouble()*sy;points[i]=point;}shape[s("points")]=points;}next[s("shape")]=shape;next[s("scale")]=1;next[s("scaleY")]=1;}}
+    layer.properties=std::move(next);
+}
+void translateSelection(Snapshot &snapshot,QPointF delta,bool maskOnly){require(std::isfinite(delta.x())&&std::isfinite(delta.y()),"Invalid movement");auto selected=snapshot.selectedLayers;if(!selected.contains(snapshot.activeId()))selected={snapshot.activeId()};if(maskOnly){auto *layer=snapshot.find(snapshot.activeId());require(layer&&!layerLocked(snapshot,*layer)&&!layer->mask.isNull(),"Choose an unlocked mask");auto mask=layer->properties.value(s("mask")).toObject();mask[s("x")]=mask.value(s("x")).toDouble()+delta.x();mask[s("y")]=mask.value(s("y")).toDouble()+delta.y();layer->properties[s("mask")]=mask;validateMetadata(ProjectStore::metadata(snapshot));return;}
+    QSet<QString> moving;for(const auto &layer:snapshot.layers){auto current=&layer;while(current){if(selected.contains(current->id())){moving.insert(layer.id());break;}const auto parent=current->properties.value(s("parentId")).toString();current=parent.isEmpty()?nullptr:snapshot.find(parent);}}
+    for(const auto &id:moving){auto *layer=snapshot.find(id);require(!layerLocked(snapshot,*layer),"Selected subtree contains locked layers");if(layer->type()!=s("group")||layer->properties.contains(s("artboard")))transformLayerProperties(*layer,{{s("x"),layer->properties.value(s("x")).toDouble()+delta.x()},{s("y"),layer->properties.value(s("y")).toDouble()+delta.y()}});else if(!layer->mask.isNull()){auto mask=layer->properties.value(s("mask")).toObject();if(mask.value(s("linked")).toBool()){mask[s("x")]=mask.value(s("x")).toDouble()+delta.x();mask[s("y")]=mask.value(s("y")).toDouble()+delta.y();layer->properties[s("mask")]=mask;}}}validateMetadata(ProjectStore::metadata(snapshot));
+}
+}

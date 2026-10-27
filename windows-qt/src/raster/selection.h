@@ -1,0 +1,31 @@
+#pragma once
+#include "tiled-image.h"
+#include <QPainterPath>
+#include <functional>
+#include <QMetaType>
+
+namespace compositor {
+// Session selection. Rectangles and their boolean combinations stay vector;
+// sampled alpha uses the same bounded, copy-on-write pages as image pixels.
+class Selection {
+public:
+    Selection()=default;
+    Selection(QRect rectangle);
+    Selection(int x,int y,int width,int height):Selection(QRect(x,y,width,height)){}
+    static Selection fromAlpha(TiledImage pixels,QPoint origin={});
+    bool isEmpty()const{return bounds_.isEmpty();}
+    bool sampled()const{return !pixels_.isNull();}
+    QRect bounds()const{return bounds_;}
+    QImage region(QRect documentRect)const;
+    QPainterPath path(QRect documentRect={})const;
+    QPainterPath outline(QRect documentRect={})const;
+    Selection combined(const Selection &other,const QString &mode,QSize documentSize,std::shared_ptr<PagePool> pool)const;
+private:
+    QRect bounds_;
+    QPainterPath vector_;
+    TiledImage pixels_;
+};
+QByteArray colorSelection(const QImage &source,const std::vector<QPointF> &seeds,int tolerance,bool contiguous,const std::function<bool()> &cancelled={});
+TiledImage scaleSelectionAlpha(const QByteArray &alpha,QSize sourceSize,QSize targetSize,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
+}
+Q_DECLARE_METATYPE(compositor::Selection)

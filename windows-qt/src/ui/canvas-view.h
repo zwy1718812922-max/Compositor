@@ -1,0 +1,238 @@
+#pragma once
+#include "domain/document.h"
+#include "domain/snapping.h"
+#include "domain/free-transform.h"
+#include "raster/brush-stroke.h"
+#include "jobs/scheduler.h"
+#include "render/color-sampler.h"
+#include <QPointer>
+#include <QPlainTextEdit>
+#include <QWidget>
+#include <QElapsedTimer>
+#include <QTimer>
+#include <functional>
+#include <array>
+
+namespace compositor {
+class CanvasSurface;
+class CanvasTextSurface;
+class CanvasView : public QWidget {
+public:
+    explicit CanvasView(std::shared_ptr<Document> document, QWidget *parent = nullptr);
+    ~CanvasView() override;
+    void update();
+    std::shared_ptr<Document> document() const { return document_; }
+    QString tool = QStringLiteral("move");
+    QString preferredPenTool=QStringLiteral("penInterpolate");
+    QString toolShortcutTarget(int key,bool cycle=false)const;
+    QColor color = QColor(QStringLiteral("#7aa2ff"));
+    QColor backgroundColor=Qt::white;
+    void setToolColors(QColor foreground,QColor background,bool remember=true);
+    int sampleSize=1;
+    QString sampleScope=QStringLiteral("visible");
+    bool sampleFeedback=true;
+    ColorSample lastColorSample;
+    std::function<void()> sampleChanged;
+    void beginColorPick(std::function<void(QColor)> completion);
+    void cancelColorSample(bool restore=true);
+    bool colorSampleDragging()const;
+    bool colorPicking()const;
+    void requestColorSample(QPointF point,bool apply=false,bool finish=false);
+    void startColorSample(QPointF point,bool background);
+    double diameter = 20, hardness = 1, opacity = 1;
+    bool maskTarget = false;
+    bool setMaskTarget(bool enabled,bool notifyChange=true);
+    void syncMaskTarget();
+    QPair<QColor,QColor> persistentToolColors()const;
+    bool snappingEnabled=true;
+    bool showTransform=true;
+    bool autoSelect=false;
+    QString autoSelectMode=QStringLiteral("layer");
+    QColor workspaceBackground=QColor(QStringLiteral("#262626"));
+    int checkerSize=16;
+    QSize artboardDraft{1280,800};
+    QString artboardBackground=QStringLiteral("#ffffff");
+    void newArtboard(const QString &direction={},bool copy=false);
+    void resizeActiveArtboard(QSize size);
+    void shiftDocumentCoordinates(QPointF delta);
+    int curveDegree=3;
+    QString curveStyle=QStringLiteral("solid");
+    bool curveInsert=false;
+    bool curveSnapping=true,curveReference=true;
+    double curveDistance=0;
+    bool curveDrawing()const{return curveDraft_.has_value();}
+    void changeTool(const QString &next);
+    std::optional<QPointF> selectedCurvePoint()const;
+    void moveSelectedCurvePoints(QPointF delta);
+    void addCurveCoordinate(QPointF point);
+    void finishCurve(bool closed=false);
+    QJsonObject curveToolSettings(bool fresh=false)const;
+    void setCurveOption(const QString &key,const QJsonValue &value);
+    std::function<void(const QJsonObject &)> curveDefaultsChanged;
+    void undoCurvePoint();
+    void deleteCurvePoints();
+    void continueCurve(bool fromStart=false);
+    QJsonObject gradientDefaults;
+    double gradientOpacity=1;
+    bool gradientForceNew=false;
+    QJsonObject currentGradient()const;
+    double currentGradientOpacity()const;
+    void applyGradientSettings(QJsonObject gradient,double alpha);
+    Selection selection;
+    QString selectionMode=QStringLiteral("replace");
+    QRect cropRectangle;
+    std::function<void(QRect)> cropRequested;
+    std::function<void(QRect,QString)> objectSelectionRequested;
+    int selectionTolerance=32,selectionDiameter=30;
+    bool selectionContiguous=true,selectionAllLayers=false;
+    QPointer<Scheduler> scheduler;
+    bool selectionBusy()const{return selectionJob_!=0;}
+    void cancelSelection();
+    void setSelection(Selection next);
+    quint64 selectionRevision()const{return selectionSerial_;}
+    std::function<void()> changed;
+    std::function<void()> viewportChanged;
+    std::function<void(QColor)> colorChosen;
+    std::function<QJsonObject(QJsonObject)> prepareLayer,prepareCurve;
+    std::function<void(const QString &)> error;
+    void fit();
+    void actualSize();
+    void cancelGesture();
+    void finishText(bool commit);
+    QPlainTextEdit *textEditor()const{return textEditor_;}
+    QTransform textEditorTransform()const;
+    double zoom() const { return zoom_; }
+    void setZoom(double scale,QPointF anchor);
+    QString renderBackend() const;
+    bool effectsReady()const;
+    void refreshPreview();
+    QRect effectsCachedRegion()const{return effectsRegion_;}
+    QImage contentPreview(QRect rectangle,double scale=1);
+    QPointF documentPoint(QPointF screen) const;
+protected:
+    bool event(QEvent *) override;
+    void paintEvent(QPaintEvent *) override;
+    void resizeEvent(QResizeEvent *) override;
+    void mousePressEvent(QMouseEvent *) override;
+    void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void wheelEvent(QWheelEvent *) override;
+    void mouseDoubleClickEvent(QMouseEvent *) override;
+    void contextMenuEvent(QContextMenuEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
+    void keyReleaseEvent(QKeyEvent *) override;
+    void focusOutEvent(QFocusEvent *) override;
+    bool eventFilter(QObject *, QEvent *) override;
+private:
+    struct ColorSampling;
+    std::shared_ptr<ColorSampling> colorSampling_;
+    void pumpColorSample();
+    friend class CanvasSurface;
+    CanvasSurface *surface_=nullptr;
+    QTimer surfaceResizeTimer_;
+    void paintCanvas(QPainter &painter,bool content=true,bool overlays=true);
+    struct FramePreview;
+    std::array<std::shared_ptr<FramePreview>,2> framePreviews_;
+    QRect visibleDocumentRegion()const;
+    void cancelFramePreviews();
+    void requestFramePreview(int index,QRect rectangle,double scale);
+    bool framePreviewReady(int index,QRect rectangle,double scale)const;
+    bool managedPreviewNeeded()const;
+    void requestEffects(QRect rectangle={},double scale=0);
+    QRect requiredEffectsRegion(QRect rectangle={},double scale=0)const;
+    bool effectsRegionReady(QRect rectangle,double scale=0)const;
+    QImage cachedEffectsPreview(QRect rectangle,double scale)const;
+    void cancelEffects();
+    TiledImage effectsCache_;
+    QRect effectsRegion_,effectsRequestedRegion_;
+    std::optional<quint64> effectsVisual_,effectsRequested_;
+    quint64 effectsJob_=0,effectsSerial_=0;
+    QString effectsError_;
+    void paintOverlays(QPainter &painter);
+    void paintRulers(QPainter &painter);
+    QString guideAt(QPointF screen)const;
+    QString guideDragId_,guideDragAxis_;
+    bool originDragging_=false;
+    bool guideDragging()const{return originDragging_||!guideDragId_.isEmpty();}
+    void moveGuideGesture(QPointF screen,bool shift);
+    std::shared_ptr<Document> document_;
+    double zoom_ = 1;
+    QPointF pan_{40,40}, last_, start_;
+    bool dragging_ = false, panning_ = false,spacePanning_=false;
+    std::optional<QPair<QColor,QColor>> imageToolColors_,committedToolColors_;
+    quint64 foregroundRevision_=0,shapeForegroundRevision_=0;
+    QString maskOwner_;
+    struct ToolShortcutPress {int key;QString previous,target;QElapsedTimer elapsed;};
+    std::optional<ToolShortcutPress> toolShortcut_;
+    std::optional<QPair<QString,QString>> pendingToolRestore_;
+    void releaseToolShortcut(bool force=false);
+    void completeToolShortcut();
+    QJsonObject startProperties_;
+    std::optional<Snapshot> moveBaseline_;
+    bool moveMaskOnly_=false,moveCopy_=false,moveCopied_=false,moveChanged_=false;
+    SnapPlan moveSnapPlan_;
+    std::optional<SnapResult> smartSnap_;
+    void paintSmartGuides(QPainter &painter);
+    void paintArtboards(QPainter &painter);
+    void paintTransform(QPainter &painter);
+    QString transformHit(QPointF screen)const;
+    std::optional<TransformFrame> visibleTransform()const;
+    std::optional<TransformFrame> transformGesture_;
+    std::optional<Snapshot> transformBaseline_;
+    QString transformKey_;
+    bool gradientDragging_=false,gradientMoved_=false;
+    QString gradientKey_,gradientLayerId_;
+    QJsonObject gradientBase_,gradientCurrent_;
+    QTransform gradientTransform_;
+    std::optional<Snapshot> gradientBaseline_;
+    bool gradientPress(QPointF point);
+    void moveGradient(QPointF point,bool shift);
+    void finishGradient();
+    void finishGradientMask();
+    void paintGradient(QPainter &painter);
+    bool shapeCreating_=false;
+    int radiusCorner_=-1;
+    std::optional<Snapshot> radiusBaseline_;
+    void paintShapeControls(QPainter &painter);
+    int shapeCornerHit(QPointF screen)const;
+    void moveShapeRadius(QPointF point);
+    void finishShapeMask();
+    std::optional<QJsonObject> curveDraft_;
+    std::optional<QPointF> curveHover_;
+    bool curveHoverClosing_=false;
+    void updateCurveHover(QPointF point,Qt::KeyboardModifiers modifiers);
+    QString curveExisting_,curveSelectionLayer_;
+    QSet<int> curveSelected_;
+    std::optional<Snapshot> curveBaseline_;
+    quint64 curveRevision_=0;
+    bool curveNodeDragging_=false;
+    bool curveNodeMoved_=false;
+    bool curveBoxSelecting_=false;
+    bool curvePress(QPointF point,Qt::KeyboardModifiers modifiers);
+    void moveCurveNodes(QPointF point);
+    void paintCurves(QPainter &painter);
+    QPointF snapCurvePoint(QPointF point,Qt::KeyboardModifiers modifiers,std::optional<QPointF> origin)const;
+    QPair<QString,QString> artboardHit(QPointF screen)const;
+    void createBoard(QRect rectangle,const QString &background,const QString &copySource={});
+    QString boardDragId_,boardDragKey_;
+    bool boardCreating_=false;
+    Selection selectionBaseline_;
+    QString selectionGestureMode_;
+    QRect cropBaseline_;
+    std::vector<QPointF> selectionSeeds_;
+    quint64 selectionJob_=0,selectionSerial_=0;
+    void finishColorSelection();
+    QPlainTextEdit *textEditor_ = nullptr;
+    CanvasTextSurface *textSurface_ = nullptr;
+    void syncTextEditor();
+    QWidget *textActions_=nullptr;
+    bool textCreated_=false,textCreating_=false,textComposing_=false,finishingText_=false;
+    QString textLayer_;
+    std::unique_ptr<BrushStroke> stroke_;
+    QString strokeLayer_;
+    bool strokeMask_=false;
+    void paintTo(QPointF point);
+    void textAt(QPointF point,const QString &existing={},QSizeF box={});
+    void notify();
+};
+}

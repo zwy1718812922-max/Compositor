@@ -1,0 +1,35 @@
+#include "scheduler.h"
+#include <QThread>
+#include <QtConcurrent>
+#include <algorithm>
+#include <stdexcept>
+
+namespace compositor {
+Scheduler::Scheduler(QObject *parent,int concurrency,qint64 budget):QObject(parent),concurrency_(concurrency),budget_(budget){if(concurrency<1||budget<1)throw std::runtime_error("Invalid scheduler limits");}
+Scheduler::~Scheduler(){closing_=true;for(auto &job:queue_)job->cancel->store(true);for(auto &[id,active]:active_){Q_UNUSED(id);active.job->cancel->store(true);active.watcher->disconnect(this);}for(auto &[id,active]:active_){Q_UNUSED(id);active.watcher->future().waitForFinished();}}
+quint64 Scheduler::submit(const QString &owner,const QString &label,qint64 reservation,Work work,Completion completion){
+    if(QThread::currentThread()!=thread())throw std::runtime_error("Scheduler submission must use its owning thread");
+    if(closing_||reservation<0||reservation>budget_||pending()>=16)throw std::runtime_error("Background task admission refused");
+    const auto id=++serial_;queue_.push_back(std::make_shared<Job>(Job{id,owner,label,reservation,std::move(work),std::move(completion),std::make_shared<std::atomic_bool>(false)}));pump();if(changed)changed();return id;
+}
+void Scheduler::cancel(quint64 id){for(auto &job:queue_)if(job->id==id)job->cancel->store(true);if(active_.contains(id))active_[id].job->cancel->store(true);pump();}
+void Scheduler::cancelOwner(const QString &owner){for(auto &job:queue_)if(job->owner==owner)job->cancel->store(true);for(auto &[id,active]:active_){Q_UNUSED(id);if(active.job->owner==owner)active.job->cancel->store(true);}pump();}
+void Scheduler::deliver(const std::shared_ptr<Job> &job,const Result &result){
+    // Finished watchers are deleted on a later event turn. Release captured
+    // snapshots and candidate pages before reporting this task as idle.
+    auto completion=std::move(job->completion);job->work={};
+    try{if(completion)completion(result);}catch(const std::exception &error){if(completionError)completionError(QString::fromUtf8(error.what()));}catch(...){if(completionError)completionError(QStringLiteral("Task completion failed"));}
+}
+void Scheduler::pump(){
+    if(closing_)return;
+    for(auto it=queue_.begin();it!=queue_.end();){if((*it)->cancel->load()){auto job=*it;it=queue_.erase(it);deliver(job,{{},QString(),true});}else ++it;}
+    while(active_.size()<size_t(concurrency_)&&!queue_.empty()){
+        auto it=std::find_if(queue_.begin(),queue_.end(),[&](const auto &job){return job->owner!=lastOwner_&&job->reservation<=budget_-reserved_;});
+        if(it==queue_.end())it=std::find_if(queue_.begin(),queue_.end(),[&](const auto &job){return job->reservation<=budget_-reserved_;});
+        if(it==queue_.end())break;auto job=*it;queue_.erase(it);lastOwner_=job->owner;reserved_+=job->reservation;
+        auto *watcher=new QFutureWatcher<Result>(this);active_[job->id]={job,watcher};
+        QObject::connect(watcher,&QFutureWatcher<Result>::finished,this,[this,watcher,job]{auto result=watcher->result();result.cancelled|=job->cancel->load();reserved_-=job->reservation;active_.erase(job->id);watcher->deleteLater();deliver(job,result);pump();if(changed)changed();});
+        watcher->setFuture(QtConcurrent::run([job]{Result result;if(job->cancel->load()){result.cancelled=true;return result;}try{result.value=job->work(job->cancel);}catch(const std::exception &error){result.error=QString::fromUtf8(error.what());}catch(...){result.error=QStringLiteral("Unknown worker failure");}result.cancelled=job->cancel->load();return result;}));
+    }
+}
+}

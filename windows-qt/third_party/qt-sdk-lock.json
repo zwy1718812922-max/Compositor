@@ -1,0 +1,34 @@
+[
+  {
+    "package": "qt.qt6.6113.addons.qtimageformats.win64_msvc2022_64",
+    "version": "6.11.3-0-202610220312",
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_msvc2022_64/qt.qt6.6113.addons.qtimageformats.win64_msvc2022_64/6.11.3-0-202610220312qtimageformats-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+    "sha1": "bd8b9c8499cd0cba5dbf0481746a912cdb4bf101",
+    "sha256": "fb372c6f182a50306aa5321b7063e35644f35356a63d0980f4e67fc579f666fe",
+    "bytes": 832221
+  },
+  {
+    "package": "qt.qt6.6113.win64_msvc2022_64",
+    "version": "6.11.3-0-202610220312",
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_msvc2022_64/qt.qt6.6113.win64_msvc2022_64/6.11.3-0-202610220312qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+    "sha1": "2df6e5efa3d116e47f289cd120730da4842159db",
+    "sha256": "68be61b613b963daf206834fdcc57dd3b84baff3082e50679e5846ca4a7a8b86",
+    "bytes": 39790318
+  },
+  {
+    "package": "qt.qt6.6113.win64_msvc2022_64",
+    "version": "6.11.3-0-202610220312",
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_msvc2022_64/qt.qt6.6113.win64_msvc2022_64/6.11.3-0-202610220312qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+    "sha1": "93d487693c3d7c406356eb5e1467aac5c1bdf501",
+    "sha256": "e8c789e1a059601dd82114dd9560952891e7c8e94e1cb291166eb61d74800353",
+    "bytes": 683023
+  },
+  {
+    "package": "qt.qt6.6113.win64_msvc2022_64",
+    "version": "6.11.3-0-202610220312",
+    "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_msvc2022_64/qt.qt6.6113.win64_msvc2022_64/6.11.3-0-202610220312qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+    "sha1": "94434c35b599b9dd46e5d70f349718df958fce22",
+    "sha256": "fa6da593ea97824c83acaeaddbe15d51224df5586a0609f7c2d9d8891d40c55a",
+    "bytes": 2014619
+  }
+]

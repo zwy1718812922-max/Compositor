@@ -1,0 +1,16 @@
+#include "guides.h"
+#include <cmath>
+#include <stdexcept>
+
+namespace compositor {
+static QString s(const char *v){return QString::fromLatin1(v);}
+static void position(double value){if(!std::isfinite(value)||std::abs(value)>100000)throw std::runtime_error("Guide position exceeds its range");}
+QJsonObject rulerSettings(const Snapshot &snapshot){const auto existing=snapshot.properties.value(s("ruler")).toObject();return existing.isEmpty()?QJsonObject{{s("unit"),s("px")},{s("visible"),true},{s("guidesVisible"),true},{s("locked"),false},{s("origin"),QJsonObject{{s("x"),0},{s("y"),0}}}}:existing;}
+bool guideCommand(Snapshot &snapshot,const QString &command,const QString &unit){auto ruler=rulerSettings(snapshot);if(command==s("toggleRulers"))ruler[s("visible")]=!ruler.value(s("visible")).toBool();else if(command==s("toggleGuides"))ruler[s("guidesVisible")]=!ruler.value(s("guidesVisible")).toBool();else if(command==s("lockGuides"))ruler[s("locked")]=!ruler.value(s("locked")).toBool();else if(command==s("clearGuides"))snapshot.properties[s("guides")]=QJsonArray();else if(command==s("resetRulerOrigin"))ruler[s("origin")]=QJsonObject{{s("x"),0},{s("y"),0}};else if(command==s("rulerUnit")){if(!QStringList{s("px"),s("in"),s("cm"),s("mm"),s("pt")}.contains(unit))throw std::runtime_error("Unknown ruler unit");ruler[s("unit")]=unit;}else return false;snapshot.properties[s("ruler")]=ruler;return true;}
+static void editable(const Snapshot &snapshot){if(rulerSettings(snapshot).value(s("locked")).toBool())throw std::runtime_error("Guides are locked");}
+QString addGuide(Snapshot &snapshot,const QString &axis,double value){editable(snapshot);position(value);if(axis!=s("x")&&axis!=s("y"))throw std::runtime_error("Unknown guide axis");auto guides=snapshot.properties.value(s("guides")).toArray();if(guides.size()>=200)throw std::runtime_error("A document supports up to 200 guides");const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);guides.append(QJsonObject{{s("id"),id},{s("axis"),axis},{s("position"),value}});snapshot.properties[s("guides")]=guides;return id;}
+void moveGuide(Snapshot &snapshot,const QString &id,double value){editable(snapshot);position(value);auto guides=snapshot.properties.value(s("guides")).toArray();for(qsizetype i=0;i<guides.size();++i){auto guide=guides[i].toObject();if(guide.value(s("id"))==id){guide[s("position")]=value;guides[i]=guide;snapshot.properties[s("guides")]=guides;return;}}throw std::runtime_error("Guide is unavailable");}
+void deleteGuide(Snapshot &snapshot,const QString &id){editable(snapshot);auto guides=snapshot.properties.value(s("guides")).toArray();for(qsizetype i=0;i<guides.size();++i)if(guides[i].toObject().value(s("id"))==id){guides.removeAt(i);snapshot.properties[s("guides")]=guides;return;}}
+void setRulerOrigin(Snapshot &snapshot,QPointF origin){editable(snapshot);position(origin.x());position(origin.y());auto ruler=rulerSettings(snapshot);ruler[s("origin")]=QJsonObject{{s("x"),origin.x()},{s("y"),origin.y()}};snapshot.properties[s("ruler")]=ruler;}
+double rulerPixelsPerUnit(const Snapshot &snapshot){const auto unit=rulerSettings(snapshot).value(s("unit")).toString();const double dpi=snapshot.properties.value(s("resolution")).toDouble(300);return unit==s("in")?dpi:unit==s("cm")?dpi/2.54:unit==s("mm")?dpi/25.4:unit==s("pt")?dpi/72:1.;}
+}
