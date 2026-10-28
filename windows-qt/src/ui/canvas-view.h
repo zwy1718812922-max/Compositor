@@ -171,6 +171,7 @@ private:
     Scheduler cameraJobs_{nullptr,1};
     quint64 cameraJob_=0,cameraSerial_=0;
     void requestSharpCamera(double zoom,QPointF pan);
+    void translateCamera(QPointF delta);
     void cancelSharpCamera(bool applyTarget=false);
     QImage sharpCameraPixels_;
     QRect sharpCameraRectangle_;
