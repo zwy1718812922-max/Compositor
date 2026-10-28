@@ -1,6 +1,6 @@
-# 需求修复状态：0.13.0
+# 需求修复状态：0.14.0
 
-本轮交付详见 [0.13.0 验收与兼容边界](RELEASE-0.13.0.md) 和 [PSD 分层编辑用法](PSD-ADVANCED-EDITING.md)。不要声称完整 Photoshop 兼容，也不要忽略该文档中仍存在的格式/效果边界。
+本轮交付详见 [0.14.0 验收与兼容边界](RELEASE-0.14.0.md) 和 [PSD 分层编辑用法](PSD-ADVANCED-EDITING.md)。不要声称完整 Photoshop 兼容，也不要忽略该文档中仍存在的格式/效果边界。
 
 | 报告范围 | 当前状态 |
 | --- | --- |
@@ -15,4 +15,6 @@
 
 0.12.9 已完成的 CAN06 缩放步进、PRJ06 主页缩略图、UI04 工作区导入导出、TXT04 画布文字输入、SHP04 图片圆角悬停及 SHP01 自定义形状库均保留。
 
-原始证据 windows-qt/validation/psd-completion。源代码回退点 efe1c1e；本轮最终提交见 git log。运行入口仍为 windows-qt/run/Compositor-Native/Compositor 中文版.lnk；无 ZIP、正式安装覆盖、用户项目覆盖或推送。
+新增网格/quilt/圆柱回写、多重效果逐项编辑、图案资源往返、高级混合与参数；详见0.14.0交付说明。噪点渐变等实际颜色差异仍在说明中列为边界，不能标为全部完成。
+
+新增证据 windows-qt/validation/advanced-psd；前轮证据 windows-qt/validation/psd-completion。源代码回退点 beccfc4；本轮最终提交见 git log。运行入口仍为 windows-qt/run/Compositor-Native/Compositor 中文版.lnk；无 ZIP、正式安装覆盖、用户项目覆盖或推送。

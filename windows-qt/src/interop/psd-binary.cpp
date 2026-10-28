@@ -5,6 +5,11 @@ namespace compositor::psd {
 static QJsonValue readValue(Reader &r,const QByteArray &type,int depth){
     require(depth<=32,"PSD descriptor nesting limit exceeded");
     if(type=="Objc"||type=="GlbO")return descriptor(r,depth+1);
+    if(type=="ObAr"){
+        const auto version=r.u32();require(version==16,"Unsupported PSD object array version");const auto name=r.unicode(),kind=r.id();const auto count=r.u32();require(count<=64,"PSD object array too large");QJsonArray items;
+        for(quint32 i=0;i<count;++i){const auto axis=r.id();require(r.bytes(4)=="UnFl","Invalid PSD object array field");const auto units=r.bytes(4);const auto length=r.u32();require(length<=65536&&qint64(length)*8<=r.left(),"PSD mesh array too large");QJsonArray values;for(quint32 j=0;j<length;++j){const auto n=r.f64();require(std::isfinite(n),"Invalid PSD mesh coordinate");values.append(n);}items.append(QJsonObject{{s("type"),axis},{s("units"),QString::fromLatin1(units)},{s("values"),values}});}
+        return QJsonObject{{s("_type"),s("ObAr")},{s("_name"),name},{s("_classID"),kind},{s("items"),items}};
+    }
     if(type=="VlLs"){const auto count=r.u32();require(count<=65536,"PSD descriptor list too large");QJsonArray result;for(quint32 i=0;i<count;++i){const auto t=r.bytes(4);result.append(readValue(r,t,depth+1));}return result;}
     if(type=="TEXT")return r.unicode();
     if(type=="doub"){const auto n=r.f64();require(std::isfinite(n),"Non-finite PSD descriptor number");return n;}
@@ -25,6 +30,7 @@ static void writeValue(Writer &w,const QJsonValue &value,int depth){require(dept
     else if(value.isArray()){w.bytes("VlLs");const auto list=value.toArray();w.u32(list.size());for(const auto &v:list)writeValue(w,v,depth+1);}
     else{const auto object=value.toObject();const auto type=object.value(s("_type")).toString();
         if(type.isEmpty()){w.bytes("Objc");descriptor(w,object,depth+1);}
+        else if(type==s("ObAr")){w.bytes("ObAr");w.u32(16);w.unicode(object.value(s("_name")).toString());w.id(object.value(s("_classID")).toString());const auto items=object.value(s("items")).toArray();require(items.size()<=64,"PSD object array too large");w.u32(items.size());for(const auto &item:items){const auto o=item.toObject();w.id(o.value(s("type")).toString());w.bytes("UnFl");const auto units=o.value(s("units")).toString(s("#Pxl")).toLatin1();require(units.size()==4,"Invalid PSD mesh unit");w.bytes(units);const auto values=o.value(s("values")).toArray();require(values.size()<=65536,"PSD mesh array too large");w.u32(values.size());for(const auto &v:values){require(v.isDouble()&&std::isfinite(v.toDouble()),"Invalid PSD mesh coordinate");w.f64(v.toDouble());}}}
         else if(type==s("enum")){w.bytes("enum");const auto text=object.value(s("value")).toString();const auto dot=text.indexOf(QLatin1Char('.'));require(dot>0,"Invalid PSD enum");w.id(text.left(dot));w.id(text.mid(dot+1));}
         else if(type==s("UntF")){w.bytes("UntF");const auto units=object.value(s("units")).toString().toLatin1();require(units.size()==4,"Invalid PSD unit code");w.bytes(units);w.f64(numeric(object));}
         else if(type==s("long")){w.bytes("long");w.i32(qint32(numeric(object)));}

@@ -11,12 +11,7 @@
 
 namespace compositor {
 static QString s(const char *value){return QString::fromLatin1(value);}
-static bool hasEffects(const Layer &layer){
-    if(!layer.properties.value(s("stylesEnabled")).toBool(true))return false;
-    const auto styles=layer.properties.value(s("styles")).toObject();
-    for(auto it=styles.begin();it!=styles.end();++it)if(it.value().toObject().value(s("enabled")).toBool())return true;
-    return false;
-}
+static bool hasEffects(const Layer &layer){return effectsEnabled(layer.properties);}
 bool layerIsRendered(const Snapshot &snapshot,const Layer &layer){
     const Layer *current=&layer;QSet<QString> seen;
     while(current){
@@ -69,7 +64,7 @@ TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<
         if(bounds.isEmpty()||bounds.width()>16384||bounds.height()>16384||qint64(bounds.width())*bounds.height()>32LL*1024*1024)bounds=QRect({},snapshot.size());
         const int halo=maskHalo(raw);TiledImage pixels(bounds.width(),bounds.height(),pool);
         for(int y=0;y<bounds.height();y+=512)for(int x=0;x<bounds.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},bounds.size()));const auto region=part.translated(bounds.topLeft()).adjusted(-halo,-halo,halo,halo);pixels.replaceRegion(part.topLeft(),render(raw,region,1,false).copy(halo,halo,part.width(),part.height()));}
-        auto effected=applyEffectsTiled(pixels,owner.properties,pool,bounds.topLeft(),cancelled);
+        auto effected=applyEffectsTiled(pixels,owner.properties,pool,bounds.topLeft(),cancelled,owner.attachments);
         Layer replacement{baseLayer(s("raster"),owner.properties.value(s("name")).toString()),std::move(effected),{}};
         for(const auto *key:{"id","parentId","opacity","blend","visible","locked","clipping"})if(owner.properties.contains(s(key)))replacement.properties[s(key)]=owner.properties.value(s(key));
         replacement.properties[s("x")]=bounds.x();replacement.properties[s("y")]=bounds.y();

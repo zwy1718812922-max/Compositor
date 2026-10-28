@@ -266,11 +266,11 @@ void MainWindow::refresh() {
     if(!recoveryTimer_.isActive())recoveryTimer_.start();
 }
 void MainWindow::open() {
-    const auto path = QFileDialog::getOpenFileName(this,QStringLiteral("打开项目 / PSD"),{},s("项目和 PSD (*.ccompx *.ccomp *.psd);;Compositor (*.ccompx *.ccomp);;Photoshop (*.psd)")); if (path.isEmpty()) return;
+    const auto path = QFileDialog::getOpenFileName(this,QStringLiteral("打开项目 / PSD"),{},s("项目和 PSD (*.ccompx *.ccomp *.psd *.psb);;Compositor (*.ccompx *.ccomp);;Photoshop (*.psd *.psb)")); if (path.isEmpty()) return;
     openPath(path);
 }
 void MainWindow::openPath(const QString &path,const QByteArray &sourceProfile){
-    if(path.endsWith(s(".psd"),Qt::CaseInsensitive)){
+    if(path.endsWith(s(".psd"),Qt::CaseInsensitive)||path.endsWith(s(".psb"),Qt::CaseInsensitive)){
         auto result=std::make_shared<PsdImport>();const auto pool=pool_;auto percent=std::make_shared<std::atomic_int>(0);
         QPointer<QDialog> progress=new QDialog(this);progress->setObjectName(s("psd-import-progress"));progress->setWindowTitle(QStringLiteral("导入 PSD"));progress->setWindowModality(Qt::WindowModal);progress->setAttribute(Qt::WA_DeleteOnClose);progress->setFixedWidth(340);
         auto *layout=new QVBoxLayout(progress);layout->setContentsMargins(16,18,16,18);auto *bar=new QProgressBar(progress);bar->setObjectName(s("psd-import-bar"));bar->setRange(0,100);bar->setValue(0);layout->addWidget(bar);auto *timer=new QTimer(progress);connect(timer,&QTimer::timeout,bar,[bar,percent]{bar->setValue(percent->load());});timer->start(40);progress->show();
@@ -296,7 +296,7 @@ void MainWindow::exportPsd(bool boardOnly){
 }
 bool MainWindow::save(bool saveAs) {
     if (!canvas()) return false; canvas()->finishText(true); auto document = canvas()->document();if(document->isSaving()){statusBar()->showMessage(QStringLiteral("正在保存此文档，请等待本次保存完成。"),10000);return true;}if(!saveAs&&smartSessions_.contains(document->id()))return saveSmartObject();auto path = saveAs ? QString() : document->path();
-    if (path.isEmpty()) path = QFileDialog::getSaveFileName(this,QStringLiteral("保存项目"),QStringLiteral("未命名.ccompx"),s("Compositor v17 (*.ccompx);;Compositor v15 (*.ccomp)")); if (path.isEmpty()) return false;
+    if (path.isEmpty()) path = QFileDialog::getSaveFileName(this,QStringLiteral("保存项目"),QStringLiteral("未命名.ccompx"),s("Compositor v18 (*.ccompx);;Compositor v15 (*.ccomp)")); if (path.isEmpty()) return false;
     const auto token=document->beginSave();const auto ticket=ProjectStore::beginWrite(path);const std::weak_ptr<Document> weak=document;const auto owner=document->id();
     try{jobs_.submit(owner,QStringLiteral("保存项目"),8LL*1024*1024,[path,token,ticket](const Scheduler::Cancellation &cancel)->QVariant{ProjectStore::save(path,token.snapshot,path.endsWith(s(".ccomp"),Qt::CaseInsensitive),[cancel]{return cancel->load();},ticket);return true;},[this,weak,token,path,owner,saveAs](const Scheduler::Result &result){
         if(auto current=weak.lock();current&&!closingDocuments_.contains(owner)){
@@ -335,7 +335,7 @@ void MainWindow::pasteImage(){
 }
 void MainWindow::dragEnterEvent(QDragEnterEvent *event){if(event->mimeData()->hasUrls())for(const auto &url:event->mimeData()->urls())if(url.isLocalFile()){event->acceptProposedAction();return;}QMainWindow::dragEnterEvent(event);}
 void MainWindow::dropEvent(QDropEvent *event){
-    if(!event->mimeData()->hasUrls()){QMainWindow::dropEvent(event);return;}QStringList images;run([&]{for(const auto &url:event->mimeData()->urls()){if(!url.isLocalFile())continue;const auto path=url.toLocalFile(),suffix=QFileInfo(path).suffix().toLower();if(QStringList{s("ccompx"),s("ccomp"),s("psd")}.contains(suffix))openPath(path);else images.append(path);}if(!images.isEmpty())importImagePaths(images);});event->acceptProposedAction();
+    if(!event->mimeData()->hasUrls()){QMainWindow::dropEvent(event);return;}QStringList images;run([&]{for(const auto &url:event->mimeData()->urls()){if(!url.isLocalFile())continue;const auto path=url.toLocalFile(),suffix=QFileInfo(path).suffix().toLower();if(QStringList{s("ccompx"),s("ccomp"),s("psd"),s("psb")}.contains(suffix))openPath(path);else images.append(path);}if(!images.isEmpty())importImagePaths(images);});event->acceptProposedAction();
 }
 void MainWindow::keyPressEvent(QKeyEvent *event){if(event->key()==Qt::Key_Delete&&canvas()){run([this]{if(!canvas()->selection.isEmpty())editPixels(s("clearSelection"));else{canvas()->finishText(true);applyLayerCommand(*canvas()->document(),s("deleteLayer"));}});event->accept();return;}QMainWindow::keyPressEvent(event);}
 void MainWindow::exportImage(bool boardOnly) {

@@ -29,7 +29,7 @@ static bool number(const QJsonValue &value, double low, double high) {
 }
 void validateMetadata(const QJsonObject &p) {
     const int version = p.value(s("version")).toInt();
-    require(p.value(s("format")) == s("com.compositor.windows") && version >= 1 && version <= 17, "Unsupported project format");
+    require(p.value(s("format")) == s("com.compositor.windows") && version >= 1 && version <= 18, "Unsupported project format");
     const int limit = version == 1 ? 4096 : 16384;
     for (auto key : {"width", "height"}) require(number(p.value(s(key)), 1, limit) && p.value(s(key)).toDouble() == p.value(s(key)).toInt(), "Invalid canvas size");
     if (version >= 2) require(number(p.value(s("resolution")), 1, 9600) && p.value(s("colorSpace")) == s("sRGB"), "Invalid resolution or color space");
@@ -80,7 +80,7 @@ QJsonObject baseLayer(const QString &type, const QString &name) {
 Snapshot blankDocument(QSize size, std::shared_ptr<PagePool> pool) {
     Snapshot result;
     Layer background{baseLayer(s("raster"), QStringLiteral("背景")), TiledImage(size.width(), size.height(), std::move(pool)), {}};
-    result.properties = {{s("format"),s("com.compositor.windows")},{s("version"),17},{s("width"),size.width()},{s("height"),size.height()},
+    result.properties = {{s("format"),s("com.compositor.windows")},{s("version"),18},{s("width"),size.width()},{s("height"),size.height()},
         {s("resolution"),300},{s("colorSpace"),s("sRGB")},{s("colorMode"),s("RGB")},{s("activeId"),background.id()}};
     result.layers.push_back(std::move(background));
     return result;

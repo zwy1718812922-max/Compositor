@@ -50,12 +50,13 @@ static TiledImage decode(QByteArray bytes, QSize size, const std::shared_ptr<Pag
 Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool) {
     QFile file(path); require(file.open(QIODevice::ReadOnly), "Cannot open project");
     const auto signature=file.read(8);
-    const bool container = signature == QByteArrayLiteral("CCOMP16\n") || signature == QByteArrayLiteral("CCOMP17\n");
+    const bool container = signature == QByteArrayLiteral("CCOMP16\n") || signature == QByteArrayLiteral("CCOMP17\n") || signature == QByteArrayLiteral("CCOMP18\n");
+    const int containerVersion=signature==QByteArrayLiteral("CCOMP18\n")?18:signature==QByteArrayLiteral("CCOMP17\n")?17:16;
     QJsonObject project; QHash<QString, QJsonObject> assets;
     if (container) {
         require(file.size() >= 56 && file.seek(file.size() - 48), "Truncated container");
         const auto footer = file.read(48); const auto length = qFromLittleEndian<quint64>(footer.constData());
-        require(footer.mid(40) == (signature==QByteArrayLiteral("CCOMP17\n")?QByteArrayLiteral("CCEND17\n"):QByteArrayLiteral("CCEND16\n")) && length >= 2 && length <= 32 * 1024 * 1024
+        require(footer.mid(40) == (QByteArray("CCEND")+QByteArray::number(containerVersion)+"\n") && length >= 2 && length <= 32 * 1024 * 1024
              && length <= quint64(file.size() - 56), "Invalid container footer");
         const qint64 start = file.size() - 48 - qint64(length); require(file.seek(start), "Invalid manifest offset");
         const auto bytes = file.read(length);
@@ -63,7 +64,7 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool)
         QJsonParseError error; const auto manifest = QJsonDocument::fromJson(bytes, &error).object();
         require(error.error == QJsonParseError::NoError && manifest.value(s("format")) == s("com.compositor.container")
              && manifest.value(s("version")) == 1 && manifest.value(s("assets")).isArray(), "Invalid container manifest");
-        project = manifest.value(s("project")).toObject(); require(project.value(s("version")) == (signature==QByteArrayLiteral("CCOMP17\n")?17:16), "Invalid container project version");
+        project = manifest.value(s("project")).toObject(); require(project.value(s("version")) == containerVersion, "Invalid container project version");
         std::vector<std::pair<qint64,qint64>> ranges;
         for (const auto &value : manifest.value(s("assets")).toArray()) {
             const auto entry = value.toObject(); const auto id = entry.value(s("id")).toString();
@@ -73,7 +74,7 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool)
                  && count <= 512LL * 1024 * 1024 && offset + count <= start, "Invalid asset index");
             const QSize size(entry.value(s("width")).toInt(), entry.value(s("height")).toInt());
             const bool blob=entry.value(s("kind"))==s("blob");
-            require(!blob||project.value(s("version"))==17,"Binary attachments require v17");
+            require(!blob||project.value(s("version")).toInt()>=17,"Binary attachments require v17");
             require(blob||(size.width() > 0 && size.height() > 0 && size.width() <= 16384 && size.height() <= 16384), "Invalid asset dimensions");
             ranges.emplace_back(qint64(offset), qint64(offset + count));
             if(!blob)validatePng(file, qint64(offset), qint64(count), size);
@@ -118,7 +119,7 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool)
         }
         result.layers.push_back(std::move(layer));
     }
-    result.properties[s("version")] = 17;
+    result.properties[s("version")] = 18;
     if (!result.properties.contains(s("resolution"))) result.properties[s("resolution")] = 72;
     result.properties[s("colorSpace")] = s("sRGB");
     if (!result.properties.contains(s("colorMode"))) result.properties[s("colorMode")] = s("RGB");
@@ -130,10 +131,11 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
     const auto stopped=[&]{return (cancelled&&cancelled())||!ticket.current();};
     if(legacy)for(const auto &layer:snapshot.layers)require(layer.attachments.isEmpty()&&!layer.properties.contains(s("smartObject"))&&!layer.properties.contains(s("textBlendGamma"))&&!layer.properties.contains(s("textOptions")),"Smart objects and advanced text require .ccompx; rasterize them before saving legacy .ccomp");
 
-    auto project = metadata(snapshot); project[s("version")] = legacy ? 15 : 17; validateMetadata(project);
+    if(legacy)for(const auto &layer:snapshot.layers)for(const auto &value:layer.properties.value(s("styles")).toObject()){const auto effect=value.toObject();require(!effect.contains(s("additional"))&&!effect.contains(s("_psd"))&&!effect.contains(s("fxContour"))&&!effect.contains(s("strokeFill"))&&!effect.contains(s("gradientScale"))&&!effect.contains(s("noise")),"Advanced layer effects require .ccompx; legacy .ccomp cannot retain their appearance");}
+    auto project = metadata(snapshot); project[s("version")] = legacy ? 15 : 18; validateMetadata(project);
     QSaveFile output(path); output.setDirectWriteFallback(false); require(output.open(QIODevice::WriteOnly), "Cannot create atomic project output");
     auto write = [&](const QByteArray &bytes) { require(output.write(bytes) == bytes.size(), "Project write failed"); };
-    if (!legacy) write(QByteArrayLiteral("CCOMP17\n"));
+    if (!legacy) write(QByteArrayLiteral("CCOMP18\n"));
     QJsonArray index, layers; QHash<QByteArray, QJsonObject> stored;
     const auto icc = QByteArray::fromBase64(snapshot.properties.value(s("colorProfile")).toObject().value(s("data")).toString().toLatin1());
     for (const auto &layer : snapshot.layers) {
@@ -166,7 +168,7 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
         require(manifest.size() <= 32 * 1024 * 1024, "Manifest exceeds workspace"); write(manifest);
         QByteArray footer(48, '\0'); qToLittleEndian(quint64(manifest.size()), footer.data());
         const auto hash = QCryptographicHash::hash(manifest,QCryptographicHash::Sha256); memcpy(footer.data() + 8, hash.constData(),32);
-        memcpy(footer.data() + 40,"CCEND17\n",8); write(footer);
+        memcpy(footer.data() + 40,"CCEND18\n",8); write(footer);
     }
     if (stopped()) throw std::runtime_error("Save cancelled");
     require(ticket.commit(output), "Atomic project replacement failed");

@@ -10,5 +10,5 @@ QByteArray exportSmartObject(const Layer &layer);
 QByteArray exportEmbeddedSources(const Snapshot &snapshot);
 Snapshot openSmartObject(const Layer &layer, std::shared_ptr<PagePool> pool);
 // Replaces all instances of the source in a snapshot as a single undoable edit.
-void replaceSmartObject(Snapshot &parent, const QString &layerId, const Snapshot &content, std::shared_ptr<PagePool> pool);
+void replaceSmartObject(Snapshot &parent, const QString &layerId, const Snapshot &content, std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
 }

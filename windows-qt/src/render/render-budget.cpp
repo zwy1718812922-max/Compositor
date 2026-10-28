@@ -25,7 +25,7 @@ qint64 renderReservation(const Snapshot &snapshot,QSize tileSize,QSize outputSiz
             else {double padding=4;for(const auto &entry:filters){const auto filter=entry.toObject();if(filter.value(s("enabled")).toBool(true)&&filter.value(s("strength")).toDouble(1)>0)padding+=2*filterHalo(filter);}const auto inverse=layerTransform(layer.properties).inverted();const bool simple=inverse.m12()==0&&inverse.m21()==0;const double footprint=area(inverse,worldWidth,worldHeight,layer.pixels.size(),padding);scratch=std::max(scratch,std::max(workspace,qint64((simple?std::min(footprint,1028.*1028.):footprint)*32)));}}
 
         if(!layer.mask.isNull()){const auto mask=layer.properties.value(s("mask")).toObject();const double expandedWidth=worldWidth+2*std::ceil(mask.value(s("feather")).toDouble()*3),expandedHeight=worldHeight+2*std::ceil(mask.value(s("feather")).toDouble()*3);scratch=std::max(scratch,area(layerTransform(mask).inverted(),expandedWidth,expandedHeight,layer.mask.size(),4)*8+qint64(expandedWidth*expandedHeight)*16);}
-        if(layer.properties.value(s("stylesEnabled")).toBool(true))for(const auto &entry:layer.properties.value(s("styles")).toObject())if(entry.toObject().value(s("enabled")).toBool()){effects=true;const qint64 side=512+2LL*(effectPadding(layer.properties)+2);scratch=std::max(scratch,side*side*40);break;}
+        if(effectsEnabled(layer.properties)){effects=true;const qint64 side=512+2LL*(effectPadding(layer.properties)+2);scratch=std::max(scratch,side*side*40);}
     }
     // Decode/filter scratch is based on a world tile's inverse footprint, not
     // the entire source. Paged effect intermediates retain their own allowance.

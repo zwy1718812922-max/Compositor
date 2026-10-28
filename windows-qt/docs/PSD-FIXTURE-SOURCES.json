@@ -1,0 +1,32 @@
+[
+  {
+    "name": "smart-object.psd",
+    "url": "https://raw.githubusercontent.com/Agamnentzar/ag-psd/master/test/read/smart-object/src.psd",
+    "sha256": "cf8b16d265d6e5f970e75d933b9a8a18eaf5dd3b927e4aa993d3a1817f7f79a3",
+    "size": 302478
+  },
+  {
+    "name": "double-stroke.psd",
+    "url": "https://raw.githubusercontent.com/psd-tools/psd-tools/main/tests/psd_files/effects/double-stroke-effects.psd",
+    "sha256": "f7c0631ead3370a97aa445f610665796d14475528acc1184e276dd5d3f47ca3e",
+    "size": 32528
+  },
+  {
+    "name": "gradient-stroke.psd",
+    "url": "https://raw.githubusercontent.com/psd-tools/psd-tools/main/tests/psd_files/effect-stroke-gradient.psd",
+    "sha256": "0dc6114f10b814368f2fac1708668777cf0ede0159ee0484f3b9f40c165b8691",
+    "size": 92248
+  },
+  {
+    "name": "pattern.psd",
+    "url": "https://raw.githubusercontent.com/Agamnentzar/ag-psd/master/test/read/pattern/src.psd",
+    "sha256": "0c396395281d37283975b354ebb2b994b9760148ca35134ebab5a18316678c86",
+    "size": 66356
+  },
+  {
+    "name": "cylinder.psd",
+    "url": "https://raw.githubusercontent.com/Agamnentzar/ag-psd/master/test/read/cyllinder-warp/src.psd",
+    "sha256": "7b3729ee8fd3c1c5ff96a6e59bcad13b4088e4f8d8ae76f137dbeefb007b3a0f",
+    "size": 1442983
+  }
+]
