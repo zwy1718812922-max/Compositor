@@ -20,6 +20,7 @@
 
 namespace compositor {
 class PanelWorkspace;
+class BrushLibrary;
 class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr,const QString &profile = {});
@@ -52,6 +53,7 @@ private:
     LayerInspector *maskInspector_=nullptr;
     QByteArray defaultLayout_;
     PanelWorkspace *panelWorkspace_=nullptr;
+    BrushLibrary *brushLibrary_=nullptr;
     QList<QWidget *> panelContentRoots()const;
     void setupPanelDocking();
     void showPanel(const QString &name);

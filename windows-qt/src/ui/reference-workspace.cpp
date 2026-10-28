@@ -52,7 +52,8 @@ void MainWindow::setupReferenceWorkspace(){
     const struct Field{const char *bar;const char *name;QString label;int width;QString help;} fields[]{
         {"tool-options","brush-size",QStringLiteral("大小"),64,QStringLiteral("画笔直径，单位像素；输入数值或拖动数字调整")},
         {"tool-options","brush-hardness",QStringLiteral("硬度"),64,QStringLiteral("画笔边缘硬度，0% 为柔边，100% 为硬边")},
-        {"tool-options","brush-opacity",QStringLiteral("不透明度"),66,QStringLiteral("当前画笔笔画的不透明度")},
+        {"tool-options","brush-opacity",QStringLiteral("不透明度"),66,QStringLiteral("整笔覆盖上限；同一笔重叠不会超过此值")},
+        {"tool-options","brush-flow",QStringLiteral("流量"),64,QStringLiteral("每次落点的着色量；低流量可渐进叠色")},
         {"tool-options","move-auto-select-mode",{},78,QStringLiteral("自动选择图层或图层组")},
         {"selection-options","selection-mode",QStringLiteral("选区"),108,QStringLiteral("新建、添加、减去或交叉选区；Shift 添加，Alt 减去")},
         {"selection-options","selection-tolerance",QStringLiteral("容差"),58,QStringLiteral("颜色选择的容差，范围 0–255")},

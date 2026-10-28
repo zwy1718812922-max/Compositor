@@ -42,6 +42,7 @@ public:
     void requestColorSample(QPointF point,bool apply=false,bool finish=false);
     void startColorSample(QPointF point,bool background);
     double diameter = 20, hardness = 1, opacity = 1;
+    BrushProfile brushProfile;
     bool maskTarget = false;
     bool setMaskTarget(bool enabled,bool notifyChange=true);
     void syncMaskTarget();
@@ -125,6 +126,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *) override;
     void mouseReleaseEvent(QMouseEvent *) override;
     void wheelEvent(QWheelEvent *) override;
+    void tabletEvent(QTabletEvent *) override;
     void mouseDoubleClickEvent(QMouseEvent *) override;
     void contextMenuEvent(QContextMenuEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
@@ -274,6 +276,12 @@ private:
     bool textCreated_=false,textCreating_=false,textComposing_=false,finishingText_=false;
     QString textLayer_;
     std::unique_ptr<BrushStroke> stroke_;
+    QTimer brushSprayTimer_;
+    QElapsedTimer brushSampleClock_;
+    bool brushTabletDispatch_=false,brushPenDown_=false,brushInputPen_=false;
+    double brushPressure_=1;
+    QPointF brushTilt_,brushHover_;
+    bool brushHoverVisible_=false;
     QString strokeLayer_;
     bool strokeMask_=false;
     void paintTo(QPointF point);

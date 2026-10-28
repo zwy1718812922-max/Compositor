@@ -16,3 +16,12 @@ add_library(compositor_zlib STATIC
     "${ZLIB_ROOT}/uncompr.c" "${ZLIB_ROOT}/zutil.c")
 target_include_directories(compositor_zlib PUBLIC "${ZLIB_ROOT}")
 target_compile_definitions(compositor_zlib PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+# Brush runtime: vendored ISC engine and MIT JSON parser; no downloads at configure time.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+set(BUILD_APPS OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(DISABLE_WERROR ON CACHE BOOL "" FORCE)
+add_subdirectory(json-c EXCLUDE_FROM_ALL)
+add_subdirectory(libmypaint)

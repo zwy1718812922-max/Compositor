@@ -1,0 +1,25 @@
+<RCC><qresource prefix="/brushes">
+<file>catalog.json</file>
+<file>charcoal.myb</file>
+<file>coarse_bulk_1.myb</file>
+<file>coarse_bulk_2.myb</file>
+<file>coarse_bulk_3.myb</file>
+<file>dry_brush.myb</file>
+<file>ink_blot.myb</file>
+<file>kabura.myb</file>
+<file>knife.myb</file>
+<file>long_grass.myb</file>
+<file>marker_fat.myb</file>
+<file>marker_small.myb</file>
+<file>modelling.myb</file>
+<file>modelling2.myb</file>
+<file>pen.myb</file>
+<file>pencil.myb</file>
+<file>pointy_ink.myb</file>
+<file>puantilism.myb</file>
+<file>puantilism2.myb</file>
+<file>rounded.myb</file>
+<file>short_grass.myb</file>
+<file>slow_ink.myb</file>
+<file>textured_ink.myb</file>
+</qresource></RCC>

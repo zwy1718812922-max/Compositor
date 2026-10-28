@@ -1,0 +1,178 @@
+[
+  {
+    "id": "pencil",
+    "name": "石墨铅笔",
+    "category": "素描",
+    "diameter": 8,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "charcoal",
+    "name": "柔炭笔",
+    "category": "素描",
+    "diameter": 38,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "pen",
+    "name": "精细钢笔",
+    "category": "墨线",
+    "diameter": 7,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "pointy_ink",
+    "name": "尖锋墨笔",
+    "category": "墨线",
+    "diameter": 18,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "slow_ink",
+    "name": "流畅墨线",
+    "category": "墨线",
+    "diameter": 16,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "textured_ink",
+    "name": "干涩墨线",
+    "category": "墨线",
+    "diameter": 30,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "kabura",
+    "name": "镝笔",
+    "category": "书法",
+    "diameter": 24,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "marker_small",
+    "name": "细头马克笔",
+    "category": "绘画",
+    "diameter": 20,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "marker_fat",
+    "name": "宽头马克笔",
+    "category": "绘画",
+    "diameter": 65,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "dry_brush",
+    "name": "干刷",
+    "category": "绘画",
+    "diameter": 55,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "modelling",
+    "name": "塑形圆笔",
+    "category": "绘画",
+    "diameter": 48,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "modelling2",
+    "name": "柔和铺色",
+    "category": "绘画",
+    "diameter": 70,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "rounded",
+    "name": "圆头画笔",
+    "category": "绘画",
+    "diameter": 40,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "knife",
+    "name": "调色刀",
+    "category": "绘画",
+    "diameter": 60,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "coarse_bulk_1",
+    "name": "粗颗粒",
+    "category": "纹理",
+    "diameter": 55,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "coarse_bulk_2",
+    "name": "疏松颗粒",
+    "category": "纹理",
+    "diameter": 50,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "coarse_bulk_3",
+    "name": "密集颗粒",
+    "category": "纹理",
+    "diameter": 45,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "puantilism",
+    "name": "点彩",
+    "category": "装饰",
+    "diameter": 32,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "puantilism2",
+    "name": "细点彩",
+    "category": "装饰",
+    "diameter": 22,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "short_grass",
+    "name": "短草笔触",
+    "category": "装饰",
+    "diameter": 48,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "long_grass",
+    "name": "长草笔触",
+    "category": "装饰",
+    "diameter": 60,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  },
+  {
+    "id": "ink_blot",
+    "name": "墨点",
+    "category": "装饰",
+    "diameter": 48,
+    "source": "MyPaint brushes v2.0.2 / classic",
+    "license": "CC0-1.0"
+  }
+]

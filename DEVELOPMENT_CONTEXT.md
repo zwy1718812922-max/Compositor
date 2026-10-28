@@ -6,12 +6,12 @@
 - E:/Compositor 是保留的旧 macOS/Windows WebView2 工作树，不能把其旧框架决策当成当前方案。
 - 当前目标：独立 Windows C++/Qt 中文图像编辑器，支持 PSD 分层编辑、颜色、图层/蒙版/文字/曲线、工作区及清晰流畅的交互。
 - 开始时读实际根目录 AGENTS.md；其中 Swift/Xcode 仅适用于原 macOS 项目。Windows 独立版本化，不改 macOS ProjectManifest.current。
-- 最新授权第024条：九项交互一次完成、实际界面验证、原位更新运行目录、提交Git、不ZIP；本轮已实施并验证。
-- 当前交付0.15.10。第021/023条九项清单已完成；没有新的待执行用户需求，不要重复实施或擅自扩大重构。
+- 最新任务第025条：融合可商用画笔引擎与资源，完善画笔种类和设置，参考 Procreate/Krita 的体验；已完成画笔库与工作室。
+- 当前交付0.16.0。上一轮九项交互及本轮画笔库/工作室已完成；等待新的任务，不重复实施。
 - 用户后续确认执行时，一次完成授权范围，不逐阶段询问；只做必要验证，原位更新运行目录，不要 ZIP，不安装到正式目录，不覆盖用户项目。
 - 本轮允许提交Git、不推送。不要reset/clean或丢弃其他改动；新任务以届时最新授权为准。
 - 不重复安装依赖、不重做研究、不扫描整个仓库；只查任务相关入口。不要结束用户正在使用的程序。
-- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024条及本文。
+- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025条及本文。
 
 ## 2. 技术栈与关键架构（已确认）
 
@@ -26,13 +26,13 @@
 
 ## 3. Git、版本与运行目录（本次核对）
 
-- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。上一版本基线d59b1a3；本轮提交主题 Fix layer interactions and persist panel workspace state，准确HEAD用git log -1获取。
-- 产品版本 **0.15.10**；构建入口 windows-qt/CMakeLists.txt。
-- 本轮提交包含九项代码、必要测试、图标、发布说明、本文与此前累计需求回复记录；outputs/是既存未跟踪设计输出，不加入Git。提交后仍应保留?? outputs/；以git status为准。
+- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。上一版本基线1020803；本轮提交主题 Add native brush library and pressure-aware brush studio，准确HEAD用git log -1获取。
+- 产品版本 **0.16.0**；构建入口 windows-qt/CMakeLists.txt。
+- 本轮提交包含画笔引擎/资源、Qt画笔库与工作室、必要测试、许可证、发布说明、本文与需求回复记录；outputs/是既存未跟踪设计输出，不加入Git。提交后仍应保留?? outputs/；以git status为准。
 - 原运行目录：E:/Compositor-qt/windows-qt/run/Compositor-Native。
 - 启动快捷方式：该目录/Compositor 中文版.lnk；EXE同名，快捷方式使用该目录/PreviewProfile隔离配置。
-- 最终0.15.10 EXE SHA256：89c57f5540066cfe8860176c3ef89dc63d41b257ecd7df16b80f769ecb29b9c0。
-- 本轮回退：E:/Compositor-backups/native-0.15.10-20261029，含旧0.15.9 EXE与rollback.json；源码基线d59b1a3。之前0.15.8回退仍在native-0.15.9-20261029。
+- 最终0.16.0 EXE SHA256：3f52c7d918d746bb8b7b847332002e66142aaa38ac14bff3c7e2aaf07ad26109。
+- 本轮回退：E:/Compositor-backups/native-0.16.0-20261029，含旧0.15.10 EXE与rollback.json；源码基线1020803。此前备份保持不变。
 - 旧仓库：E:/Compositor，分支 codex/windows-advanced，HEAD 9b43e80；核对时27项已跟踪修改、25项未跟踪条目。
 - 旧仓库改动集中在 windows/宿主、前端、存储、测试及 docs/，包含未提交迁移任务书等。它们是历史遗留，全部保留，不代为提交或清理。
 - 本轮只同步旧根目录的交接说明；精确状态用下方Git命令获取，勿把旧业务工作树当干净基线。
@@ -67,10 +67,26 @@
 
 - 工作区先恢复再显示，首页保存编辑布局快照，避免启动/新建时把列宽挤成160px；用户未重置就不恢复默认布局。
 - “展开并停靠”恢复组顺序、当前标签、隐藏成员及原邻接位置。浮动窗口位置超出当前屏幕时仍有找回逻辑。
-- 详情 windows-qt/docs/RELEASE-0.15.10.md，实际界面 windows-qt/validation/interaction-0.15.10/runtime-final/workspace-restored.png。
+- 详情 windows-qt/docs/RELEASE-0.15.10.md，实际界面 windows-qt/validation/interaction-0.15.10/runtime-verified/workspace-restored.png。
 - 历史原件：E:/Compositor/需求文档/Compositor统一需求文档_20261028.docx；UI稿：E:/Compositor-qt/outputs/ui-review-20261027/Compositor全套UI设计审核稿.docx。
 
+## 5A. 画笔库与工作室已完成（0.16.0，第025条）
+
+- 26支内置笔刷（22支CC0 MyPaint classic参数＋4支本项目定义），分类、搜索、收藏、最近使用、自定义副本、重命名、重置/删除。
+- libmypaint 1.6.1（ISC），json-c 0.18（MIT），fastapprox（BSD）；没有引入Krita/MyPaint应用GPL代码。依赖源码已在third_party，不重新下载/安装。
+- 自建Qt画笔工作室：六组设置、真实引擎试画、暖白/深色底、保存/另存/取消。大小1～1000，硬度、不透明度、流量、间距、稳定、圆度、角度、颗粒、散布、压力大小/流量/不透明度、最小直径、曲线、喷枪。
+- 保留选区、图层变换、蒙版、橡皮、锁定拦截、一笔一次撤销/Esc；修复初次单击未产生笔迹，并在收笔补齐平滑末点。
+- 压力不透明度是逐区域覆盖上限，与可累积的压力流量不同。鼠标恒定压力。数位笔压力/倾斜事件已接入并做Qt事件模拟测试，但没有真实数位板硬件手感验证。
+- 参数按笔刷保存；画笔/橡皮分别记住选中笔刷。独立进程重启及新建文档继承已验证。
+- 画笔专项8个主要用例通过；旧画笔/选区/事务3项、上一轮编辑交互/面板重启2项通过。未跑全量测试。
+- 16000×12000画布、1000px柔边、24次输入引擎合计164ms，驻留22MiB；不是帧率/复杂PSD性能保证。
+- 原位运行EXE首页、打开测试画布、真实单击绘画及撤销验证passed=true。证据windows-qt/validation/brush-0.16.0/；界面截图verified/，最终专项verified/，runtime-verified/为交付EXE验证。
+- 使用说明windows-qt/docs/BRUSH-STUDIO.md；发布说明RELEASE-0.16.0.md；许可证licenses/BRUSH-NOTICES.md。
+- 尚不支持Procreate笔刷文件、任意图像笔尖导入、双重笔刷或完整湿颜料模拟。旧版性能与PSD边界仍适用。
+
 ## 6. 相关代码入口（只检查本次需要的部分）
+
+- 画笔：src/raster/brush-profile.*、artistic-stroke.*、brush-stroke.*；UI：src/ui/brush-library.*、brush-studio.*；资源：src/brushes/；输入：canvas-view.*；专项：windows-qt/tests/brush-tests.cpp。
 
 - 锁定选择/点击手势/移动预览：windows-qt/src/ui/canvas-view.cpp、canvas-view.h。
 - 变换命中、光标：windows-qt/src/ui/transform-view.cpp；几何语义：src/domain/free-transform.cpp、affine.cpp、layer-commands.cpp。
@@ -89,7 +105,7 @@
 - 本轮根因：移动命中跳过锁定图层；点击松开仍执行吸附；排版阶段覆盖不透明度精度；ADS未保存侧栏弹出状态；首次首页恢复顺序覆盖默认列宽。这些已修复。
 - 本轮专项通过：editingRequirements、restartPersistence、dragAndColumn、persistentFlyoutAndColumnResize、collapsedGroupPlacement（panel_workspace_tests）。没有运行全量测试。
 - 独立进程连续两次重启：分组、标签、关闭成员、侧栏展开、双颜色一致；面板340×425、浮动(168,157,340,420)；收起再停靠300×313。
-- 最终原运行目录EXE真实PSD打开/连续拖动/撤销通过，runtime-final/result.json passed=true。41个不同状态34次显示更新；打开8.73s、撤销131ms。这不是帧率保证。
+- 最终原运行目录EXE真实PSD打开/连续拖动/撤销通过，runtime-verified/result.json passed=true。41个不同状态34次显示更新；打开8.73s、撤销131ms。这不是帧率保证。
 - 首次GUI计划缺少immediateScreenshot而退出，修正计划后在runtime-final重新运行；原runtime失败证据保留，不是像素或拖动断言失败。
 - 0.15.9既有性能证据：局部更新445ms vs全幅13.25s，RGBA差0；大图重采样准备仍33.97s、辅助工作约4.99s。本轮未重跑这些基准，仍可能等待。
 - Qt测试期间已有QFont::setPointSize(-1)警告，本轮未扩展修复字体初始化。
@@ -102,7 +118,7 @@
 
 ## 8. 下一步直接入口
 
-1. 切到E:/Compositor-qt，读取本文、AGENTS.md、git status和git log -1。当前九项已交付，等用户给出新的任务，不重复修复。
+1. 切到E:/Compositor-qt，读取本文、AGENTS.md、git status和git log -1。当前九项交互与画笔库/工作室已交付，等用户给出新的任务，不重复实施。
 2. 若用户反馈面板，先保留其PreviewProfile/native-settings.ini；从panel-workspace.cpp及0.15.10专项复现。不要默认重置用户布局。
 3. 新问题只检查相关代码；延续原生架构和现有布局，不降低清晰度，不重复安装依赖。
 4. 有明确修改授权后完成必要GUI验证，原位更新运行目录；按当轮授权提交，不推送、不ZIP。

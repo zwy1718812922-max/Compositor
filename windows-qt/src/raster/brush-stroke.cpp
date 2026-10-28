@@ -1,4 +1,5 @@
 #include "brush-stroke.h"
+#include "artistic-stroke.h"
 #include "paint-result.h"
 #include "render/canvas-blur.h"
 #include <QPainter>
@@ -9,11 +10,15 @@
 namespace compositor {
 BrushStroke::BrushStroke(const TiledImage &baseline,BrushSettings settings):baseline_(baseline),overlay_(baseline.width(),baseline.height(),baseline.pool()),settings_(std::move(settings)){
     bool valid=false;inverse_=settings_.localToDocument.inverted(&valid);
-    if(!valid||baseline.isNull()||!std::isfinite(settings_.diameter)||settings_.diameter<1||settings_.diameter>500||!std::isfinite(settings_.opacity)||settings_.opacity<0||settings_.opacity>1||!std::isfinite(settings_.hardness)||settings_.hardness<0||settings_.hardness>1)throw std::runtime_error("Invalid brush stroke settings");
+    if(!valid||baseline.isNull()||!std::isfinite(settings_.diameter)||settings_.diameter<1||settings_.diameter>(settings_.profile?1000:500)||!std::isfinite(settings_.opacity)||settings_.opacity<0||settings_.opacity>1||!std::isfinite(settings_.hardness)||settings_.hardness<0||settings_.hardness>1)throw std::runtime_error("Invalid brush stroke settings");
+    if(settings_.profile){engine_=std::make_unique<ArtisticStroke>(baseline,settings_);return;}
     const double scale=std::hypot(settings_.localToDocument.m11(),settings_.localToDocument.m12());sigma_=settings_.diameter/std::max(.01,scale)*.15*(1-settings_.hardness);canvasBlurRadius(sigma_);
     if(settings_.mask){const auto light=settings_.erase?255:qRound(settings_.color.red()*.2126+settings_.color.green()*.7152+settings_.color.blue()*.0722);settings_.color=QColor(light,light,light);}settings_.color.setAlpha(255);
 }
-QRect BrushStroke::append(TiledImage &target,QPointF point){
+BrushStroke::~BrushStroke()=default;
+QRect BrushStroke::finish(TiledImage &target,QPointF point,double pressure,bool pen){return engine_?engine_->finish(target,point,pressure,pen):QRect();}
+QRect BrushStroke::append(TiledImage &target,QPointF point,double pressure,double seconds,QPointF tilt,bool pen){
+    if(engine_)return engine_->append(target,point,pressure,seconds,tilt,pen);
     if(target.size()!=baseline_.size())throw std::runtime_error("Brush target changed during a stroke");if(!std::isfinite(point.x())||!std::isfinite(point.y()))throw std::runtime_error("Invalid brush point");const auto previous=last_.value_or(point);const double radius=settings_.diameter/2;
     const auto bounds=QRectF(previous,point).normalized().adjusted(-radius,-radius,radius,radius);const auto changed=inverse_.mapRect(bounds).toAlignedRect().adjusted(-2,-2,2,2).intersected(QRect({},target.size()));last_=point;if(changed.isEmpty()||!settings_.opacity)return {};
     auto raw=overlay_.region(changed).convertToFormat(QImage::Format_ARGB32_Premultiplied);{QPainter painter(&raw);painter.setRenderHint(QPainter::Antialiasing);painter.translate(-changed.x(),-changed.y());painter.setTransform(inverse_,true);QPen pen(settings_.color,settings_.diameter,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin);painter.setPen(pen);painter.drawLine(previous,point);painter.setPen(Qt::NoPen);painter.setBrush(settings_.color);painter.drawEllipse(point,radius,radius);}overlay_.replaceRegion(changed.topLeft(),raw);

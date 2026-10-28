@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.15.10 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.16.0 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -17,6 +17,9 @@ set_target_properties(qtadvanceddocking-qt6 PROPERTIES RUNTIME_OUTPUT_DIRECTORY 
 add_library(compositor_core
     src/raster/tiled-image.cpp
     src/raster/brush-stroke.cpp
+    src/raster/artistic-stroke.cpp
+    src/raster/brush-profile.cpp
+    src/brushes/brushes.qrc
     src/raster/selection.cpp
     src/raster/paint-result.cpp
     src/raster/resample.cpp
@@ -75,7 +78,7 @@ add_library(compositor_core
 )
 target_include_directories(compositor_core PUBLIC src)
 target_link_libraries(compositor_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::OpenGL)
-target_link_libraries(compositor_core PRIVATE compositor_lcms compositor_zlib compositor_skia Qt6::JpegPrivate Qt6::BundledLibjpeg)
+target_link_libraries(compositor_core PRIVATE compositor_mypaint compositor_lcms compositor_zlib compositor_skia Qt6::JpegPrivate Qt6::BundledLibjpeg)
 if(WIN32)
     target_link_libraries(compositor_core PRIVATE advapi32)
 endif()
@@ -84,6 +87,8 @@ if(MSVC)
     target_compile_options(compositor_core PUBLIC /utf-8 /W4 /permissive-)
 endif()
 add_library(compositor_ui STATIC
+    src/ui/brush-library.cpp
+    src/ui/brush-studio.cpp
     src/ui/editor-theme.cpp
     src/ui/workspace-welcome.cpp
     src/ui/reference-workspace.cpp
@@ -221,3 +226,6 @@ target_link_libraries(curve_properties_tests PRIVATE compositor_ui Qt6::Test)
 
 qt_add_executable(psd_open_tests tests/psd-open-tests.cpp)
 target_link_libraries(psd_open_tests PRIVATE compositor_ui Qt6::Test)
+
+qt_add_executable(brush_tests tests/brush-tests.cpp)
+target_link_libraries(brush_tests PRIVATE compositor_ui Qt6::Test)
