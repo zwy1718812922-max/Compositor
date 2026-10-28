@@ -1,4 +1,6 @@
-# Windows project format v1–v16
+# Windows project format v1–v17
+
+The independent C++/Qt editor 0.13.0 writes v17 with embedded smart objects and text options. See [v17 format and compatibility](../docs/windows-format-v17.md). The historical WebView2/Electron format below remains v16.
 
 Windows 0.11.0 defaults to v16 binary `.ccompx`, reads legacy JSON `.ccomp` v1–v15, and can explicitly save lossless v15. See [v16 layout, validation, recovery and rollback](../docs/windows-format-v16.md) and its [RFC](../docs/windows-format-v16-rfc.md). See [v15 shape paints and toolbars](../docs/windows-format-v15.md), [v14 editable gradients](../docs/windows-format-v14.md), [v13 curve editing and spacing](../docs/windows-format-v13.md), [v12 editable curves](../docs/windows-format-v12.md), [v11 image corners](../docs/windows-format-v11.md), [v10 local AI beauty](../docs/windows-format-v10.md), [v9 editable filters](../docs/windows-format-v9.md), [v8 rounding/alignment](../docs/windows-format-v8.md), [v7 shapes/artboards/paragraphs](../docs/windows-format-v7.md), [v6 color modes](../docs/windows-format-v6.md), [v5 additions](../docs/windows-format-v5.md) and [v4 additions](../docs/windows-format-v4.md). The native WebView2 and Electron builds use the same renderer, schema validation, and PSD conversion code.
 

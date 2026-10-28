@@ -146,6 +146,7 @@ QImage render(const Snapshot &snapshot, QRect rectangle, double scale,bool proof
             bool styled=false;if(props.value(s("stylesEnabled")).toBool(true)){const auto styles=props.value(s("styles")).toObject();for(auto it=styles.begin();it!=styles.end();++it)styled|=it.value().toObject().value(s("enabled")).toBool();}
             if(layer.type()==s("group")&&props.value(s("blend"))==s("pass-through")&&clipped.empty()&&!styled&&props.value(s("fillOpacity")).toDouble(1)==1){auto after=target.copy();artboardBackground(after,layer);children(after,layer.id());target=mix(target,after,layer);continue;}
             auto image=surface(layer);for(const auto *upper:clipped)if(upper->properties.value(s("visible")).toBool(true)&&upper->properties.value(s("opacity")).toDouble(1)>0){if(upper->type()==s("adjustment"))adjustment(image,*upper);else clipBlend(image,surface(*upper),*upper);}
+            if(layer.type()==s("text")&&props.value(s("textBlendGamma")).toDouble()>0&&props.value(s("blend"))==s("source-over")&&!styled&&clipped.empty()){blendTextGamma(target,image,props.value(s("opacity")).toDouble(1),props.value(s("textBlendGamma")).toDouble(1.45));continue;}
             QPainter painter(&target);painter.setOpacity(props.value(s("opacity")).toDouble(1));painter.setCompositionMode(blendMode(props.value(s("blend")).toString()));painter.drawImage(0,0,image);
         }
     };children(output,{});

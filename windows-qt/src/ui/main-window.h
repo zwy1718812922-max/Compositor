@@ -131,6 +131,7 @@ private:
     void changeTextToolProperty(const QString &key,const QJsonValue &value);
     QHash<QString,QIcon> layerThumbnails_;
     QSet<QString> pendingThumbnails_;
+    bool thumbnailsRefreshing_=false;
     void exportArtboardProject();
     void exportPsd(bool boardOnly=false);
     void importImage();
@@ -142,6 +143,11 @@ private:
     void addLayer(const QString &type);
     void editActive(const QString &label,const std::function<void(Layer &)> &change);
     void editPixels(const QString &command);
+    void editSmartObject();
+    void replaceSmartObjectFile();
+    bool saveSmartObject();
+    struct SmartSession {std::weak_ptr<Document> parent;QString layerId;QByteArray sourceHash;};
+    QHash<QString,SmartSession> smartSessions_;
     void resizeCanvasDialog(bool image=false);
     void editFilterStack(const QString &kind={});
     void subjectDialog(bool selectionOutput=false,QRect region={},bool autoRun=false);

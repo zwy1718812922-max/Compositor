@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.12.9 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.13.0 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -68,6 +68,7 @@ add_library(compositor_core
     src/interop/psd-effects.cpp
     src/interop/psd-adjustments.cpp
     src/interop/psd-store.cpp
+    src/interop/smart-object.cpp
 )
 target_include_directories(compositor_core PUBLIC src)
 target_link_libraries(compositor_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::OpenGL)
@@ -87,6 +88,7 @@ add_library(compositor_ui STATIC
     src/ui/editor-icons.cpp
     src/ui/workspace-compatibility.cpp
     src/ui/main-window.cpp
+    src/ui/smart-object-actions.cpp
     src/ui/curve-operation-dialog.cpp
     src/ui/ai-dialog.cpp
     src/ui/beauty-dialog.cpp

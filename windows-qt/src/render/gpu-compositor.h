@@ -13,8 +13,8 @@ public:
     ~GpuCompositor();
     GpuCompositor(const GpuCompositor &)=delete;
     GpuCompositor &operator=(const GpuCompositor &)=delete;
-    static bool supports(const Snapshot &snapshot);
-    const QOpenGLFramebufferObject &compose(const Snapshot &snapshot,QRect region,double scale=1);
+    static bool supports(const Snapshot &snapshot,double scale=1);
+    const QOpenGLFramebufferObject &compose(const Snapshot &snapshot,QRectF region,double scale=1);
     QImage readback()const;
     void present(QRectF target,QSize viewport,GLuint destinationFramebuffer);
     void clear();

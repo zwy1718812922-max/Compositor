@@ -10,9 +10,12 @@
 #include "platform/ai-installation.h"
 #include "persistence/project-store.h"
 #include "interop/psd-store.h"
+#include "interop/smart-object.h"
+#include <QTemporaryFile>
 #include "interop/psd-binary.h"
 #include "render/canvas-blur.h"
 #include "render/effects.h"
+#include "render/text-layout.h"
 #include "raster/brush-stroke.h"
 #include "domain/layer-commands.h"
 #include "domain/layer-flatten.h"
@@ -264,6 +267,33 @@ private slots:
         auto pool=std::make_shared<PagePool>(1024*1024,4LL*1024*1024);std::vector<std::shared_ptr<Page>> pages;std::vector<QByteArray> hashes;quint32 random=0x589a739d;bool refused=false;
         for(int attempt=0;attempt<8;++attempt){QByteArray bytes(512*512*4,0);for(auto &value:bytes){random^=random<<13;random^=random>>17;random^=random<<5;value=char(random);}const auto hash=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);try{pages.push_back(pool->create(bytes));hashes.push_back(hash);}catch(const std::runtime_error &){refused=true;break;}}
         QVERIFY(refused);QVERIFY(!pages.empty());for(size_t i=0;i<pages.size();++i)QCOMPARE(QCryptographicHash::hash(pool->read(pages[i]),QCryptographicHash::Sha256),hashes[i]);const auto stats=pool->stats();QVERIFY(stats.resident<=1024*1024);QVERIFY(stats.disk<=4LL*1024*1024);pages.clear();pool->trim();QCOMPARE(pool->stats().pages,0);QCOMPARE(pool->stats().disk,qint64(0));
+    }
+    void highResolutionPsdEffectDimensionsAreNotScaledTwice(){
+        using namespace compositor::psd;
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({64,64},pool);
+        const QJsonObject shadow{{s("_classID"),s("DrSh")},{s("enab"),true},{s("blur"),unit(13)},{s("Dstn"),unit(8)},{s("Opct"),unit(40,"#Prc")}};
+        const auto bytes=packBlock([&](Writer &w){w.u32(0);versionDescriptor(w,QJsonObject{{s("_classID"),s("null")},{s("Scl "),unit(416.6666667,"#Prc")},{s("DrSh"),shadow}});});
+        QStringList warnings;bool confirmation=false;importMetadata(scene.layers[0],Blocks{{"lfx2",bytes}},scene.size(),300,warnings,confirmation);
+        const auto effect=scene.layers[0].properties.value(s("styles")).toObject().value(s("dropShadow")).toObject();QCOMPARE(effect.value(s("size")).toDouble(),13.);QCOMPARE(effect.value(s("distance")).toDouble(),8.);
+    }
+    void mappedAttachmentOwnsItsLifetime(){
+        QString path;QByteArray data(4*1024*1024,'A');data.back()='Z';{
+            Layer first;setLayerAttachment(first,QStringLiteral("source"),data);QVERIFY(first.attachmentStorage.contains(QStringLiteral("source")));path=first.attachmentStorage.value(QStringLiteral("source"))->fileName();Layer copy=first;first={};QVERIFY(QFileInfo::exists(path));QCOMPARE(copy.attachments.value(QStringLiteral("source")).front(),'A');QCOMPARE(copy.attachments.value(QStringLiteral("source")).back(),'Z');
+        }QVERIFY(!QFileInfo::exists(path));
+    }
+    void photoshopTextGammaBlend(){
+        QImage target(1,1,QImage::Format_RGBA8888),source(1,1,QImage::Format_RGBA8888);target.fill(QColor(245,225,196));source.fill(QColor(25,59,73,165));blendTextGamma(target,source,1,1.45);const auto actual=target.pixelColor(0,0);QVERIFY(qAbs(actual.red()-131)<=1);QVERIFY(qAbs(actual.green()-132)<=1);QVERIFY(qAbs(actual.blue()-125)<=1);QCOMPARE(actual.alpha(),255);
+        target.fill(Qt::transparent);blendTextGamma(target,source,1,1.45);QCOMPARE(target.pixelColor(0,0).alpha(),165);QVERIFY(qAbs(target.pixelColor(0,0).red()-25)<=1);
+    }
+    void embeddedSmartObjectContentAndNativeRoundtrip(){
+        using namespace compositor::psd;
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({64,64},pool);QImage image(32,32,QImage::Format_RGBA8888);image.fill(QColor(QStringLiteral("#cb7135")));QByteArray png;QBuffer buffer(&png);QVERIFY(buffer.open(QIODevice::WriteOnly));QVERIFY(image.save(&buffer,"PNG"));
+        auto &layer=scene.layers[0];layer.pixels=TiledImage::fromImage(image,pool);layer.properties[s("x")]=4;layer.properties[s("y")]=7;
+        const auto id=QStringLiteral("embedded-example");const QJsonArray points{4,7,36,7,36,39,4,39};const QJsonObject descriptor{{s("_classID"),s("null")},{s("Idnt"),id},{s("Trnf"),points},{s("nonAffineTransform"),points},{s("Sz  "),QJsonObject{{s("_classID"),s("Pnt ")},{s("Wdth"),32},{s("Hght"),32}}}};
+        QStringList warnings;const auto data=packBlock([&](Writer &w){w.bytes("soLD");w.u32(4);versionDescriptor(w,descriptor);});importSmartObject(layer,Blocks{{"SoLd",data}},EmbeddedSources{{id,{s("source.png"),png}}},warnings);QVERIFY(warnings.isEmpty());QCOMPARE(openSmartObject(layer,pool).layers[0].pixels.pixelHash(),layer.pixels.pixelHash());
+        Document document(scene);auto content=openSmartObject(layer,pool);image.fill(QColor(QStringLiteral("#298fab")));content.layers[0].pixels=TiledImage::fromImage(image,pool);QVERIFY(document.edit(QStringLiteral("Edit content"),[&](Snapshot &state){replaceSmartObject(state,layer.id(),content,pool);}));QVERIFY(document.snapshot().layers[0].attachments!=layer.attachments);QVERIFY(document.undo());QCOMPARE(document.snapshot().layers[0].attachments,layer.attachments);QVERIFY(document.redo());
+        QTemporaryDir dir;const auto native=dir.filePath(s("smart.ccompx"));ProjectStore::save(native,document.snapshot());const auto reopened=ProjectStore::load(native,pool);QCOMPARE(reopened.layers[0].attachments,document.snapshot().layers[0].attachments);QCOMPARE(reopened.layers[0].pixels.pixelHash(),document.snapshot().layers[0].pixels.pixelHash());QVERIFY_THROWS_EXCEPTION(std::runtime_error,ProjectStore::save(dir.filePath(s("old.ccomp")),reopened,true));
+        const auto psd=dir.filePath(s("smart.psd"));PsdStore::save(psd,reopened);const auto returned=PsdStore::load(psd,pool);QCOMPARE(returned.snapshot.layers[0].attachments,reopened.layers[0].attachments);QCOMPARE(returned.snapshot.layers[0].pixels.pixelHash(),reopened.layers[0].pixels.pixelHash());QCOMPARE(openSmartObject(returned.snapshot.layers[0],pool).layers[0].pixels.pixelHash(),content.layers[0].pixels.pixelHash());
     }
     void preservedPsdEffectsMatchOriginalAdapter_data(){
         QTest::addColumn<QJsonObject>("entry");QFile file(QStringLiteral(COMPOSITOR_FIXTURES "/psd-effects-oracles.json"));QVERIFY(file.open(QIODevice::ReadOnly));const auto cases=QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("cases")).toArray();QCOMPARE(cases.size(),14);for(const auto &value:cases){const auto entry=value.toObject();QTest::newRow(qPrintable(entry.value(QStringLiteral("name")).toString()))<<entry;}

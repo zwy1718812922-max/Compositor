@@ -3,12 +3,18 @@
 #include <QJsonArray>
 #include <QSet>
 #include <QFileInfo>
+#include <QTemporaryFile>
 #include <cmath>
 #include <stdexcept>
 
 namespace compositor {
 static void require(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
 static QString s(const char *value) { return QString::fromLatin1(value); }
+void setLayerAttachment(Layer &layer,const QString &name,const QByteArray &data){
+    if(layer.attachments.value(name)==data)return;
+    if(data.size()>=4LL*1024*1024){auto file=std::make_unique<QTemporaryFile>();if(file->open()&&file->write(data)==data.size()&&file->flush())if(auto *mapped=file->map(0,data.size())){auto owner=std::shared_ptr<QTemporaryFile>(file.release(),[mapped](QTemporaryFile *owned){owned->unmap(mapped);delete owned;});layer.attachments[name]=QByteArray::fromRawData(reinterpret_cast<const char *>(mapped),data.size());layer.attachmentStorage[name]=std::move(owner);return;}}
+    layer.attachments[name]=QByteArray(data.constData(),data.size());layer.attachmentStorage.remove(name);
+}
 QSize Snapshot::size() const { return {properties.value(s("width")).toInt(), properties.value(s("height")).toInt()}; }
 Layer *Snapshot::find(const QString &id) {
     for (auto &layer : layers) if (layer.id() == id) return &layer;
@@ -23,7 +29,7 @@ static bool number(const QJsonValue &value, double low, double high) {
 }
 void validateMetadata(const QJsonObject &p) {
     const int version = p.value(s("version")).toInt();
-    require(p.value(s("format")) == s("com.compositor.windows") && version >= 1 && version <= 16, "Unsupported project format");
+    require(p.value(s("format")) == s("com.compositor.windows") && version >= 1 && version <= 17, "Unsupported project format");
     const int limit = version == 1 ? 4096 : 16384;
     for (auto key : {"width", "height"}) require(number(p.value(s(key)), 1, limit) && p.value(s(key)).toDouble() == p.value(s(key)).toInt(), "Invalid canvas size");
     if (version >= 2) require(number(p.value(s("resolution")), 1, 9600) && p.value(s("colorSpace")) == s("sRGB"), "Invalid resolution or color space");
@@ -74,7 +80,7 @@ QJsonObject baseLayer(const QString &type, const QString &name) {
 Snapshot blankDocument(QSize size, std::shared_ptr<PagePool> pool) {
     Snapshot result;
     Layer background{baseLayer(s("raster"), QStringLiteral("背景")), TiledImage(size.width(), size.height(), std::move(pool)), {}};
-    result.properties = {{s("format"),s("com.compositor.windows")},{s("version"),16},{s("width"),size.width()},{s("height"),size.height()},
+    result.properties = {{s("format"),s("com.compositor.windows")},{s("version"),17},{s("width"),size.width()},{s("height"),size.height()},
         {s("resolution"),300},{s("colorSpace"),s("sRGB")},{s("colorMode"),s("RGB")},{s("activeId"),background.id()}};
     result.layers.push_back(std::move(background));
     return result;
@@ -95,13 +101,15 @@ void Document::preview(const std::function<void(Snapshot &)> &change) {
     changed_ = current_.properties != previous.properties || current_.layers.size() != previous.layers.size();
     if (!changed_) for (size_t i = 0; i < current_.layers.size(); ++i) {
         const auto &a = current_.layers[i], &b = previous.layers[i];
-        if (a.properties != b.properties || !a.pixels.sameContent(b.pixels) || !a.mask.sameContent(b.mask)) { changed_ = true; break; }
+        if (a.properties != b.properties || !a.pixels.sameContent(b.pixels) || !a.mask.sameContent(b.mask) || a.attachments != b.attachments) { changed_ = true; break; }
     }
 }
 bool Document::commit() {
     require(bool(before_), "Transaction required");
     if (!changed_) { before_.reset(); return false; }
     undo_.push_back(*before_);if(undo_.size()>historyLimit_)undo_.erase(undo_.begin()); redo_.clear(); before_.reset();
+    const auto attachmentBytes=[&]{QSet<const char *> seen;qint64 total=0;const auto count=[&](const Snapshot &state){for(const auto &layer:state.layers)for(const auto &data:layer.attachments)if(!seen.contains(data.constData())){seen.insert(data.constData());total+=data.size();}};count(current_);for(const auto &entry:undo_)count(entry.snapshot);return total;};
+    while(undo_.size()>1&&attachmentBytes()>512LL*1024*1024)undo_.erase(undo_.begin());
     content_ = ++nextContent_; ++revision_; changed_ = false;
     return true;
 }

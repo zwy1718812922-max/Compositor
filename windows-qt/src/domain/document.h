@@ -7,14 +7,18 @@
 #include <QSet>
 #include <functional>
 #include <vector>
+class QTemporaryFile;
 
 namespace compositor {
 struct Layer {
     QJsonObject properties;
     TiledImage pixels, mask;
+    QMap<QString, QByteArray> attachments;
+    QMap<QString, std::shared_ptr<QTemporaryFile>> attachmentStorage;
     QString id() const { return properties.value(QStringLiteral("id")).toString(); }
     QString type() const { return properties.value(QStringLiteral("type")).toString(); }
 };
+void setLayerAttachment(Layer &layer,const QString &name,const QByteArray &data);
 struct Snapshot {
     QJsonObject properties;
     std::vector<Layer> layers;
