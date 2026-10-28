@@ -163,6 +163,9 @@ private:
     QCache<quint64,QImage> zoomTiles_{64*1024*1024};
     void paintZoomPresentation(QPainter &painter);
     void paintSharpCamera(QPainter &painter);
+    struct PendingMove {QPointF start,last;Qt::KeyboardModifiers modifiers;bool released=false;};
+    std::optional<PendingMove> pendingMove_;
+    void replayPendingMove();
     struct CameraTarget {double zoom;QPointF pan;};
     std::optional<CameraTarget> cameraTarget_;
     Scheduler cameraJobs_{nullptr,1};

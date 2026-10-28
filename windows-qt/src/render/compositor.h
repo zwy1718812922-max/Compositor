@@ -16,6 +16,7 @@ QPainterPath shapePath(const QJsonObject &shape);
 QImage renderMask(const Layer &layer,QRect rectangle,double scale=1);
 struct NativeLayerSurface { QImage pixels; QRect rectangle; };
 // The rectangle is relative to the layer position; pixels include mask/effects.
-NativeLayerSurface nativeLayerSurface(const Layer &layer);
+// Large surfaces use a cached density sufficient for the requested display scale.
+NativeLayerSurface nativeLayerSurface(const Layer &layer,double minimumScale=1);
 QImage renderLayerContent(const Layer &layer,QRect rectangle);
 }
