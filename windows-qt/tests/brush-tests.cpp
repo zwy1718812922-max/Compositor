@@ -23,6 +23,26 @@ class BrushTests:public QObject {
     }
     static void capture(QWidget &widget,const QString &name){const auto path=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");if(path.isEmpty())return;QDir().mkpath(path);QVERIFY(widget.grab().save(path+QLatin1Char('/')+name+s(".png")));}
 private slots:
+    void canvasContactStability_data(){
+        QTest::addColumn<double>("zoom");QTest::addColumn<QSize>("size");QTest::addColumn<bool>("eraser");
+        QTest::newRow("small")<<.83<<QSize(1201,803)<<false;
+        QTest::newRow("reduced")<<.37<<QSize(2401,1603)<<false;QTest::newRow("fractional")<<.83<<QSize(2401,1603)<<false;QTest::newRow("enlarged")<<1.37<<QSize(2401,1603)<<false;
+        QTest::newRow("eraser")<<.83<<QSize(2401,1603)<<true;QTest::newRow("large")<<.83<<QSize(6500,4200)<<false;QTest::newRow("large-reduced-eraser")<<.37<<QSize(6500,4200)<<true;
+    }
+    void canvasContactStability(){
+        QFETCH(double,zoom);QFETCH(QSize,size);QFETCH(bool,eraser);auto pool=std::make_shared<PagePool>();auto snapshot=blankDocument(size,pool);
+        QImage pattern(1201,803,QImage::Format_RGBA8888);for(int y=0;y<pattern.height();++y)for(int x=0;x<pattern.width();++x)pattern.setPixelColor(x,y,QColor(30+(x/7%2)*170,40+(y/11%2)*150,70+(x/31%2)*100));snapshot.layers[0].pixels=TiledImage::fromImage(pattern,pool);
+        Scheduler scheduler;auto document=std::make_shared<Document>(snapshot);CanvasView view(document);view.scheduler=&scheduler;view.resize(900,600);view.show();QVERIFY(QTest::qWaitForWindowExposed(&view));view.tool=eraser?s("eraser"):s("brush");view.showTransform=false;view.diameter=18;view.color=Qt::red;
+        view.setZoom(zoom,{273.25,181.75});view.refreshPreview();QTRY_VERIFY_WITH_TIMEOUT(view.effectsReady()&&scheduler.pending()==0,30000);QTest::qWait(350);
+        const QPoint point(300,250);QTest::mouseMove(&view,point);const auto before=view.grab().toImage();const auto origin=view.documentPoint({});const auto ratio=view.devicePixelRatioF();
+        const auto compare=[&](const char *phase){const auto actual=view.grab().toImage();int changed=0;for(int y=qCeil(20*ratio);y<actual.height()-20*ratio;++y)for(int x=qCeil(20*ratio);x<actual.width()-20*ratio;++x){if(QRectF(point-QPoint(50,50),QSize(140,100)).contains(QPointF(x/ratio,y/ratio)))continue;if(before.pixel(x,y)!=actual.pixel(x,y))++changed;}qInfo()<<phase<<"unpainted pixels changed:"<<changed;return changed;};
+        QTest::mousePress(&view,Qt::LeftButton,Qt::NoModifier,point);QCOMPARE(view.documentPoint({}),origin);QCOMPARE(compare("contact"),0);
+        QTRY_VERIFY_WITH_TIMEOUT((view.grab(),view.property("displayedContentVisual").toULongLong()==document->visualRevision()),30000);QCOMPARE(compare("preview"),0);
+        QVERIFY(view.grab().toImage()!=before);QElapsedTimer latency;latency.start();for(int i=1;i<=6;++i){QMouseEvent event(QEvent::MouseMove,QPointF(point+QPoint(i*5,0)),view.mapToGlobal(point+QPoint(i*5,0)),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(&view,&event);QTRY_VERIFY_WITH_TIMEOUT((view.grab(),view.property("displayedContentVisual").toULongLong()==document->visualRevision()),30000);}qInfo()<<"Six visible stroke updates:"<<latency.elapsed()<<"ms";QCOMPARE(compare("drawing"),0);
+        QTest::mouseRelease(&view,Qt::LeftButton,Qt::NoModifier,point+QPoint(30,0));QTRY_VERIFY_WITH_TIMEOUT(view.effectsReady()&&scheduler.pending()==0,30000);QTest::qWait(400);QCOMPARE(compare("settled"),0);QCOMPARE(view.documentPoint({}),origin);QCOMPARE(document->historyPosition(),1);
+        QVERIFY(document->undo());view.refreshPreview();QTRY_VERIFY_WITH_TIMEOUT(view.effectsReady()&&scheduler.pending()==0,30000);QCOMPARE(compare("undo"),0);
+        QTest::mousePress(&view,Qt::LeftButton,Qt::NoModifier,point);QTest::keyClick(&view,Qt::Key_Escape);QTRY_VERIFY_WITH_TIMEOUT(view.effectsReady()&&scheduler.pending()==0,30000);QCOMPARE(compare("cancel"),0);QCOMPARE(document->historyPosition(),0);
+    }
     void brushRestartFixture(){
         const auto path=qEnvironmentVariable("COMPOSITOR_BRUSH_RESTART_PROFILE");if(path.isEmpty())QSKIP("Used by the isolated restart test");MainWindow window(nullptr,path);window.addDocument(blankDocument({600,400},std::make_shared<PagePool>()),false);auto *library=dynamic_cast<BrushLibrary *>(window.findChild<QWidget *>(s("brush-library")));QVERIFY(library);window.canvas()->changeTool(s("brush"));
         if(qEnvironmentVariable("COMPOSITOR_BRUSH_RESTART_PHASE")==s("write")){library->selectBrush(s("pointy_ink"));window.findChild<QDoubleSpinBox *>(s("brush-flow"))->setValue(31);window.findChild<QDoubleSpinBox *>(s("brush-size"))->setValue(73);QCOMPARE(window.canvas()->diameter,73.);QCOMPARE(window.canvas()->brushProfile.flow,.31);}else{QCOMPARE(library->current().id,s("pointy_ink"));QCOMPARE(window.canvas()->diameter,73.);QCOMPARE(window.canvas()->brushProfile.flow,.31);window.addDocument(blankDocument({300,200},std::make_shared<PagePool>()),false);QCOMPARE(window.canvas()->diameter,73.);QCOMPARE(window.canvas()->brushProfile.flow,.31);}
