@@ -14,5 +14,8 @@ bool layerIsRendered(const Snapshot &snapshot,const Layer &layer);
 qint64 renderReservation(const Snapshot &snapshot,QSize tileSize=QSize(512,512),QSize outputSize={});
 QPainterPath shapePath(const QJsonObject &shape);
 QImage renderMask(const Layer &layer,QRect rectangle,double scale=1);
+struct NativeLayerSurface { QImage pixels; QRect rectangle; };
+// The rectangle is relative to the layer position; pixels include mask/effects.
+NativeLayerSurface nativeLayerSurface(const Layer &layer);
 QImage renderLayerContent(const Layer &layer,QRect rectangle);
 }

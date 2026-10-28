@@ -138,6 +138,14 @@ private:
     QString hiddenTransformId_;
     bool transformDismissed_=false;
     void paintCanvas(QPainter &painter,bool content=true,bool overlays=true);
+    struct MoveScene;
+    std::shared_ptr<MoveScene> moveScene_;
+    quint64 moveSceneJob_=0,moveSceneSerial_=0;
+    void prepareMoveScene();
+    void cancelMoveScene(bool discard=true);
+    void finishMoveScene();
+    bool moveSceneValid()const;
+    bool paintMoveScene(QPainter &painter);
     struct FramePreview;
     std::array<std::shared_ptr<FramePreview>,2> framePreviews_;
     QRect visibleDocumentRegion()const;
