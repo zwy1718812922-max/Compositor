@@ -3,6 +3,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMutexLocker>
+#include <QRecursiveMutex>
+#include <QThread>
 #include <QPainter>
 #include <QSaveFile>
 #include <algorithm>
@@ -22,7 +24,9 @@ public:
     qint64 residentLimit,diskLimit,resident=0;
     quint64 serial=0,clock=0;
     std::vector<std::weak_ptr<Page>> pages;
-    QMutex mutex;
+    QRecursiveMutex mutex;
+    QMutex ioMutex;
+    std::list<std::weak_ptr<Page>> lru;
     QMutex retiredMutex;
     Page *retiredHead=nullptr;
     std::atomic<qint64> physicalDisk{0};
@@ -41,8 +45,7 @@ static void collectStorage(PagePoolStorage &storage){
         QMutexLocker guard(&storage.retiredMutex);auto **link=&storage.retiredHead;
         while(*link){auto *page=*link;if(QFile::remove(page->backing)||!QFileInfo::exists(page->backing)){*link=page->retiredNext;storage.physicalDisk.fetch_sub(page->diskBytes);delete page;}else link=&page->retiredNext;}
     }
-    storage.resident=0;std::erase_if(storage.pages,[](const auto &page){return page.expired();});
-    for(const auto &weak:storage.pages)if(const auto page=weak.lock())storage.resident+=page->bytes.size();
+    std::erase_if(storage.pages,[](const auto &page){return page.expired();});
 }
 PagePool::PagePool(qint64 residentLimit,qint64 diskLimit){
     if(residentLimit<1024*1024||diskLimit<1024*1024)fail(QStringLiteral("像素分页预算无效。"));
@@ -54,52 +57,47 @@ PagePool::PagePool(qint64 residentLimit,qint64 diskLimit){
 void PagePool::collect(){
     collectStorage(*storage_);std::erase_if(pages_,[](const auto &page){return page.expired();});
 }
+// ioMutex serializes cold-page admission. Resident reads only take the short
+// metadata lock, never waiting for compression or disk traffic under that lock.
 void PagePool::spill(const std::shared_ptr<Page> &page){
-    if(page->bytes.isEmpty())return;
-    if(page->backing.isEmpty()){
-        const auto encoded=qCompress(page->bytes,1);const auto disk=storage_->physicalDisk.load();
-        if(disk+encoded.size()*2>storage_->diskLimit)throw PageQuotaExceeded();
-        const auto path=storage_->directory.filePath(QString::number(page->id)+QStringLiteral(".page"));QSaveFile file(path);
-        if(!file.open(QIODevice::WriteOnly)||file.write(encoded)!=encoded.size()||!file.commit())fail(QStringLiteral("像素分页写入失败，当前图像保留。"));
-        page->backing=path;page->diskBytes=encoded.size();storage_->physicalDisk.fetch_add(page->diskBytes);
+    QByteArray bytes;QString backing;{QMutexLocker guard(&storage_->mutex);bytes=page->bytes;backing=page->backing;}if(bytes.isEmpty())return;
+    qint64 diskBytes=0;if(backing.isEmpty()){
+        const auto encoded=qCompress(bytes,1);if(storage_->physicalDisk.load()+encoded.size()*2>storage_->diskLimit)throw PageQuotaExceeded();
+        backing=storage_->directory.filePath(QString::number(page->id)+QStringLiteral(".page"));QSaveFile file(backing);
+        if(!file.open(QIODevice::WriteOnly)||file.write(encoded)!=encoded.size()||!file.commit())fail(QStringLiteral("像素分页写入失败，当前图像保留。"));diskBytes=encoded.size();
     }
-    storage_->resident-=page->bytes.size();page->bytes.clear();
+    QMutexLocker guard(&storage_->mutex);if(page->backing.isEmpty()){page->backing=backing;page->diskBytes=diskBytes;storage_->physicalDisk.fetch_add(diskBytes);}storage_->resident-=page->bytes.size();page->bytes.clear();if(page->inLru){storage_->lru.erase(page->lruPosition);page->inLru=false;}
+}
+void PagePool::makeRoom(qint64 bytes,const std::shared_ptr<Page> &exclude){
+    for(;;){std::shared_ptr<Page> oldest;bool retiring=false;{QMutexLocker guard(&storage_->mutex);if(storage_->resident+bytes<=storage_->residentLimit)return;
+        for(auto it=storage_->lru.begin();it!=storage_->lru.end();){auto page=it->lock();if(!page){retiring=true;++it;continue;}if(page!=exclude&&!page->bytes.isEmpty()){oldest=std::move(page);break;}++it;}}
+        if(!oldest&&retiring){QThread::yieldCurrentThread();continue;}if(!oldest)fail(QStringLiteral("像素驻留预算不足。"));spill(oldest);
+    }
 }
 std::shared_ptr<Page> PagePool::create(const QByteArray &bytes){
-    QMutexLocker guard(&storage_->mutex);collect();
-    while(storage_->resident+bytes.size()>storage_->residentLimit){
-        std::shared_ptr<Page> oldest;for(const auto &weak:storage_->pages)if(const auto page=weak.lock();page&&!page->bytes.isEmpty())if(!oldest||page->lastUse<oldest->lastUse)oldest=page;
-        if(!oldest)fail(QStringLiteral("像素驻留预算不足。"));spill(oldest);
-    }
-    auto page=std::shared_ptr<Page>(new Page,[](Page *page){
+    QMutexLocker admission(&storage_->ioMutex);makeRoom(bytes.size());
+    auto *raw=new Page;raw->storage=storage_;auto page=std::shared_ptr<Page>(raw,[](Page *page){
         auto storage=page->storage;
+        {QMutexLocker guard(&storage->mutex);storage->resident-=page->bytes.size();if(page->inLru)storage->lru.erase(page->lruPosition);page->inLru=false;}
         if(!page->backing.isEmpty()){
             if(!QFile::remove(page->backing)&&QFileInfo::exists(page->backing)){
-                // Keep the exact owned path charged until deletion succeeds.
-                // The intrusive queue allocates nothing in the deleter and has
-                // no strong reference back to its owning storage.
                 page->bytes.clear();page->storage.reset();QMutexLocker guard(&storage->retiredMutex);page->retiredNext=storage->retiredHead;storage->retiredHead=page;return;
             }
             storage->physicalDisk.fetch_sub(page->diskBytes);
         }
         delete page;
     });
-    page->storage=storage_;page->ownerId=identity_;page->id=++storage_->serial;page->lastUse=++storage_->clock;page->bytes=bytes;storage_->resident+=bytes.size();storage_->pages.push_back(page);pages_.push_back(page);return page;
+    QMutexLocker guard(&storage_->mutex);page->storage=storage_;page->ownerId=identity_;page->id=++storage_->serial;page->lastUse=++storage_->clock;page->bytes=bytes;storage_->resident+=bytes.size();storage_->pages.push_back(page);pages_.push_back(page);storage_->lru.push_back(page);page->lruPosition=std::prev(storage_->lru.end());page->inLru=true;
+    if(storage_->serial%256==0)collect();return page;
 }
 QByteArray PagePool::read(const std::shared_ptr<Page> &page){
     if(!page||page->storage!=storage_)fail(QStringLiteral("像素分页不属于当前资源存储。"));
-    QMutexLocker guard(&storage_->mutex);page->lastUse=++storage_->clock;if(!page->bytes.isEmpty())return page->bytes;
-    QFile file(page->backing);if(!file.open(QIODevice::ReadOnly))fail(QStringLiteral("无法读取像素分页。"));const auto bytes=qUncompress(file.readAll());
-    if(bytes.size()!=TiledImage::TileSize*TiledImage::TileSize*4)fail(QStringLiteral("像素分页损坏。"));collect();
-    while(storage_->resident+bytes.size()>storage_->residentLimit){
-        std::shared_ptr<Page> oldest;for(const auto &weak:storage_->pages)if(const auto candidate=weak.lock();candidate&&candidate!=page&&!candidate->bytes.isEmpty())if(!oldest||candidate->lastUse<oldest->lastUse)oldest=candidate;
-        if(!oldest)fail(QStringLiteral("像素分页读取超过驻留预算。"));
-        try{spill(oldest);}catch(const PageQuotaExceeded &){
-            // Preserve read access at quota without retaining the decoded page.
-            return bytes;
-        }
-    }
-    page->bytes=bytes;storage_->resident+=bytes.size();return page->bytes;
+    const auto resident=[&](){QMutexLocker guard(&storage_->mutex);page->lastUse=++storage_->clock;if(page->inLru)storage_->lru.splice(storage_->lru.end(),storage_->lru,page->lruPosition);return page->bytes;};
+    auto bytes=resident();if(!bytes.isEmpty())return bytes;QMutexLocker admission(&storage_->ioMutex);bytes=resident();if(!bytes.isEmpty())return bytes;
+    QString backing;{QMutexLocker guard(&storage_->mutex);backing=page->backing;}QFile file(backing);if(!file.open(QIODevice::ReadOnly))fail(QStringLiteral("无法读取像素分页。"));bytes=qUncompress(file.readAll());
+    if(bytes.size()!=TiledImage::TileSize*TiledImage::TileSize*4)fail(QStringLiteral("像素分页损坏。"));
+    try{makeRoom(bytes.size(),page);}catch(const PageQuotaExceeded &){return bytes;}
+    QMutexLocker guard(&storage_->mutex);page->bytes=bytes;storage_->resident+=bytes.size();storage_->lru.push_back(page);page->lruPosition=std::prev(storage_->lru.end());page->inLru=true;return bytes;
 }
 QRect PagePool::alphaBounds(const std::shared_ptr<Page> &page){
     if(!page||page->storage!=storage_)fail(QStringLiteral("像素分页不属于当前资源存储。"));
@@ -107,7 +105,7 @@ QRect PagePool::alphaBounds(const std::shared_ptr<Page> &page){
     const auto bytes=read(page);QRect bounds;int left=512,top=512,right=-1,bottom=-1;for(int y=0;y<512;++y)for(int x=0;x<512;++x)if(uchar(bytes[(y*512+x)*4+3])){left=std::min(left,x);top=std::min(top,y);right=std::max(right,x);bottom=std::max(bottom,y);}if(right>=left)bounds=QRect(QPoint(left,top),QPoint(right,bottom));QMutexLocker guard(&storage_->mutex);page->alphaBounds=bounds;page->boundsComputed=true;return bounds;
 }
 void PagePool::trim(){
-    QMutexLocker guard(&storage_->mutex);collect();for(const auto &weak:pages_)if(const auto page=weak.lock())spill(page);
+    QMutexLocker admission(&storage_->ioMutex);std::vector<std::shared_ptr<Page>> pages;{QMutexLocker guard(&storage_->mutex);collect();for(const auto &weak:pages_)if(auto page=weak.lock())pages.push_back(std::move(page));}for(const auto &page:pages)spill(page);
 }
 PagePool::Stats PagePool::stats(){
     QMutexLocker guard(&storage_->mutex);collect();Stats result{0,0,int(pages_.size())};for(const auto &weak:pages_)if(const auto page=weak.lock()){result.resident+=page->bytes.size();result.disk+=page->diskBytes;}
@@ -165,7 +163,7 @@ void TiledImage::replaceRegion(QPoint origin, const QImage &input,const std::fun
             if (std::all_of(bytes.cbegin(),bytes.cend(),[](char value) { return value == 0; })) { next.remove(index); continue; }
             next[index] = pool_->create(bytes);
         }
-    check();pages_ = std::move(next);
+    check();if(next!=pages_){identity_=std::make_shared<Identity>();pages_=std::move(next);}
 }
 QColor TiledImage::pixel(int x, int y) const {
     if (x < 0 || y < 0 || x >= width_ || y >= height_) return Qt::transparent;
@@ -216,9 +214,10 @@ QByteArray TiledImage::pixelHash() const {
     }
     return hash.result();
 }
-QByteArray TiledImage::contentIdentity()const{QCryptographicHash hash(QCryptographicHash::Sha256);const auto add=[&](quint64 n){char b[8];qToLittleEndian(n,b);hash.addData(QByteArrayView(b,8));};add(pool_?pool_->identity():0);add(width_);add(height_);auto keys=pages_.keys();std::sort(keys.begin(),keys.end());for(const auto key:keys){add(key);add(pages_[key]->id);}return hash.result();}
+QByteArray TiledImage::contentIdentity()const{QMutexLocker lock(&identity_->mutex);if(!identity_->value.isEmpty())return identity_->value;QCryptographicHash hash(QCryptographicHash::Sha256);const auto add=[&](quint64 n){char b[8];qToLittleEndian(n,b);hash.addData(QByteArrayView(b,8));};add(pool_?pool_->identity():0);add(width_);add(height_);auto keys=pages_.keys();std::sort(keys.begin(),keys.end());for(const auto key:keys){add(key);add(pages_[key]->id);}identity_->value=hash.result();return identity_->value;}
 QRect TiledImage::contentBounds(bool sparse)const{QRect result;for(auto it=pages_.cbegin();it!=pages_.cend();++it){const QPoint origin((it.key()%columns_)*TileSize,(it.key()/columns_)*TileSize);const auto part=(sparse?QRect(0,0,TileSize,TileSize):pool_->alphaBounds(it.value())).translated(origin).intersected(QRect({},size()));if(!part.isEmpty())result=result.united(part);}return result;}
 bool TiledImage::sameContent(const TiledImage &other) const {
+    if(identity_==other.identity_&&size()==other.size())return true;
     if (size() != other.size() || pages_.size() != other.pages_.size()) return false;
     for (auto it = pages_.cbegin(); it != pages_.cend(); ++it) if (it.value() != other.pages_.value(it.key())) return false;
     return true;

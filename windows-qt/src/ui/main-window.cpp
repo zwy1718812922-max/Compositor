@@ -7,6 +7,7 @@
 #include "render/cancellation.h"
 #include "color-picker.h"
 #include "main-window.h"
+#include <QTreeWidgetItemIterator>
 #include "persistence/project-store.h"
 #include "render/compositor.h"
 #include "interop/png-stream.h"
@@ -88,7 +89,7 @@ MainWindow::~MainWindow(){
     for(auto *root:panelContentRoots()){QObject::disconnect(root,nullptr,this,nullptr);for(auto *child:root->findChildren<QObject *>())QObject::disconnect(child,nullptr,this,nullptr);}
     for(auto *child:findChildren<QObject *>())QObject::disconnect(child,nullptr,this,nullptr);
     recoveryTimer_.stop();jobs_.changed={};jobs_.completionError={};automationPipe_.reset();jobs_.cancelOwner(s("workspace"));
-    if(inspector_){inspector_->changed={};inspector_->error={};inspector_->coordinatesShifted={};inspector_->foreground={};inspector_->resetDefaults={};delete inspector_;inspector_=nullptr;}
+    if(inspector_){inspector_->changed={};inspector_->scrubChanged={};inspector_->error={};inspector_->coordinatesShifted={};inspector_->foreground={};inspector_->resetDefaults={};delete inspector_;inspector_=nullptr;}
     if(maskInspector_){maskInspector_->changed={};maskInspector_->error={};delete maskInspector_;maskInspector_=nullptr;}
     if(tabs_){QObject::disconnect(tabs_,nullptr,this,nullptr);for(int i=0;i<tabs_->count();++i)if(auto *view=dynamic_cast<CanvasView *>(tabs_->widget(i))){view->changed={};view->viewportChanged={};view->colorChosen={};view->scheduler=nullptr;closingDocuments_.insert(view->document()->id());jobs_.cancelOwner(view->document()->id());}if(centralWidget()==tabs_)takeCentralWidget();delete tabs_;tabs_=nullptr;}
 }
@@ -206,7 +207,7 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     connect(layers_,&QTreeWidget::itemSelectionChanged,this,[this]{if(refreshing_||!canvas()||!layers_->currentItem())return;QSet<QString> selection;for(const auto *item:layers_->selectedItems())selection.insert(item->data(0,Qt::UserRole).toString());canvas()->document()->selectLayers(selection,layers_->currentItem()->data(0,Qt::UserRole).toString());canvas()->setMaskTarget(false,false);refreshWorkspacePanels();inspector_->setDocument(canvas()->document());canvas()->update();});
     connect(layers_,&QTreeWidget::itemChanged,this,[this](QTreeWidgetItem *item) { if (refreshing_ || !canvas()) return; run([&] { const auto id = item->data(0,Qt::UserRole).toString(); const auto name = item->text(0); const bool visible = item->checkState(0) == Qt::Checked; canvas()->document()->edit(QStringLiteral("图层属性"),[&](Snapshot &snapshot) { if (auto *layer = snapshot.find(id)) { layer->properties[s("name")] = name; layer->properties[s("visible")] = visible; } }); }); });
     auto *properties=new QDockWidget(QStringLiteral("属性"),this);properties->setObjectName(s("properties-dock"));inspector_=new LayerInspector;inspector_->setProperty("settingsPath",settings_->fileName());
-    inspector_->foreground=[this]{return canvas()?canvas()->color:QColor(Qt::black);};inspector_->changed=[this]{refresh();};inspector_->coordinatesShifted=[this](QPointF delta){if(canvas())canvas()->shiftDocumentCoordinates(delta);};inspector_->error=[this](const QString &message){statusBar()->showMessage(message,15000);};properties->setWidget(inspector_);addDockWidget(Qt::RightDockWidgetArea,properties);splitDockWidget(properties,dock,Qt::Vertical);
+    inspector_->scrubChanged=[this](bool active,const QString &path){if(canvas())canvas()->setPropertyInteraction(active,path);};inspector_->foreground=[this]{return canvas()?canvas()->color:QColor(Qt::black);};inspector_->changed=[this]{if(canvas()&&canvas()->document()->inTransaction()){canvas()->refreshPreview();return;}refresh();};inspector_->coordinatesShifted=[this](QPointF delta){if(canvas())canvas()->shiftDocumentCoordinates(delta);};inspector_->error=[this](const QString &message){statusBar()->showMessage(message,15000);};properties->setWidget(inspector_);addDockWidget(Qt::RightDockWidgetArea,properties);splitDockWidget(properties,dock,Qt::Vertical);
     setStyleSheet(s("QMainWindow,QWidget {background:#23252a;color:#e4e6ed;} QMenuBar,QToolBar,QDockWidget::title{background:#2c2f35;} QMenu{background:#2c2f35;} QMenu::item:selected{background:#43557a;} QTreeWidget,QDoubleSpinBox,QPlainTextEdit{background:#1e2025;border:1px solid #3c4049;} QTabBar::tab{padding:8px 20px;background:#2c2f35;} QTabBar::tab:selected{background:#3b4352;} QToolButton{padding:8px;} QToolButton:hover{background:#43557a;} QStatusBar{border-top:1px solid #3c4049;}"));
     setupShapeOptions();setupColorSampling();setupWorkspacePanels();inspector_->resetDefaults=[this]{resetLayerDefaults();};
     auto *helpMenu=menuBar()->addMenu(QStringLiteral("帮助"));helpMenu->addAction(action(s("help"),QStringLiteral("使用说明与快捷键…"),QKeySequence::HelpContents,[this]{showHelp();}));
@@ -217,7 +218,7 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
 
     const auto geometry=settings_->value(s("geometry")).toByteArray();if(geometry.size()<=65536&&!geometry.isEmpty())restoreGeometry(geometry);
     refresh();setHomeVisible(true);
-    jobs_.changed=[this]{refresh();};
+    jobs_.changed=[this]{setProperty("backgroundJobs",jobs_.pending());};
     jobs_.completionError=[this](const QString &message){statusBar()->showMessage(message,15000);};
     QTimer::singleShot(0,this,[this]{offerRecovery();});
     AutomationService::Adapter adapter;
@@ -237,7 +238,7 @@ void MainWindow::addDocument(Snapshot snapshot, bool dirty, const QString &path,
 }
 void MainWindow::refresh() {
     if(auto *view=canvas();view&&view->interacting()){view->update();return;}
-    if (refreshing_) return; refreshing_ = true;rememberLayerDefaults();refreshCurveAppearance();refreshShapeOptions();refreshColorSampling();refreshWorkspacePanels();layers_->clear();
+    if (refreshing_) return; refreshing_ = true;rememberLayerDefaults();refreshCurveAppearance();refreshShapeOptions();refreshColorSampling();refreshWorkspacePanels();
     for (int i=0;i<tabs_->count();++i) { auto *view = dynamic_cast<CanvasView *>(tabs_->widget(i)); if (!view) continue; const auto document = view->document(); const auto name = document->displayName(); tabs_->setTabText(i,name+(document->dirty()?s(" *"):QString())); }
     if (auto *view = canvas()) {
         if(view->tool==s("penControl")||view->tool==s("penInterpolate")){settings_->setValue(s("curve/tool"),view->preferredPenTool);for(int i=0;i<tabs_->count();++i)if(auto *other=dynamic_cast<CanvasView *>(tabs_->widget(i)))other->preferredPenTool=view->preferredPenTool;}
@@ -253,15 +254,20 @@ void MainWindow::refresh() {
         for(const auto &[name,value]:std::vector<std::pair<QString,int>>{{s("selection-tolerance"),view->selectionTolerance},{s("selection-size"),view->selectionDiameter}})if(auto *spin=findChild<QSpinBox *>(name)){QSignalBlocker block(spin);spin->setValue(value);}
         for(const auto &[name,value]:std::vector<std::pair<QString,bool>>{{s("selection-contiguous"),view->selectionContiguous},{s("selection-all-layers"),view->selectionAllLayers}})if(auto *box=findChild<QCheckBox *>(name)){QSignalBlocker block(box);box->setChecked(value);}
         for(const auto &option:std::vector<std::pair<QString,double>>{{s("brush-size"),view->diameter},{s("brush-hardness"),view->hardness*100},{s("brush-opacity"),view->opacity*100}})if(auto *spin=findChild<QDoubleSpinBox *>(option.first);spin&&!spin->hasFocus()){QSignalBlocker block(spin);spin->setValue(option.second);}if(auto *slider=findChild<QSlider *>(s("preset-size"))){QSignalBlocker block(slider);slider->setValue(qRound(view->diameter));}
-        const auto &snapshot = view->document()->snapshot(); QHash<QString,QTreeWidgetItem *> items;
-        for (auto it = snapshot.layers.rbegin(); it != snapshot.layers.rend(); ++it) { auto *item = new QTreeWidgetItem; item->setText(0,it->properties.value(s("name")).toString()); item->setData(0,Qt::UserRole,it->id()); item->setFlags(item->flags()|Qt::ItemIsEditable|Qt::ItemIsUserCheckable); item->setCheckState(0,it->properties.value(s("visible")).toBool(true)?Qt::Checked:Qt::Unchecked); items[it->id()] = item; }
-        for (auto it = snapshot.layers.rbegin(); it != snapshot.layers.rend(); ++it) { auto *item = items[it->id()]; const auto parent = it->properties.value(s("parentId")).toString(); if (items.contains(parent)) items[parent]->addChild(item); else layers_->addTopLevelItem(item); }
-        for(const auto &layer:snapshot.layers)if(layer.type()==s("group"))items[layer.id()]->setExpanded(!layer.properties.value(s("collapsed")).toBool());if(items.contains(snapshot.activeId()))layers_->setCurrentItem(items[snapshot.activeId()],0,QItemSelectionModel::NoUpdate);auto selection=snapshot.selectedLayers;if(!selection.contains(snapshot.activeId()))selection={snapshot.activeId()};for(const auto &id:selection)if(items.contains(id))items[id]->setSelected(true);
+        const auto &snapshot = view->document()->snapshot();QHash<QString,QTreeWidgetItem *> items;QJsonArray structure;
+        for(const auto &layer:snapshot.layers)structure.append(QJsonArray{layer.id(),layer.properties.value(s("parentId"))});const auto signature=QJsonDocument(structure).toJson(QJsonDocument::Compact);
+        const bool rebuild=layers_->property("documentOwner").toString()!=view->document()->id()||layers_->property("structure").toByteArray()!=signature;
+        const QSignalBlocker layerSignals(layers_);
+        if(rebuild){layers_->clear();for(auto it=snapshot.layers.rbegin();it!=snapshot.layers.rend();++it){auto *item=new QTreeWidgetItem;item->setData(0,Qt::UserRole,it->id());item->setFlags(item->flags()|Qt::ItemIsEditable|Qt::ItemIsUserCheckable);items[it->id()]=item;}for(auto it=snapshot.layers.rbegin();it!=snapshot.layers.rend();++it){auto *item=items[it->id()];const auto parent=it->properties.value(s("parentId")).toString();if(items.contains(parent))items[parent]->addChild(item);else layers_->addTopLevelItem(item);}layers_->setProperty("documentOwner",view->document()->id());layers_->setProperty("structure",signature);setProperty("layerTreeBuilds",property("layerTreeBuilds").toInt()+1);}
+        else for(QTreeWidgetItemIterator it(layers_);*it;++it)items[(*it)->data(0,Qt::UserRole).toString()]=*it;
+        auto selection=snapshot.selectedLayers;if(!selection.contains(snapshot.activeId()))selection={snapshot.activeId()};
+        for(const auto &layer:snapshot.layers){auto *item=items.value(layer.id());if(!item)continue;const auto name=layer.properties.value(s("name")).toString();if(item->text(0)!=name)item->setText(0,name);const auto checked=layer.properties.value(s("visible")).toBool(true)?Qt::Checked:Qt::Unchecked;if(item->checkState(0)!=checked)item->setCheckState(0,checked);if(layer.type()==s("group"))item->setExpanded(!layer.properties.value(s("collapsed")).toBool());if(item->isSelected()!=selection.contains(layer.id()))item->setSelected(selection.contains(layer.id()));}
+        if(items.contains(snapshot.activeId())&&layers_->currentItem()!=items[snapshot.activeId()])layers_->setCurrentItem(items[snapshot.activeId()],0,QItemSelectionModel::NoUpdate);
         inspector_->setDocument(view->document());view->setProperty("imageCornersLinked",inspector_->widget()?inspector_->widget()->property("imageCornersLinked"):QVariant());
         const auto ruler=rulerSettings(snapshot);for(const auto &[command,key]:std::vector<std::pair<QString,QString>>{{s("toggleRulers"),s("visible")},{s("toggleGuides"),s("guidesVisible")},{s("lockGuides"),s("locked")}})findChild<QAction *>(command)->setChecked(ruler.value(key).toBool());
         documentStatus_->setText(QStringLiteral("%1 × %2 px   %3%   %4 dpi   %5   %6").arg(snapshot.size().width()).arg(snapshot.size().height()).arg(qRound(view->zoom()*100)).arg(snapshot.properties.value(s("resolution")).toDouble(300)).arg(snapshot.properties.value(s("colorMode")).toString(s("RGB"))).arg(view->maskTarget?QStringLiteral("绘制蒙版"):QStringLiteral("绘制图层")));view->refreshPreview();
     }
-    if(!canvas()){inspector_->setDocument({});documentStatus_->clear();for(const auto &name:{s("artboard-options"),s("gradient-options"),s("curve-options"),s("selection-options")})if(auto *bar=findChild<QToolBar *>(name))bar->hide();}
+    if(!canvas()){layers_->clear();layers_->setProperty("documentOwner",QVariant());inspector_->setDocument({});documentStatus_->clear();for(const auto &name:{s("artboard-options"),s("gradient-options"),s("curve-options"),s("selection-options")})if(auto *bar=findChild<QToolBar *>(name))bar->hide();}
     refreshFamiliarWorkspace();refreshToolProperties();
     if(homeVisible_){for(auto *bar:findChildren<QToolBar *>())bar->hide();menuBar()->hide();statusBar()->hide();}
     refreshing_ = false;
@@ -411,7 +417,7 @@ void MainWindow::checkpoint(){
     for(int i=0;i<tabs_->count();++i){auto *view=dynamic_cast<CanvasView *>(tabs_->widget(i));if(!view)continue;auto document=view->document();const auto owner=document->id();
         if(!document->dirty()||document->inTransaction()||checkpointPending_.contains(owner)||checkpointRevision_.value(owner,quint64(-1))==document->revision())continue;
         const auto snapshot=document->snapshot();const auto revision=document->revision(),epoch=recovery_->epoch(owner);auto recovery=recovery_;checkpointPending_.insert(owner);
-        try{jobs_.submit(owner,QStringLiteral("自动恢复检查点"),8LL*1024*1024,[owner,snapshot,epoch,recovery](const Scheduler::Cancellation &cancel)->QVariant{recovery->checkpoint(owner,snapshot,epoch,[cancel]{return cancel->load();});return true;},[this,owner,revision](const Scheduler::Result &result){checkpointPending_.remove(owner);if(result.error.isEmpty()&&result.value.toBool()){checkpointRevision_[owner]=revision;if(recoveredSources_.contains(owner))recovery_->releaseRecovered(recoveredSources_.take(owner),true);}else if(!result.cancelled)statusBar()->showMessage(QStringLiteral("自动恢复未完成：")+result.error,15000);});}
+        try{jobs_.submit(owner,QStringLiteral("自动恢复检查点"),8LL*1024*1024,[owner,snapshot,epoch,recovery](const Scheduler::Cancellation &cancel)->QVariant{recovery->checkpoint(owner,snapshot,epoch,[cancel]{return cancel->load();});return true;},[this,owner,revision](const Scheduler::Result &result){checkpointPending_.remove(owner);if(result.error.isEmpty()&&result.value.toBool()){checkpointRevision_[owner]=revision;if(recoveredSources_.contains(owner))recovery_->releaseRecovered(recoveredSources_.take(owner),true);}else if(!result.cancelled)statusBar()->showMessage(QStringLiteral("自动恢复未完成：")+result.error,15000);},Scheduler::Priority::Background);}
         catch(const std::exception &error){checkpointPending_.remove(owner);statusBar()->showMessage(QString::fromUtf8(error.what()),15000);}
     }
 }

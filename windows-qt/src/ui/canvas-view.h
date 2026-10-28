@@ -107,9 +107,10 @@ public:
     void setZoom(double scale,QPointF anchor);
     QString renderBackend() const;
     bool effectsReady()const;
-    bool interacting()const{return dragging_||panning_||interactionSettleTimer_.isActive()||cameraJob_||cameraTarget_.has_value();}
+    bool interacting()const{return document_->inTransaction()||dragging_||panning_||interactionSettleTimer_.isActive()||cameraJob_||cameraTarget_.has_value();}
     bool transformControlsVisible()const;
     void refreshPreview();
+    void setPropertyInteraction(bool active,const QString &path);
     QRect effectsCachedRegion()const{return effectsRegion_;}
     QImage contentPreview(QRect rectangle,double scale=1);
     QPointF documentPoint(QPointF screen) const;
@@ -140,6 +141,7 @@ private:
     void paintCanvas(QPainter &painter,bool content=true,bool overlays=true);
     struct MoveScene;
     std::shared_ptr<MoveScene> moveScene_;
+    bool propertyInteraction_=false;
     quint64 moveSceneJob_=0,moveSceneSerial_=0;
     void prepareMoveScene();
     void cancelMoveScene(bool discard=true);
@@ -180,6 +182,9 @@ private:
     QRect sharpCameraRectangle_;
     double sharpCameraScale_=0;
     std::optional<quint64> sharpCameraVisual_;
+    struct SourceHistory {QByteArray key;Snapshot snapshot;TiledImage pixels;};
+    std::vector<SourceHistory> sourceHistory_;
+    std::optional<Snapshot> effectsSnapshot_;
     TiledImage effectsCache_;
     QRect effectsRegion_,effectsRequestedRegion_;
     std::optional<quint64> effectsVisual_,effectsRequested_;

@@ -10,6 +10,8 @@
 #include "effects.h"
 #include <QCache>
 #include <QMutexLocker>
+#include <QThread>
+#include <QScopeGuard>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QFont>
@@ -133,6 +135,8 @@ NativeLayerSurface nativeLayerSurface(const Layer &layer,double minimumScale){
     QByteArray bytes=QJsonDocument(properties).toJson(QJsonDocument::Compact)+local.pixels.contentIdentity()+local.mask.contentIdentity()+QByteArray::number(density,'g',17);
     for(auto it=layer.attachments.cbegin();it!=layer.attachments.cend();++it)if(it.key().startsWith(s("pattern/")))bytes+=QCryptographicHash::hash(it.value(),QCryptographicHash::Sha256);
     static QMutex mutex;static QCache<QByteArray,QImage> nativeSurfaces(256*1024*1024),displaySurfaces(64*1024*1024);auto &surfaces=density==1?nativeSurfaces:displaySurfaces;const auto key=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);QImage ink;{QMutexLocker lock(&mutex);if(auto *cached=surfaces.object(key))ink=*cached;}
+    static QHash<QByteArray,std::weak_ptr<QMutex>> pending;std::shared_ptr<QMutex> gate;if(ink.isNull()){{QMutexLocker lock(&mutex);gate=pending.value(key).lock();if(!gate){gate=std::make_shared<QMutex>();if(pending.size()>128)for(auto it=pending.begin();it!=pending.end();)if(it.value().expired())it=pending.erase(it);else ++it;pending[key]=gate;}}while(!gate->tryLock(10))checkRenderCancellation();}
+    const auto release=qScopeGuard([&]{if(gate)gate->unlock();});if(ink.isNull()){checkRenderCancellation();QMutexLocker lock(&mutex);if(auto *cached=surfaces.object(key))ink=*cached;}
     if(ink.isNull()){ink=QImage(projected,QImage::Format_ARGB32_Premultiplied);ink.fill(Qt::transparent);{QPainter painter(&ink);painter.setRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.scale(density,density);painter.translate(-bounds.x(),-bounds.y());drawLayer(painter,local,bounds);}if(!local.mask.isNull()&&mask.value(s("enabled")).toBool(true)){const auto alpha=renderMask(local,bounds,density);QPainter painter(&ink);painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);painter.drawImage(0,0,alpha);}ink=applyEffects(ink,local.properties,density,QPointF(bounds.topLeft())*density,local.attachments);QMutexLocker lock(&mutex);surfaces.insert(key,new QImage(ink),int(ink.sizeInBytes()));}
     return {ink,bounds};
 }

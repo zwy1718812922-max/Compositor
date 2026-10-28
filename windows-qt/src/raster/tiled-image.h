@@ -8,6 +8,7 @@
 #include <memory>
 #include <functional>
 #include <vector>
+#include <list>
 
 namespace compositor {
 class PagePoolStorage;
@@ -22,6 +23,8 @@ struct Page {
     std::shared_ptr<PagePoolStorage> storage;
     quint64 ownerId=0;
     Page *retiredNext=nullptr;
+    std::list<std::weak_ptr<Page>>::iterator lruPosition;
+    bool inLru=false;
 };
 
 class PagePool {
@@ -39,6 +42,7 @@ public:
 private:
     void collect();
     void spill(const std::shared_ptr<Page> &page);
+    void makeRoom(qint64 bytes,const std::shared_ptr<Page> &exclude={});
     std::shared_ptr<PagePoolStorage> storage_;
     std::vector<std::weak_ptr<Page>> pages_;
     quint64 identity_=0;
@@ -70,6 +74,8 @@ private:
     int key(int x, int y) const { return y * columns_ + x; }
     int width_ = 0, height_ = 0, columns_ = 0;
     std::shared_ptr<PagePool> pool_;
+    struct Identity {QMutex mutex;QByteArray value;};
+    std::shared_ptr<Identity> identity_=std::make_shared<Identity>();
     QHash<int, std::shared_ptr<Page>> pages_;
 };
 }

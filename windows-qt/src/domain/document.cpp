@@ -96,6 +96,8 @@ void Document::preview(const std::function<void(Snapshot &)> &change) {
     require(bool(before_), "Transaction required");
     auto candidate = current_;
     change(candidate);
+    const auto equal=[](const Snapshot &a,const Snapshot &b){if(a.properties!=b.properties||a.layers.size()!=b.layers.size()||a.colorProfile!=b.colorProfile)return false;for(size_t i=0;i<a.layers.size();++i){const auto &x=a.layers[i],&y=b.layers[i];if(x.properties!=y.properties||!x.pixels.sameContent(y.pixels)||!x.mask.sameContent(y.mask)||x.attachments!=y.attachments)return false;}return true;};
+    if(equal(candidate,current_))return;
     current_ = std::move(candidate);++visualRevision_;
     const auto &previous = before_->snapshot;
     changed_ = current_.properties != previous.properties || current_.layers.size() != previous.layers.size();

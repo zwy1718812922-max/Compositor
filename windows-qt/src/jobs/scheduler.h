@@ -1,5 +1,6 @@
 #pragma once
 #include <QFuture>
+#include <QThreadPool>
 #include <QFutureWatcher>
 #include <QObject>
 #include <QString>
@@ -19,7 +20,8 @@ public:
     using Completion = std::function<void(const Result &)>;
     explicit Scheduler(QObject *parent = nullptr,int concurrency = 2,qint64 budget = 512LL*1024*1024);
     ~Scheduler() override;
-    quint64 submit(const QString &owner,const QString &label,qint64 reservation,Work work,Completion completion);
+    enum class Priority {Background=-1,Normal=0,Interactive=1};
+    quint64 submit(const QString &owner,const QString &label,qint64 reservation,Work work,Completion completion,Priority priority=Priority::Normal);
     void cancel(quint64 id);
     void cancelOwner(const QString &owner);
     int pending() const { return int(queue_.size()+active_.size()); }
@@ -27,8 +29,9 @@ public:
     std::function<void()> changed;
     std::function<void(const QString &)> completionError;
 private:
-    struct Job { quint64 id; QString owner,label; qint64 reservation; Work work; Completion completion; Cancellation cancel; };
+    struct Job { quint64 id; QString owner,label; qint64 reservation; Work work; Completion completion; Cancellation cancel;Priority priority; };
     struct Active { std::shared_ptr<Job> job; QFutureWatcher<Result> *watcher; };
+    QThreadPool pool_;
     std::deque<std::shared_ptr<Job>> queue_;
     std::map<quint64,Active> active_;
     quint64 serial_ = 0;

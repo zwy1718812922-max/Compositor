@@ -5,6 +5,11 @@
 #include "filtered-raster.h"
 #include <QJsonArray>
 #include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QCryptographicHash>
+#include <QCache>
+#include <QMutexLocker>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QPainterPath>
 #include <algorithm>
@@ -12,6 +17,7 @@
 
 namespace compositor {
 static QString s(const char *value){return QString::fromLatin1(value);}
+static thread_local bool presentationCacheActive=false;
 static bool hasEffects(const Layer &layer){return effectsEnabled(layer.properties);}
 bool layerIsRendered(const Snapshot &snapshot,const Layer &layer){
     const Layer *current=&layer;QSet<QString> seen;
@@ -43,8 +49,33 @@ static QRect surfaceBounds(const Snapshot &snapshot,const Layer &layer){
     const double pad=effectPadding(properties)+filters*scale+maskPad+text;
     return layerTransform(properties).mapRect(local.adjusted(-stroke,-stroke,stroke,stroke)).adjusted(-pad,-pad,pad,pad).toAlignedRect();
 }
-TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled,SourcePresentationStats *stats){
-    const RenderCancellationScope scope(cancelled);checkRenderCancellation();SourcePresentationStats measured;bool reusable=snapshot.properties.value(s("colorMode")).toString(s("RGB"))==s("RGB");qint64 bytes=0;
+QByteArray presentationIdentity(const Snapshot &snapshot){
+    auto properties=snapshot.properties;properties.remove(s("activeId"));QCryptographicHash hash(QCryptographicHash::Sha256);hash.addData(QJsonDocument(properties).toJson(QJsonDocument::Compact));
+    for(const auto &layer:snapshot.layers){auto p=layer.properties;for(const auto &key:{s("name"),s("locked"),s("collapsed")})p.remove(key);hash.addData(QJsonDocument(p).toJson(QJsonDocument::Compact));hash.addData(layer.pixels.contentIdentity());hash.addData(layer.mask.contentIdentity());for(auto it=layer.attachments.cbegin();it!=layer.attachments.cend();++it)if(it.key().startsWith(s("pattern/"))){hash.addData(it.key().toUtf8());hash.addData(it.value());}}return hash.result();
+}
+static QRect presentationDamage(const Snapshot &before,const Snapshot &after){
+    const QRect full({},after.size());auto a=before.properties,b=after.properties;a.remove(s("activeId"));b.remove(s("activeId"));if(a!=b||before.colorProfile!=after.colorProfile||before.layers.size()!=after.layers.size())return full;
+    QRect dirty;for(size_t i=0;i<after.layers.size();++i){const auto &old=before.layers[i],&layer=after.layers[i];if(old.id()!=layer.id())return full;if(old.properties==layer.properties&&old.pixels.sameContent(layer.pixels)&&old.mask.sameContent(layer.mask)&&old.attachments==layer.attachments)continue;
+        if(layer.type()==s("adjustment")||old.type()==s("adjustment"))return full;
+        dirty=dirty.united(surfaceBounds(before,old)).united(surfaceBounds(after,layer));
+        // A changed child can change an isolated group's effects or clipping.
+        for(const auto *scene:{&before,&after}){const Layer *parent=scene->find(layer.id());while(parent){const auto id=parent->properties.value(s("parentId")).toString();parent=id.isEmpty()?nullptr:scene->find(id);if(parent)dirty=dirty.united(surfaceBounds(*scene,*parent));}}
+    }
+    // Adjustment filters above the changed object can spread pixels globally.
+    if(!dirty.isEmpty())for(const auto *scene:{&before,&after})for(const auto &layer:scene->layers)if(layerIsRendered(*scene,layer)&&(layer.type()==s("adjustment")||layer.type()==s("fill")||layer.properties.value(s("clipping")).toBool()))return full;
+    return dirty.isEmpty()?QRect():dirty.adjusted(-2,-2,2,2).intersected(full);
+}
+TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled,SourcePresentationStats *stats,const Snapshot *previous,const TiledImage *previousPixels){
+    const QScopedValueRollback<bool> cacheScope(presentationCacheActive,true);const RenderCancellationScope scope(cancelled);checkRenderCancellation();SourcePresentationStats measured;
+    if(previous&&previousPixels&&!previousPixels->isNull()&&previousPixels->size()==snapshot.size()){
+        auto dirty=presentationDamage(*previous,snapshot);const QRect full({},snapshot.size());
+        if(dirty!=full){QElapsedTimer elapsed;elapsed.start();auto output=*previousPixels;
+            if(!dirty.isEmpty()){dirty=QRect(QPoint(dirty.left()/512*512,dirty.top()/512*512),QPoint((dirty.right()/512+1)*512-1,(dirty.bottom()/512+1)*512-1)).intersected(full);const auto patch=renderTiled(snapshot,dirty,pool,true,cancelled);for(int y=0;y<dirty.height();y+=512){checkRenderCancellation();output.replaceRegion(dirty.topLeft()+QPoint(0,y),patch.region(QRect(0,y,dirty.width(),std::min(512,dirty.height()-y))),cancelled);}}
+            measured.incremental=true;measured.composeMs=elapsed.nsecsElapsed()/1e6;if(stats)*stats=measured;return output;
+        }
+    }
+    if(!previous)for(const auto &layer:snapshot.layers){checkRenderCancellation();if(!layer.pixels.isNull())layer.pixels.contentBounds(qint64(layer.pixels.width())*layer.pixels.height()>8LL*1024*1024);}
+    bool reusable=snapshot.properties.value(s("colorMode")).toString(s("RGB"))==s("RGB");qint64 bytes=0;
     for(const auto &layer:snapshot.layers){if(!layerIsRendered(snapshot,layer))continue;if(layer.type()==s("group")){if(hasEffects(layer))reusable=false;continue;}if(layer.type()!=s("raster")&&(layer.type()!=s("text")||layer.pixels.isNull())){reusable=false;continue;}
         const auto props=layer.properties;const double x=props.value(s("x")).toDouble(),y=props.value(s("y")).toDouble();if(x!=std::floor(x)||y!=std::floor(y))reusable=false;
         auto local=props;local[s("x")]=0;local[s("y")]=0;const int padding=effectPadding(props)+4;const auto bounds=layerTransform(local).mapRect(QRectF({},layerSize(layer))).toAlignedRect().adjusted(-padding,-padding,padding,padding);const qint64 pixels=qint64(bounds.width())*bounds.height();if(pixels>16LL*1024*1024){if(hasEffects(layer)||!layer.mask.isNull()||!props.value(s("filters")).toArray().isEmpty())reusable=false;continue;}bytes+=pixels*4;if(bytes>192LL*1024*1024)reusable=false;
@@ -70,14 +101,19 @@ TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<
         Q_UNUSED(depth);check();const auto *found=prepared.find(id);if(!found)continue;const auto owner=*found;
         auto raw=prepared;QSet<QString> members;
         for(const auto &layer:prepared.layers){const Layer *current=&layer;while(current&&current->id()!=id)current=prepared.find(current->properties.value(s("parentId")).toString());if(current)members.insert(layer.id());}
+        if(presentationCacheActive&&owner.properties.value(s("parentId")).toString().isEmpty()&&std::none_of(prepared.layers.begin(),prepared.layers.end(),[](const Layer &layer){return layer.type()==s("adjustment")||layer.properties.value(s("clipping")).toBool();})&&!surfaceBounds(prepared,owner).intersects(rectangle.adjusted(-maskHalo(prepared),-maskHalo(prepared),maskHalo(prepared),maskHalo(prepared)))){std::erase_if(prepared.layers,[&](const Layer &layer){return members.contains(layer.id());});continue;}
         std::erase_if(raw.layers,[&](const Layer &layer){return !members.contains(layer.id());});auto *root=raw.find(id);
         root->properties[s("parentId")]=QJsonValue();root->properties[s("stylesEnabled")]=false;root->properties[s("opacity")]=1;root->properties[s("fillOpacity")]=1;root->properties[s("blend")]=s("source-over");root->properties[s("visible")]=true;root->properties[s("clipping")]=false;
         auto bounds=surfaceBounds(prepared,owner);
         // Match the existing editor's bounded local surfaces and its document fallback.
         if(bounds.isEmpty()||bounds.width()>16384||bounds.height()>16384||qint64(bounds.width())*bounds.height()>32LL*1024*1024)bounds=QRect({},snapshot.size());
+        const auto effectKey=presentationIdentity(raw)+QJsonDocument(owner.properties).toJson(QJsonDocument::Compact);static QMutex effectMutex;static QCache<QByteArray,TiledImage> effectCache(96*1024*1024);TiledImage effected;{QMutexLocker guard(&effectMutex);if(presentationCacheActive)if(auto *cached=effectCache.object(effectKey))effected=*cached;}
+        if(effected.isNull()){
         const int halo=maskHalo(raw);TiledImage pixels(bounds.width(),bounds.height(),pool);
         for(int y=0;y<bounds.height();y+=512)for(int x=0;x<bounds.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},bounds.size()));const auto region=part.translated(bounds.topLeft()).adjusted(-halo,-halo,halo,halo);pixels.replaceRegion(part.topLeft(),render(raw,region,1,false).copy(halo,halo,part.width(),part.height()));}
-        auto effected=applyEffectsTiled(pixels,owner.properties,pool,bounds.topLeft(),cancelled,owner.attachments);
+        effected=applyEffectsTiled(pixels,owner.properties,pool,bounds.topLeft(),cancelled,owner.attachments);
+        const qint64 cost=qint64(effected.width())*effected.height()*4;if(presentationCacheActive&&cost<=96LL*1024*1024){QMutexLocker guard(&effectMutex);effectCache.insert(effectKey,new TiledImage(effected),int(cost));}
+        }
         Layer replacement{baseLayer(s("raster"),owner.properties.value(s("name")).toString()),std::move(effected),{}};
         for(const auto *key:{"id","parentId","opacity","blend","visible","locked","clipping"})if(owner.properties.contains(s(key)))replacement.properties[s(key)]=owner.properties.value(s(key));
         replacement.properties[s("x")]=bounds.x();replacement.properties[s("y")]=bounds.y();

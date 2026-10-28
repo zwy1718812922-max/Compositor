@@ -13,6 +13,7 @@ public:
     void setDocument(std::shared_ptr<Document> document,bool force=false);
     void setToolPanel(QWidget *panel);
     std::function<void()> changed;
+    std::function<void(bool,const QString &)> scrubChanged;
     std::function<void()> resetDefaults;
     std::function<void(QPointF)> coordinatesShifted;
     std::function<void(const QString &)> error;
