@@ -107,7 +107,7 @@ public:
     void setZoom(double scale,QPointF anchor);
     QString renderBackend() const;
     bool effectsReady()const;
-    bool interacting()const{return dragging_||panning_||interactionSettleTimer_.isActive();}
+    bool interacting()const{return dragging_||panning_||interactionSettleTimer_.isActive()||cameraJob_||cameraTarget_.has_value();}
     bool transformControlsVisible()const;
     void refreshPreview();
     QRect effectsCachedRegion()const{return effectsRegion_;}
@@ -133,7 +133,7 @@ private:
     void pumpColorSample();
     friend class CanvasSurface;
     CanvasSurface *surface_=nullptr;
-    QTimer surfaceResizeTimer_,interactionSettleTimer_;
+    QTimer surfaceResizeTimer_,interactionSettleTimer_,sourceSettleTimer_;
     quint64 hiddenTransformSelection_=0;
     QString hiddenTransformId_;
     bool transformDismissed_=false;
@@ -155,6 +155,12 @@ private:
     QCache<quint64,QImage> zoomTiles_{64*1024*1024};
     void paintZoomPresentation(QPainter &painter);
     void paintSharpCamera(QPainter &painter);
+    struct CameraTarget {double zoom;QPointF pan;};
+    std::optional<CameraTarget> cameraTarget_;
+    Scheduler cameraJobs_{nullptr,1};
+    quint64 cameraJob_=0,cameraSerial_=0;
+    void requestSharpCamera(double zoom,QPointF pan);
+    void cancelSharpCamera(bool applyTarget=false);
     QImage sharpCameraPixels_;
     QRect sharpCameraRectangle_;
     double sharpCameraScale_=0;
