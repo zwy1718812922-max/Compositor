@@ -95,6 +95,9 @@ public:
     std::function<void()> changed;
     std::function<void()> viewportChanged;
     std::function<void(QColor)> colorChosen;
+    std::function<void(QColor,QColor)> toolColorsCommitted;
+    void restoreToolColors(QColor foreground,QColor background);
+    void updateTransformCursor(QPointF screen);
     std::function<QJsonObject(QJsonObject)> prepareLayer,prepareCurve;
     std::function<void(const QString &)> error;
     void fit();

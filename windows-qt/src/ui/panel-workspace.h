@@ -22,6 +22,7 @@ public:
     QByteArray layoutState() const;
     bool restoreLayout(const QByteArray &state);
     void toggleColumn(ads::SideBarLocation side);
+    void expandPanelGroup(const QString &id);
     void recoverFloatingWindows();
     void togglePanels(bool includeTools=false);
 protected:
@@ -33,6 +34,8 @@ private:
     void positionRail();
     void scheduleSave();
     void updateWorkspaceMenu();
+    void restoreExpandedPanels();
+    void restorePanelSize(ads::CDockWidget *dock,QSize size);
     QSettings *settings_;
     QMenu *workspaceMenu_=nullptr;
     QTimer saveTimer_, decorateTimer_;
@@ -48,7 +51,9 @@ private:
     bool positioning_=false,homeMode_=false;
     QList<QPointer<ads::CDockWidget>> homeFloatingDocks_;
     QPointer<QSplitter> railSplitter_;
-    QByteArray hiddenLayout_;
+    QByteArray hiddenLayout_, homeLayout_, restoredLayout_;
+    QJsonArray expandedPanels_;
+    QHash<QString,QSize> panelSizes_;
     QList<QPointer<QWidget>> hiddenTools_;
     QString currentWorkspace_;
 };

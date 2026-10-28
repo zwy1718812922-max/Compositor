@@ -1,124 +1,133 @@
-# 当前状态：原生 C++/Qt 0.15.9（2026-10-29）
+# Compositor 开发交接（2026-10-29，Asia/Shanghai）
 
-实现目录 E:/Compositor-qt，分支 codex/qt-native-migration。E:/Compositor 原工作树、用户原项目及正式安装目录不动。
-用户最新授权：一次性完成已确认的首页、A3/大型PSD公共性能、素材跟手、移动/画板/滚轮规则与历史界面检查清单；完成后更新原运行目录并提交 Git，不推送，不生成压缩包，不逐阶段询问，非必要测试不做。
-AGENTS.md 的 Swift/macOS 部分适用于原项目；Windows 原生容器单独版本化，macOS ProjectManifest.current 不变。
+## 1. 先确认目录与授权
 
-## 本轮交付：0.15.9
+- **实际开发根目录：E:/Compositor-qt**。本文同步放在 E:/Compositor/DEVELOPMENT_CONTEXT.md，防止新对话从旧目录走错。
+- E:/Compositor 是保留的旧 macOS/Windows WebView2 工作树，不能把其旧框架决策当成当前方案。
+- 当前目标：独立 Windows C++/Qt 中文图像编辑器，支持 PSD 分层编辑、颜色、图层/蒙版/文字/曲线、工作区及清晰流畅的交互。
+- 开始时读实际根目录 AGENTS.md；其中 Swift/Xcode 仅适用于原 macOS 项目。Windows 独立版本化，不改 macOS ProjectManifest.current。
+- 最新授权第024条：九项交互一次完成、实际界面验证、原位更新运行目录、提交Git、不ZIP；本轮已实施并验证。
+- 当前交付0.15.10。第021/023条九项清单已完成；没有新的待执行用户需求，不要重复实施或擅自扩大重构。
+- 用户后续确认执行时，一次完成授权范围，不逐阶段询问；只做必要验证，原位更新运行目录，不要 ZIP，不安装到正式目录，不覆盖用户项目。
+- 本轮允许提交Git、不推送。不要reset/clean或丢弃其他改动；新任务以届时最新授权为准。
+- 不重复安装依赖、不重做研究、不扫描整个仓库；只查任务相关入口。不要结束用户正在使用的程序。
+- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024条及本文。
 
-- 第020条按性能审查执行：图层树非结构修改复用、后台任务不触发全界面刷新；属性拖调统一事务并在结束校验，位置/透明度复用场景实时显示；无效修改不涨视觉版本。
-- 完整显示源局部原像素重绘与近期撤销缓存；保留小数坐标精确渲染，调整/填充/剪贴等全局依赖保守回退。原像素表面合并在途计算，预览接续最新请求，清晰视口复用与足够密度预备，去掉GUI首帧整图复制。
-- 分页压缩/磁盘I/O移出全局元数据锁，增量LRU/驻留统计、共享内容身份缓存，页退休并发保护；驻留预算仍192MiB。调度器独立线程池，辅助任务低优先级。
-- 真实PSD局部更新445ms对照13.25s且全RGBA差0；原尺寸连续操作全部后台就绪12.64s→约1.48s，撤销183/48ms；A3/81层属性40输入34次预览，平均输入0.79ms。100/160/120%清晰度差0；9922×7016多选43/45不同位置显示，空格平移两轮80/80。吸附停留不再计作漏帧，失败诊断保留。
-- 证据validation/flow，详见RELEASE-0.15.9.md及审查报告。大图缩放后辅助后台完全就绪仍约4.99s，重采样准备约33.97s，不宣称任意内容固定帧率。最终原运行目录0.15.9，格式18；无ZIP/推送/正式安装/用户文件写回。回退E:/Compositor-backups/native-0.15.9-20261029，源码前点630eaa3。
+## 2. 技术栈与关键架构（已确认）
 
-## 上轮交付：0.15.8
+- C++20、Qt 6.11.3 Widgets、CMake、MSVC；Qt Advanced Docking System 管理停靠/浮动/自动隐藏面板。
+- 源码在 windows-qt/src：domain（Snapshot/Document/事务与历史）、raster（512像素瓦片/共享分页）、render、jobs、ui、interop、persistence。
+- Document 使用快照、写时复制像素及视觉版本；编辑事务对应一次撤销，不能为了提速丢掉最终输入或撤销语义。
+- QPainter/CPU 是主要显示路径，部分场景支持 GPU，不是“全部已GPU化”。清晰显示源、原像素表面、可见区域缓存共同支撑交互。
+- Scheduler 使用独立 QThreadPool，后台工作返回 GUI 线程发布；缩略图/恢复检查点低优先级。相机工作有独立调度器。
+- 默认像素分页驻留192MiB；原像素表面256MiB、显示表面64MiB；近期清晰源逻辑上限256MiB/4份，显示效果分页缓存96MiB。
+- 项目格式18，PSD 由原生导入/导出模块处理。保留用户源文件，不把扁平预览当成完成分层兼容。
+- 必要时查 docs/windows-format-v18.md、windows-qt/docs/PSD-ADVANCED-EDITING.md；格式改变才按规范升版本。
 
-- 第018条PSD导入太慢：真实PSD解析约0.87秒，主要等待来自完整清晰合成和逐层高清缓存重复计算。可复用的RGB文档先准备原像素图层表面，再分块生成清晰源；缓存预算不扩大。复杂组效果、调整层、矢量、小数位置等保持原路径。
-- 同机独立运行进程打开4961×3508、25图层真实PSD，从0.15.7的18.694秒降到0.15.8的8.122秒，等待减少56.55%。新旧渲染全幅RGBA逐字节差0；解析和颜色转换未改，没有低清替代或提前结束进度。
-- 专项4 passed（含初始化/清理），原运行目录实际打开/连续拖动缩放/撤销/100%检查complete/passed=true。交互后小数位置会回退，完整后台准备仍约11–12秒，不宣称所有编辑路径提速。详见RELEASE-0.15.8.md、validation/psd-open。
-- 原运行目录0.15.8，格式18；提交Git，无ZIP/推送/正式安装/用户文件写回。回退E:/Compositor-backups/native-0.15.8-20261029，源码前点cbcb6a0。
+## 3. Git、版本与运行目录（本次核对）
 
-## 上轮交付：0.15.7
+- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。上一版本基线d59b1a3；本轮提交主题 Fix layer interactions and persist panel workspace state，准确HEAD用git log -1获取。
+- 产品版本 **0.15.10**；构建入口 windows-qt/CMakeLists.txt。
+- 本轮提交包含九项代码、必要测试、图标、发布说明、本文与此前累计需求回复记录；outputs/是既存未跟踪设计输出，不加入Git。提交后仍应保留?? outputs/；以git status为准。
+- 原运行目录：E:/Compositor-qt/windows-qt/run/Compositor-Native。
+- 启动快捷方式：该目录/Compositor 中文版.lnk；EXE同名，快捷方式使用该目录/PreviewProfile隔离配置。
+- 最终0.15.10 EXE SHA256：89c57f5540066cfe8860176c3ef89dc63d41b257ecd7df16b80f769ecb29b9c0。
+- 本轮回退：E:/Compositor-backups/native-0.15.10-20261029，含旧0.15.9 EXE与rollback.json；源码基线d59b1a3。之前0.15.8回退仍在native-0.15.9-20261029。
+- 旧仓库：E:/Compositor，分支 codex/windows-advanced，HEAD 9b43e80；核对时27项已跟踪修改、25项未跟踪条目。
+- 旧仓库改动集中在 windows/宿主、前端、存储、测试及 docs/，包含未提交迁移任务书等。它们是历史遗留，全部保留，不代为提交或清理。
+- 本轮只同步旧根目录的交接说明；精确状态用下方Git命令获取，勿把旧业务工作树当干净基线。
 
-- 第017条用户确认曲线恢复方案及工具属性跟随。按统一需求文档第06节PEN01–07：移动工具双击曲线进入相应节点模式、悬停可操作节点变蓝；保留两种模式实时预览，预览采用真实颜色/线宽/端点/虚线，已选实线不被蓝色辅助描边遮色。
-- 属性面板内新增工具参数区，直接复用现有工具选项和命令的状态与修改入口；切工具回到工具区，图层属性在下方，保留停靠位置/大小。20种工具入口检查、双向参数同步通过。
-- 修复旧对象选择覆盖新建默认值、草稿曲线颜色取消未恢复。节点拖动/撤销、项目保存重开、参数重启恢复、两模式预览不增加节点或历史通过。详见 RELEASE-0.15.7.md，证据 validation/curve-tools。
-- 原运行目录0.15.7，格式18；提交Git，不推送/压缩/正式安装/用户文件写回。回退 E:/Compositor-backups/native-0.15.7-20261029，源码前点a7190f6。
+## 4. 已完成与必须保留的产品决策
 
-## 上轮交付：0.15.6
+- 已从WebView2迁至独立C++/Qt；当前开发不回到旧前端，也不再讨论更换框架。
+- 启动默认首页，不自动创建画板；首页与编辑工作区分开。布局按已审核设计实现，灰色系、圆角、小图标可原创调整，不能擅自重排。
+- Alt+滚轮缩放，普通滚轮上下滚动；空格/抓手平移。移动工具只移动素材，画板移动由画板工具负责。
+- 缩放步进滑轨位于顶部工具选项后的内部空白处，不能放回最左或窗口最右边；面板边缘留白保留。
+- 现有停靠/浮动/拖放组合/大小调节功能已存在，不能为简化按钮而删掉窗口管理能力。
+- 曲线两种模式、实时预览、双击节点编辑、悬停提示和工具属性跟随已在0.15.7交付，见 RELEASE-0.15.7.md。
+- 0.15.8优化PSD首次清晰源准备；0.15.9优化公共刷新、局部重绘、撤销缓存、属性预览、相机复用、分页锁和在途任务合并。
+- 0.15.9不再因任务开始/结束重建整棵图层树；结构不变时保留行对象。无实际内容变化不再上涨视觉版本。
+- 数值拖调仍一次事务，松手完整校验，Esc回滚；位置/透明度可复用已准备场景。其他属性保留后台预览。
+- 局部编辑保留小数坐标与精确像素；全局调整、填充、剪贴等保守走完整路径。绝不能用低清放大或强制坐标取整换取速度。
+- 先前高级PSD、智能对象、图层效果等兼容范围见 RELEASE-0.14.0.md、REQUIREMENTS-FIX-STATUS.md；不宣称完整Photoshop兼容。
 
-- 第016条：空格/抓手/中键优先平移，不再被未完成缩放误归入素材移动队列；统一累计最新相机目标，旧后台结果不回写旧平移位置；松手最后位移纳入。
-- 清晰视口256物理像素边缘预备，96物理像素边界提前补充；已缓存范围直接平移，范围外仍需新清晰区域，不使用低清放大代替。空视口不重复准备。
-- 真实PSD内存扩大9922×7016：连续平移80/80，缩放后平移73/80，最终位置/元数据/撤销状态正确，100%像素差0；原尺寸拖动后100/120/160%差0及快速素材交互回归通过。中间高频条纹120%对照差异1.70保留说明，不能声称所有分数缩放逐像素一致。
-- 证据 validation/space-pan，详见 RELEASE-0.15.6.md。原运行目录更新、提交Git，无ZIP/推送/正式安装/用户文件写回；回退备份 E:/Compositor-backups/native-0.15.6-20261028，源码前点9405322。格式仍18。
+## 5. 九项清单已完成（0.15.10，第024条授权）
 
-## 上轮交付：0.15.5
+| 项目 | 已交付行为 |
+| --- | --- |
+| 锁定图层 | 图层行锁标识；移动工具仍可选，属性跟随；不能移动/缩放/旋转/改内容。隐藏交互手柄，禁止行重命名与拖动。 |
+| 属性旋转 | 绕图片自身中心，中心不漂移；独立旋转图标和提示。 |
+| 角外旋转 | 角外旋转光标、角点与边缘缩放光标，命中互不冲突。 |
+| 点击防抖 | 超过系统拖动阈值才开始移动事务、场景准备和吸附；单击不改坐标、不增加撤销记录。 |
+| 图层右键 | 重命名/复制/删除/锁定解锁/编组取消编组/样式；保留已有多选，锁定和类型控制可用项。 |
+| 整数不透明度 | 属性面板和图层列表均整数0～100%、1%步进；内部仍0～1。 |
+| 面板简化与恢复 | 去掉重复收起、单独浮动及重复最小化按钮；保留拖放停靠/浮动/组合/宽高调节。重开和重启恢复；侧栏展开状态、收起组位置尺寸及整体隐藏标记都保存。 |
+| 顶部双箭头 | 已删除撤销/重做两个图标按钮及空位，保留命令和快捷键。 |
+| 上次颜色 | 选色确认即持久化并同步所有文档，新建/重启继承双颜色；蒙版临时黑白不污染。 |
 
-- 第015条：超过24MP按可见视口准备清晰像素，取消每次编辑重建整幅源；蒙版512像素分块读取、按显示尺寸计算临时预算。16MP以内跨缩放复用原像素，较大表面选择足够显示密度；原像素缓存256MiB、显示级别64MiB、组表面64MiB，移动素材持有上限256MiB。
-- 扩展多选、支持的混合模式/效果/蒙版素材拖动，屏幕外素材不阻塞可见内容；进入视口重新检验。复杂隔离组/剪贴/调整层保持层级合成并复用缓存，不能声称任意PSD固定帧率或所有特殊组都走快速路径。
-- 快速缩放后的移动保留末次相机目标和拖动起止点，清晰视图发布后接续；取消/切工具/失焦清理待处理手势。尺寸对话框在可取消后台任务中完成重采样和大图显示准备后再提交，关闭对话框即可继续编辑。
-- 真实PSD实际弹窗4961×3508→9922×7016，调整/准备约31.5秒，完成后视口约32ms；多选正片叠底及原效果88/90更新，20档滚轮后再次移动约467ms，9.61%完整达到44.82%，三次撤销完成。100%独立原像素抽样差0；普通移动/Alt复制、原尺寸100/160/120%清晰度、相关蒙版检查通过。第三次撤销的全部后台就绪仍4.49秒（视口合成48ms），不隐瞒等待。
-- 实际交付证据 validation/large-drag/delivered、RELEASE-0.15.5.md。原位更新运行目录并提交Git，无ZIP/正式安装/推送/用户文件覆盖；回退E:/Compositor-backups/native-0.15.5-20261028，源码前点8168353，格式18。
+- 工作区先恢复再显示，首页保存编辑布局快照，避免启动/新建时把列宽挤成160px；用户未重置就不恢复默认布局。
+- “展开并停靠”恢复组顺序、当前标签、隐藏成员及原邻接位置。浮动窗口位置超出当前屏幕时仍有找回逻辑。
+- 详情 windows-qt/docs/RELEASE-0.15.10.md，实际界面 windows-qt/validation/interaction-0.15.10/runtime-final/workspace-restored.png。
+- 历史原件：E:/Compositor/需求文档/Compositor统一需求文档_20261028.docx；UI稿：E:/Compositor-qt/outputs/ui-review-20261027/Compositor全套UI设计审核稿.docx。
 
-## 上轮交付：0.15.4
+## 6. 相关代码入口（只检查本次需要的部分）
 
-- 第014条反馈已针对实际像素跟随优化：单选普通混合RGB素材采用一次静止背景+按当前位置绘制原像素表面，上方遮挡/透明度/文字Gamma保留；不逐次等待整幅视口后台合成。手势结束保留最终画面，旧手势/相机/撤销结果失效。
-- 移动场景背景在独立队列准备；原像素表面单项16MP、共享缓存128MiB，移动素材合计128MiB，准备预算512MiB。复杂组蒙版/效果/透明度/剪贴、上层调整/非普通混合、未链接蒙版、CMYK、多选/整组继续原路径；不能声称所有图层均已优化。
-- 用户真实4961×3508 PSD，90次移动：旧版实际更新12–14次、新版83次；已知画面版本延迟中位数从157–174ms降到2.83–3.73ms（软件绘制采样，非显示器端到端）。首场景准备仍需91–104ms，不能混成所有阶段都3ms。150%显示缩放同为83次，原渲染抽样差0；连续移动/缩放、Alt复制、100/160/120%放大清晰度和撤销通过。
-- 交付EXE独立UI检查complete/passed=true，开自动选择/吸附/控件实际90次输入更新78次，场景准备103ms、软件绘制延迟中位2.67ms；撤销后连续移动/缩放约566ms，三次撤销/适合画布完成。慢完整缓存仍约11–12秒。旧检查器等待旧后台标记造成的失败保留，改查实际绘出版本后通过。证据validation/smooth-drag/deployed-final。
-- 详见 RELEASE-0.15.4.md 和 validation/smooth-drag。原位更新原运行目录并提交Git，无ZIP/正式安装/推送/用户文件覆盖；最小备份 E:/Compositor-backups/native-0.15.4-20261028，源码前点b0c9fa5，格式仍18。
+- 锁定选择/点击手势/移动预览：windows-qt/src/ui/canvas-view.cpp、canvas-view.h。
+- 变换命中、光标：windows-qt/src/ui/transform-view.cpp；几何语义：src/domain/free-transform.cpp、affine.cpp、layer-commands.cpp。
+- 属性旋转/不透明度/图标：src/ui/layer-inspector.cpp、inspector-layout.cpp、editor-number.h；图标资源在src/ui/icons/。
+- 图层行、锁图标、右键菜单：src/ui/main-window.cpp、layer-thumbnails.cpp、workspace-compatibility.cpp；复用现有QAction/图层命令。
+- 面板标题栏/保存恢复：src/ui/panel-workspace.cpp、panel-workspace.h、panel-rail.cpp、reference-workspace.cpp；配置入口main-window.cpp、preferences-dialog.cpp。
+- 顶部撤销/重做图标：src/ui/reference-workspace.cpp及workspace-compatibility.cpp，定位按钮而不是删除其命令。
+- 前景/背景色：src/ui/canvas-view.cpp::setToolColors、color-sampling.cpp、main-window.cpp和preferences-dialog.cpp中的初始化/设置保存。
+- 性能约束：src/render/paged-compositor.cpp、compositor.cpp；src/raster/tiled-image.cpp；src/jobs/scheduler.cpp。
+- 现有专项：windows-qt/tests/panel-workspace-tests.cpp、curve-tools相关测试入口curve_properties_tests、zoom-presentation-tests.cpp、psd-open-tests.cpp、core-tests.cpp。
 
-## 上轮交付：0.15.3
+## 7. 已知问题与证据边界
 
-- 第013条连续操作卡顿已修：图层缓存统一原像素密度、跨缩放复用，复制不因新ID失去缓存；清晰视口改为独立串行后台队列，输入合并、相机与像素共同发布；新手势按当前显示视图命中并中断未显示的旧缩放；适合画布/实际像素/取消可中止旧相机。
-- 完整合成等待300ms静止期，连续手势不争抢；取消旧预览任务保留已完成画面。保留0.15.1边距和滑轨位置。
-- 实际PSD开启自动选择/吸附/控制点，移动10步→20档快速缩放→再次移动10步，普通/Alt复制及100%/150%显示缩放通过；普通滚轮GUI开销中位数从775到4.33ms、最大从2746到5.48ms；第二次松手4860到19ms。异步画面需另等后台完成，不将这些数字当成固定帧率。清晰度采样差仍0，两次撤销恢复元数据。
-- 证据 validation/rapid-chain，详见 RELEASE-0.15.3.md。原位更新原运行目录并提交Git，无ZIP/安装/推送/覆盖用户文件；最小备份 E:/Compositor-backups/native-0.15.3-20261028，源码前点3695461，格式仍18。
+### 已确认
 
-## 上轮交付：0.15.2
+- 本轮根因：移动命中跳过锁定图层；点击松开仍执行吸附；排版阶段覆盖不透明度精度；ADS未保存侧栏弹出状态；首次首页恢复顺序覆盖默认列宽。这些已修复。
+- 本轮专项通过：editingRequirements、restartPersistence、dragAndColumn、persistentFlyoutAndColumnResize、collapsedGroupPlacement（panel_workspace_tests）。没有运行全量测试。
+- 独立进程连续两次重启：分组、标签、关闭成员、侧栏展开、双颜色一致；面板340×425、浮动(168,157,340,420)；收起再停靠300×313。
+- 最终原运行目录EXE真实PSD打开/连续拖动/撤销通过，runtime-final/result.json passed=true。41个不同状态34次显示更新；打开8.73s、撤销131ms。这不是帧率保证。
+- 首次GUI计划缺少immediateScreenshot而退出，修正计划后在runtime-final重新运行；原runtime失败证据保留，不是像素或拖动断言失败。
+- 0.15.9既有性能证据：局部更新445ms vs全幅13.25s，RGBA差0；大图重采样准备仍33.97s、辅助工作约4.99s。本轮未重跑这些基准，仍可能等待。
+- Qt测试期间已有QFont::setPointSize(-1)警告，本轮未扩展修复字体初始化。
+- 不宣称所有PSD/复杂效果完整兼容；兼容边界见PSD-ADVANCED-EDITING.md及RELEASE-0.14.0.md。
 
-- 修复用户第012条“拖动后立即放大变模糊”：完整清晰缓存过期期间，提交后的当前视口使用足够密度的清晰绘制，不再拉伸低清拖动帧；按视觉版本、区域和密度缓存过渡结果。原像素表面在后台打开阶段预热，避免首次放大多秒停顿；首次打开准备时间会有增加。
-- 保留0.15.1的滑轨内部位置与面板边距。实际用户PSD经鼠标拖动后立即放大100/160/120%，在后台完整缓存被阻塞时，100%及150%系统显示缩放下采样与独立完整合成差0；首帧约85/77ms，后续约15–32ms。撤销元数据恢复。证据 validation/drag-zoom，详见 RELEASE-0.15.2.md。
-- 原运行目录原位更新并提交Git，不推送/压缩/安装/覆盖用户文件；旧0.15.1最小备份 E:/Compositor-backups/native-0.15.2-20261028，源码前点7d11def。只做本次相关检查。格式仍18。
+### 未验证
 
-## 上轮交付：0.15.1
+- 本轮没有对所有外部PSD、跨显示器DPI组合、异常断电做穷举验证；不能把已通过的正常退出重启说成异常断电保证。
+- 新的流畅度问题应先复现并定位，不假定都由同一缓存或刷新路径造成。
 
-- 已执行第008–011条：修复缩放空带/模糊/停止回跳；右侧工作区8px右边距、6px底边距；滑轨位于工具选项之后、撤销/重做之前的内部空白处，Alt显隐且固定留位。用户特别纠正不能放到窗口最右端。
-- 相机复用完整原分辨率分页合成与分辨率层级；≤24MP原尺寸影像，更大影像≤8MP概览+64MiB原像素瓦片缓存。编辑时保留快预览。PSD进度延续到清晰显示源准备完成，避免刚打开便缩放临时图。
-- 详见 windows-qt/docs/RELEASE-0.15.1.md。用户《藏境拾光_03_扑克牌与包装.psd》、100%/放大源像素采样、150%显示缩放、后台预算占满时连续缩放、拖动撤销与面板压窄通过。证据 validation/zoom-quality；未做全量检查。
-- 原位更新原运行目录；旧0.15.0最小备份 E:/Compositor-backups/native-0.15.1-20261028，源码前点21d2272。提交Git，不推送，无压缩包。格式仍18。
+## 8. 下一步直接入口
 
-## 上轮交付：0.15.0
+1. 切到E:/Compositor-qt，读取本文、AGENTS.md、git status和git log -1。当前九项已交付，等用户给出新的任务，不重复修复。
+2. 若用户反馈面板，先保留其PreviewProfile/native-settings.ini；从panel-workspace.cpp及0.15.10专项复现。不要默认重置用户布局。
+3. 新问题只检查相关代码；延续原生架构和现有布局，不降低清晰度，不重复安装依赖。
+4. 有明确修改授权后完成必要GUI验证，原位更新运行目录；按当轮授权提交，不推送、不ZIP。
 
-- 普通启动为原生独立首页，无默认文档/画板；隐藏编辑菜单、工具栏、边栏和面板。新建/打开/最近项目搜索/文件拖入/首选项/帮助接通；已有文档与停靠布局保留，浮动面板返回后恢复打开状态。
-- 视觉依据为已确认的 outputs/home-review-20261028，原生Qt实现，无审核开关或示例项目。命令行文件参数直接打开，图片也可作为新文档打开。
-- 大文档采用后台合成和128MiB有界图层表面缓存，拖动不再持续取消重做整幅效果、不重建属性与图层列表；首次预览在画布适应窗口后开始。最近项目缩略图后台生成。文字Gamma只处理有覆盖像素；完整效果在停下后刷新，导出仍走最终渲染。
-- 移动工具点击画布外收起当前变换控制，不改变全局显示设置；重新选择恢复。仅画板工具移动画板。普通滚轮滚动、Alt滚轮缩放，抓手/空格平移。
-- 必要证据与性能数据见 windows-qt/docs/RELEASE-0.15.0.md；真实Qt截图和测量位于 windows-qt/validation/home-performance。原生项目格式仍为18。
-- 固定运行目录 windows-qt/run/Compositor-Native，通过 deploy-preview.py 原位更新。回退源码812cce0，最小EXE/配置备份 E:/Compositor-backups/native-0.15.0-20261028。不生成ZIP/安装包、不覆盖正式安装和用户PSD、不推送。
+## 9. 必要命令（PowerShell）
 
-## 上轮交付：0.14.0
+```powershell
+Set-Location E:/Compositor-qt
+git status --short --branch
+git log -1 --oneline
+git -C E:/Compositor status --short --branch
+$env:PATH='E:/Compositor-qt/windows-qt/.tools/bin;'+$env:PATH
+cmake --build windows-qt/build/Release --config Release --target compositor --parallel 4
+# 按改动选择已有目标；不要默认构建/运行整个测试集。
+cmake --build windows-qt/build/Release --config Release --target panel_workspace_tests --parallel 4
+& 'windows-qt/build/Release/Release/panel_workspace_tests.exe' -functions
+# 从列出的实际函数中选择必要用例，勿猜测函数名或改低验收阈值。
+& 'windows-qt/run/Compositor-Native/Compositor 中文版.exe' --diagnostics
+# 实施并验证后才运行以下原位更新；无ZIP/安装步骤。
+python -X utf8 windows-qt/scripts/deploy-preview.py
+```
 
-- 0.14.0，固定运行目录 windows-qt/run/Compositor-Native，入口 Compositor 中文版.lnk / 启动界面.cmd，沿用 PreviewProfile。
-- 智能对象新增 ObAr 描述符交换；自定义 Bézier 包络、二至四阶曲面、非等距 quilt 分割网格以及圆柱预设可回写内容。保留原网格、仿射/非仿射框、变换、蒙版、样式和关联源；新内容尺寸用UV映射，不改坏原控制点。
-- 细分与三角形数量有界，三角形按瓦片分桶，曲面2×2采样，支持取消。复杂内容仍后台运行，不恢复顶层QOpenGLWidget。
-- 8位PSB读取补充64位区段/大块和RLE行表；内嵌PSB尾部冗余字节单独容错，普通打开EOF检查保留。输出仅PSD v1。
-- 投影、内阴影、颜色叠加、渐变叠加和描边支持最多十个同类实例、独立启用/增删/排序；对话框一次确定/一次撤销，取消恢复。修改单项只覆盖导入基线中的变化字段，不清掉其他高级定义。
-- 内嵌图案RGB/灰度/索引色八位通道解码、载入图片、预览、原生资源保存及Patt导出；图案叠加、描边与斜面纹理使用真实图案。本机样式预设随附图案，原2MiB库限制明确提示；项目不受此预设大小限制。
-- 新增轮廓、杂色、范围、渐变缩放/偏移、斜面软化、内外斜面/浮雕、渐变/图案描边与26种效果混合。图层本体混合范围保留。导入描边覆盖偏差修正。
-- 原生格式v18；继续读v16/v17容器和旧v1–v15；旧版程序不能读v18。新样式/资源拒绝有损另存旧.ccomp。
-
-## 证据与结果
-
-详见 windows-qt/docs/RELEASE-0.14.0.md、PSD-ADVANCED-EDITING.md、REQUIREMENTS-FIX-STATUS.md、docs/windows-format-v18.md。
-windows-qt/validation/advanced-psd：focused-final 7 passed、ui-accept-undo-final 3 passed、core-final 21 passed（均含初始化/清理，core含数据行）。没有全量/容量/AI回归或新依赖。
-real-review.json：原用户3508×4961 PSD，全幅RGB MAE 0.043956314/255、最大4；源SHA256 b05e847e91443d767630588e78bb1303e62bc3a6f92fba1a09d1065dd1cd6ef7未变。36对象/32像素/21智能对象/9文字/4组，源编辑和撤销重做、蒙版及原生/PSD往返通过。
-公开双描边PSD：RGB平均差从12.570313降到0.002604，最大从128降到1；公开智能对象与圆柱原始缓存打开平均差0。圆柱同源重绘平均差约1.115855，边缘仍有差异，不能称为重绘像素完全相同。含噪点渐变样本仍约18，未标为颜色通过。
-真实截图 actual-multi-effects-dialog.png、actual-cylinder-content-updated.png、actual-upstream-smart-workspace.png；总览 outputs/advanced-psd-20261028/index.html。是实际Qt窗口，非生图。
-最终交付EXE独立诊断与真实PSD打开见 deployed-diagnostics.json、deployed-real-result.json；最终摘要见交付说明及run/preview-manifest.json。
-源码回退点beccfc4；旧EXE/配置最小备份 E:/Compositor-backups/native-0.14.0-20261028。最终提交见git log，不推送。outputs既有报告未跟踪，validation/run/SDK仍忽略，不自动清理或reset。
-
-## 持续产品约定
-
-从2026-10-28起，用户要求持续将需求原文及助手文字回复追加到根目录《需求与回复记录.md》；记录进度说明和最终回复，不记录内部推理或工具原始输出，不覆盖历史。每轮交付前更新该记录。
-
-视觉依据 outputs/ui-review-20261027/Compositor全套UI设计审核稿.docx 第一版；中灰、紧凑、全控件圆角、重绘小图标，保留按钮位置/快捷键/操作习惯。不复用Adobe图标，不擅自改布局。
-普通滚轮上下滚动，Alt+滚轮缩放（含Windows横轴变换）；窗口拉伸缓存显示。图片圆角悬停手柄、曲线实时预览保留。
-窄边栏在画布与右栏之间、独立向左展开，点击其他位置不收起；再次点图标/收起按钮关闭。停靠、浮动、拖放组合、分隔调宽、布局/工作区保存与导入导出保留。
-仅用 scripts/deploy-preview.py 原位更新；禁止例行package.py制造ZIP/Setup、复制多套运行目录、覆盖正式安装或用户工程、自动终止未保存的用户进程。使用已有工具链，不重复安装。
-画笔升级/Krita移植仍按迁移任务书暂缓。既有0.13.0文字/光标/数值拖动/GPU与AI结果保留，历史证据 psd-completion。
-
-## 不能夸大为已完成的边界
-
-没有网格的其他特殊预设、操控变形/液化/智能滤镜、全部外链格式、16/32位图像仍未完整支持。不支持的回写保留父文档并报错。PSD/PSB仍单边16384、文件≤2GiB；非sRGB RGB需转换，CMYK文档需ICC。
-噪点渐变、CMYK/Lab图案、所有斜面技术/光泽轮廓、跨图层高级混合及非隔离样式合成仍有限制。当前样式是隔离表面合成，保存描述符不等于预览完整。混合文字样式和部分语言/列表PSD输出保留此前缓存边界。
-GPU复杂组/蒙版/样式/CMYK等走CPU；没有声称全部滤镜GPU化。新对象位置尺寸依本次绘制手势，不把旧OPEN02记忆坐标套到新对象。
-不能声称整份原需求或全部Photoshop兼容已经完成；以实际证据与交付说明为准。
-
-## 继续入口
-
-最新授权已执行，不再处于“等待确认才能修改”的状态。执行范围见需求记录第006–015条；持续记录用户要求与助手进度/最终回复。后续先读0.15.5交付说明和用户实际反馈，不重做全量检查；此前PSD兼容边界仍独立保留，不得把本次性能优化解释为全部兼容缺口已补齐。
-
-先看0.14.0交付说明中的支持范围和真实误差，再按用户具体反馈处理；不要重扫全库、重复既有研究或容量测试。
-更早历史在 windows-qt/docs/DEVELOPMENT-HISTORY-BEFORE-0.13.0.md 与git历史；其中暂停实现、不提交、未跟踪源码和旧打包要求已被最新授权覆盖。
+- 既有构建产物：windows-qt/build/Release/Release；无需重新安装Qt/MSVC或依赖。
+- 扩展必要性能验证才用psd_open_tests、zoom_presentation_tests、core_tests，具体已验证函数见RELEASE-0.15.9.md；不是compositor_tests。
+- 真实PSD只读样本：D:/2026/2026第五届“文化西藏”创意大赛/藏境拾光_03_扑克牌与包装.psd。
+- PSD测试变量：COMPOSITOR_ZOOM_PSD；证据变量COMPOSITOR_TEST_EVIDENCE或COMPOSITOR_ZOOM_EVIDENCE，分别对应具体测试程序。
+- 实际GUI计划入口：EXE --benchmark-plan <JSON>；复用validation/flow/release-plan.json格式，但必须指定**不存在的新outputRoot**，不要覆盖既有证据。
+- 本轮已完成构建和必要GUI检查。没有新改动/失败/未解决疑点时不要重复跑测试。

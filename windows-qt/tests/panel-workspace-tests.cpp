@@ -22,6 +22,16 @@
 #include <QToolButton>
 #include <QWindow>
 #include <QtTest>
+#include <QProcess>
+#include <QPushButton>
+#include <DockSplitter.h>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLineEdit>
+#include <QDoubleSpinBox>
+#include <QToolBar>
+#include "domain/affine.h"
+#include "render/compositor.h"
 #include <QAbstractNativeEventFilter>
 #include <QScopeGuard>
 #ifdef Q_OS_WIN
@@ -48,9 +58,74 @@ class PanelWorkspaceTests:public QObject {
         QCursor::setPos(start);QTest::mousePress(receiver,Qt::LeftButton,Qt::NoModifier,receiver->mapFromGlobal(start));
         for(int i=1;i<=16;++i){const QPoint at=start+(destination-start)*i/16;QCursor::setPos(at);QMouseEvent move(QEvent::MouseMove,receiver->mapFromGlobal(at),at,Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(receiver,&move);QTest::qWait(25);}
         QTest::qWait(100);if(manager){qInfo()<<"DROP"<<QCursor::pos()<<manager->dockAreaAt(QCursor::pos());for(auto *overlay:manager->findChildren<ads::CDockOverlay *>())qInfo()<<"overlay"<<overlay->visibleDropAreaUnderCursor()<<overlay->isVisible();capture(*manager->parentWidget(),s("debug-drop-")+QString::number(destination.y()));}
-        QTest::mouseRelease(receiver,Qt::LeftButton,Qt::NoModifier,receiver->mapFromGlobal(destination));QTest::qWait(200);
+        QCursor::setPos(destination);QMouseEvent finalMove(QEvent::MouseMove,receiver->mapFromGlobal(destination),destination,Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(receiver,&finalMove);QTest::mouseRelease(receiver,Qt::LeftButton,Qt::NoModifier,receiver->mapFromGlobal(destination));QTest::qWait(200);
     }
 private slots:
+    void editingRequirements(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1400,900);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto pool=std::make_shared<PagePool>();auto snapshot=blankDocument({960,640},pool);
+        QImage image(240,160,QImage::Format_RGBA8888);image.fill(QColor(s("#e6aa51")));Layer layer{baseLayer(s("raster"),QStringLiteral("中心旋转与锁定示例")),TiledImage::fromImage(image,pool),{}};layer.properties[s("x")]=3.25;layer.properties[s("y")]=180.5;layer.properties[s("locked")]=true;const auto id=layer.id();snapshot.layers.push_back(layer);window.addDocument(snapshot,false);window.refresh();QTest::qWait(200);
+        auto *view=window.canvas();auto document=view->document();view->tool=s("move");view->autoSelect=true;
+        auto screen=[&](QPointF point){return ((point-view->documentPoint({}))*view->zoom()).toPoint();};
+        QTest::mouseClick(view,Qt::LeftButton,Qt::NoModifier,screen({120,240}));QCOMPARE(document->snapshot().activeId(),id);QVERIFY(!document->inTransaction());
+        auto *tree=window.findChild<QTreeWidget *>(s("layer-tree"));QVERIFY(tree);auto *row=tree->currentItem();QVERIFY(row);QVERIFY(row->data(0,Qt::UserRole+5).toBool());
+        QTest::mousePress(view,Qt::LeftButton,Qt::NoModifier,screen({120,240}));QMouseEvent move(QEvent::MouseMove,screen({180,280}),view->mapToGlobal(screen({180,280})),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(view,&move);QTest::mouseRelease(view,Qt::LeftButton,Qt::NoModifier,screen({180,280}));QCOMPARE(document->snapshot().find(id)->properties.value(s("x")).toDouble(),3.25);
+        capture(window,s("locked-layer-selected"));
+        document->edit(s("unlock"),[&](Snapshot &state){state.find(id)->properties[s("locked")]=false;});window.refresh();const auto revision=document->revision();
+        QTest::mouseClick(view,Qt::LeftButton,Qt::NoModifier,screen({120,240}));QCOMPARE(document->revision(),revision);QCOMPARE(document->snapshot().find(id)->properties.value(s("x")).toDouble(),3.25);QVERIFY(!document->inTransaction());
+        auto *rotation=window.findChild<QDoubleSpinBox *>(s("property-rotation"));QVERIFY(rotation);const auto center=layerTransform(document->snapshot().find(id)->properties).map(QPointF(120,80));rotation->setValue(43);QMetaObject::invokeMethod(rotation,"editingFinished",Qt::DirectConnection);QVERIFY(QLineF(center,layerTransform(document->snapshot().find(id)->properties).map(QPointF(120,80))).length()<1e-8);
+        rotation->setValue(0);QMetaObject::invokeMethod(rotation,"editingFinished",Qt::DirectConnection);const auto corner=screen({3.25,180.5});QMouseEvent hover(QEvent::MouseMove,corner-QPoint(10,10),view->mapToGlobal(corner-QPoint(10,10)),Qt::NoButton,Qt::NoButton,Qt::NoModifier);QApplication::sendEvent(view,&hover);QCOMPARE(view->cursor().shape(),Qt::BitmapCursor);QMouseEvent resizeHover(QEvent::MouseMove,corner,view->mapToGlobal(corner),Qt::NoButton,Qt::NoButton,Qt::NoModifier);QApplication::sendEvent(view,&resizeHover);QCOMPARE(view->cursor().shape(),Qt::SizeFDiagCursor);
+        auto *opacity=window.findChild<QDoubleSpinBox *>(s("property-opacity"));QVERIFY(opacity);QCOMPARE(opacity->decimals(),0);opacity->setValue(67.3);QCOMPARE(opacity->value(),67.);QMetaObject::invokeMethod(opacity,"editingFinished",Qt::DirectConnection);QCOMPARE(document->snapshot().find(id)->properties.value(s("opacity")).toDouble(),.67);
+        auto *rowOpacity=window.findChild<QLineEdit *>(s("layer-opacity"));QVERIFY(rowOpacity);QVERIFY(!rowOpacity->text().contains(QLatin1Char('.')));
+        view->setToolColors(QColor(s("#284f73")),QColor(s("#e5d8bc")));window.addDocument(blankDocument({240,160},pool),false);QCOMPARE(window.canvas()->color,QColor(s("#284f73")));QCOMPARE(window.canvas()->backgroundColor,QColor(s("#e5d8bc")));
+        QVERIFY(!window.findChild<QToolBar *>(s("history-actions")));QVERIFY(window.findChild<QAction *>(s("undo")));QVERIFY(window.findChild<QAction *>(s("redo")));
+        auto *tabs=window.findChild<QTabWidget *>();QVERIFY(tabs);tabs->setCurrentWidget(view);window.refresh();
+        // Right-click a member of a multi-selection, and inspect the real popup.
+        document->selectLayers({id,snapshot.layers[0].id()},id);window.refresh();row=tree->currentItem();QVERIFY(row);
+        QTimer::singleShot(60,&window,[&]{auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());QVERIFY(menu);QCOMPARE(menu->objectName(),s("layer-context-menu"));QCOMPARE(document->snapshot().selectedLayers.size(),2);QVERIFY(menu->findChild<QAction *>(s("duplicate")));capture(window,s("layer-context-menu"));menu->close();});
+        const auto at=tree->visualItemRect(row).center();QTest::mousePress(tree->viewport(),Qt::RightButton,Qt::NoModifier,at);QTest::mouseRelease(tree->viewport(),Qt::RightButton,Qt::NoModifier,at);QMetaObject::invokeMethod(tree,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,at));
+        capture(window,s("editing-controls"));
+    }
+    void collapsedGroupPlacement(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1400,900);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));scene(window);QTest::qWait(200);
+        auto *manager=window.findChild<PanelWorkspace *>();auto *properties=manager->findDockWidget(s("properties-dock"));auto *mask=manager->findDockWidget(s("mask-dock"));auto *brush=manager->findDockWidget(s("brush-dock"));mask->toggleView(false);properties->setAsCurrentTab();QTest::qWait(100);
+        const auto original=properties->dockAreaWidget()->geometry();QStringList originalIds;for(auto *dock:properties->dockAreaWidget()->dockWidgets())originalIds.append(dock->objectName());
+        auto *collapse=properties->dockAreaWidget()->titleBar()->button(ads::TitleBarButtonAutoHide);QVERIFY(collapse);QTest::mouseClick(collapse,Qt::LeftButton);QVERIFY(properties->isAutoHide());QVERIFY(!brush->isAutoHide());manager->expandPanelGroup(s("properties-dock"));QTest::qWait(100);
+        QVERIFY(!properties->isAutoHide());QCOMPARE(properties->dockAreaWidget(),mask->dockAreaWidget());QVERIFY(mask->isClosed());QCOMPARE(properties->dockAreaWidget()->currentDockWidget(),properties);QStringList actualIds;for(auto *dock:properties->dockAreaWidget()->dockWidgets())actualIds.append(dock->objectName());QCOMPARE(actualIds,originalIds);
+        const auto actual=properties->dockAreaWidget()->geometry();qInfo()<<"COLLAPSE"<<original<<actual;QVERIFY(qAbs(original.width()-actual.width())<=5);QVERIFY(qAbs(original.height()-actual.height())<=5);QVERIFY(properties->dockAreaWidget()->mapTo(manager,QPoint()).y()<brush->dockAreaWidget()->mapTo(manager,QPoint()).y());capture(window,s("restored-panel-group"));
+        manager->togglePanels();QVERIFY(properties->isClosed());manager->saveCurrent();QSettings saved(profile.path()+s("/native-settings.ini"),QSettings::IniFormat);const auto hidden=saved.value(s("panels/v1/layout")).toByteArray();QVERIFY(QJsonDocument::fromJson(hidden).object().value(s("panelsHidden")).toBool());manager->togglePanels();QVERIFY(!properties->isClosed());QVERIFY(manager->restoreLayout(hidden));QVERIFY(properties->isClosed());manager->togglePanels();QVERIFY(!properties->isClosed());QCOMPARE(properties->dockAreaWidget(),mask->dockAreaWidget());QVERIFY(mask->isClosed());
+    }
+    void restartPersistence(){
+        QTemporaryDir profile;QVERIFY(profile.isValid());
+        for(const auto &phase:{s("write"),s("read"),s("read")}){
+            QProcess child;auto environment=QProcessEnvironment::systemEnvironment();environment.insert(s("COMPOSITOR_SESSION_PROFILE"),profile.path());environment.insert(s("COMPOSITOR_SESSION_PHASE"),phase);child.setProcessEnvironment(environment);child.setProcessChannelMode(QProcess::MergedChannels);child.start(QCoreApplication::applicationFilePath(),{s("sessionChild"),s("-o"),profile.path()+s("/")+phase+s(".txt,txt")});QVERIFY(child.waitForStarted());
+            QElapsedTimer elapsed;elapsed.start();while(!child.waitForFinished(50)&&elapsed.elapsed()<25000)QCoreApplication::processEvents();
+            QFile childLog(profile.path()+s("/")+phase+s(".txt"));QVERIFY(childLog.open(QIODevice::ReadOnly));const auto output=childLog.readAll()+child.readAll();qInfo().noquote()<<output;QVERIFY2(child.state()==QProcess::NotRunning,output.constData());QCOMPARE(child.exitCode(),0);
+        }
+    }
+    void sessionChild(){
+        const auto profile=qEnvironmentVariable("COMPOSITOR_SESSION_PROFILE");if(profile.isEmpty())QSKIP("Only invoked by the restart test in a separate process");const bool write=qEnvironmentVariable("COMPOSITOR_SESSION_PHASE")==s("write");
+        QSettings settings(profile+s("/native-settings.ini"),QSettings::IniFormat);const auto prior=settings.value(s("panels/v1/layout")).toByteArray();
+        MainWindow window(nullptr,profile);if(write)window.resize(1400,900);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));QTest::qWait(150);QVERIFY(!window.canvas());if(!write){settings.sync();QCOMPARE(settings.value(s("panels/v1/layout")).toByteArray(),prior);}
+        scene(window);QTest::qWait(300);auto *manager=window.findChild<PanelWorkspace *>();auto *properties=manager->findDockWidget(s("properties-dock"));auto *brush=manager->findDockWidget(s("brush-dock"));auto *history=manager->findDockWidget(s("history-dock"));auto *mask=manager->findDockWidget(s("mask-dock"));auto *information=manager->findDockWidget(s("information-dock"));
+        if(write){
+            manager->addDockWidgetTabToArea(brush,properties->dockAreaWidget());brush->setAsCurrentTab();information->setFloating();QTest::qWait(80);auto *floating=information->floatingDockContainer();floating->resize(340,420);floating->move(window.pos()+QPoint(160,120));
+            auto *grip=manager->findChild<QWidget *>(s("panel-column-resize"));QVERIFY(grip);auto *splitter=qobject_cast<QSplitter *>(grip->property("splitter").value<QObject *>());QVERIFY(splitter);auto sizes=splitter->sizes();splitter->setSizes({sizes.value(0)+sizes.value(1)-340,340});
+            mask->toggleView(false);history->autoHideDockContainer()->setSize(275);manager->showPanel(s("history-dock"));window.canvas()->setToolColors(QColor(s("#284f73")),QColor(s("#e5d8bc")));QTest::qWait(250);
+            settings.setValue(s("test/propertySize"),properties->dockAreaWidget()->size());settings.setValue(s("test/floatingGeometry"),floating->geometry());settings.sync();
+            capture(window,s("session-before-exit"));
+        }else{
+            QCOMPARE(properties->dockAreaWidget(),brush->dockAreaWidget());QCOMPARE(brush->dockAreaWidget()->currentDockWidget(),brush);QVERIFY(mask->isClosed());QVERIFY(information->isInFloatingContainer());QVERIFY(information->floatingDockContainer()->isVisible());QVERIFY(history->isAutoHide());QVERIFY(history->autoHideDockContainer()->isVisible());
+            const auto expected=settings.value(s("test/propertySize")).toSize(),actual=properties->dockAreaWidget()->size();qInfo()<<"PANEL SIZE"<<expected<<actual;QVERIFY(qAbs(expected.width()-actual.width())<=5);QVERIFY(qAbs(expected.height()-actual.height())<=5);
+            const auto geometry=settings.value(s("test/floatingGeometry")).toRect();const auto actualGeometry=information->floatingDockContainer()->geometry();qInfo()<<"FLOAT"<<geometry<<actualGeometry;QVERIFY((geometry.topLeft()-actualGeometry.topLeft()).manhattanLength()<=4);QCOMPARE(geometry.size(),actualGeometry.size());QVERIFY(qAbs(history->autoHideDockContainer()->width()-275)<=5);
+            QCOMPARE(window.canvas()->color,QColor(s("#284f73")));QCOMPARE(window.canvas()->backgroundColor,QColor(s("#e5d8bc")));capture(window,s("session-after-restart"));
+            // Closing and reopening keeps the group; home must not erase it.
+            properties->toggleView(false);manager->showPanel(s("properties-dock"));QCOMPARE(properties->dockAreaWidget(),brush->dockAreaWidget());brush->setAsCurrentTab();
+            auto *home=window.findChild<QToolButton *>(s("workspace-home"));QVERIFY(home);home->click();QTest::qWait(100);auto *resume=window.findChild<QPushButton *>(s("welcome-resume"));QVERIFY(resume);resume->click();QTest::qWait(150);QVERIFY(history->autoHideDockContainer()->isVisible());QVERIFY(information->floatingDockContainer()->isVisible());
+        }
+        QVERIFY(window.close());QTest::qWait(50);
+    }
+
     void persistentFlyoutAndColumnResize(){
         QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1360,860);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));scene(window);QTest::qWait(200);
         auto *manager=window.findChild<PanelWorkspace *>();QVERIFY(manager);auto *history=manager->findDockWidget(s("history-dock"));auto *properties=manager->findDockWidget(s("properties-dock"));auto *bar=manager->autoHideSideBar(ads::SideBarRight);
@@ -94,8 +169,8 @@ private slots:
         drag(properties->tabWidget(),brush->tabWidget()->mapToGlobal(brush->tabWidget()->rect().center()));
         QTRY_COMPARE(properties->dockAreaWidget(),brush->dockAreaWidget());capture(window,s("06-drag-grouped"));
         auto *groupGrip=brush->dockAreaWidget()->titleBar()->findChild<QWidget *>(s("panel-group-grip"));QVERIFY(groupGrip);drag(groupGrip,window.mapToGlobal(QPoint(520,40)));QTRY_VERIFY(brush->isInFloatingContainer());QVERIFY(properties->isInFloatingContainer());QCOMPARE(properties->dockAreaWidget(),brush->dockAreaWidget());capture(*brush->floatingDockContainer(),s("06b-drag-floating-group"));
-        auto *swatches=manager->findDockWidget(s("swatches-dock"));groupGrip=brush->dockAreaWidget()->titleBar()->findChild<QWidget *>(s("panel-group-grip"));drag(groupGrip,swatches->tabWidget()->mapToGlobal(swatches->tabWidget()->rect().center()));QTRY_COMPARE(brush->dockAreaWidget(),swatches->dockAreaWidget());
-        auto *collapse=brush->dockAreaWidget()->titleBar()->findChild<QToolButton *>(s("panel-column-collapse"));QVERIFY(collapse);QTest::mouseClick(collapse,Qt::LeftButton);QTRY_VERIFY(properties->isAutoHide());QVERIFY(brush->isAutoHide());capture(window,s("07-column-collapsed"));
+        auto *swatches=manager->findDockWidget(s("swatches-dock"));swatches->setAsCurrentTab();QTest::qWait(80);groupGrip=brush->dockAreaWidget()->titleBar()->findChild<QWidget *>(s("panel-group-grip"));drag(groupGrip,swatches->tabWidget()->mapToGlobal(swatches->tabWidget()->rect().center()));QTRY_COMPARE(brush->dockAreaWidget(),swatches->dockAreaWidget());
+        auto *collapse=brush->dockAreaWidget()->titleBar()->button(ads::TitleBarButtonAutoHide);QVERIFY(collapse);QTest::mouseClick(collapse,Qt::LeftButton);QTRY_VERIFY(properties->isAutoHide());QVERIFY(brush->isAutoHide());capture(window,s("07-column-collapsed"));
         auto *bar=manager->autoHideSideBar(ads::SideBarRight);auto *expand=bar->findChild<QToolButton *>(s("rail-expand"));QVERIFY(expand);QTest::mouseClick(expand,Qt::LeftButton);QTRY_VERIFY(!properties->isAutoHide());QCOMPARE(properties->dockAreaWidget(),brush->dockAreaWidget());capture(window,s("08-column-expanded"));
         manager->resetLayout();QTest::qWait(100);
         drag(properties->tabWidget(),bar->mapToGlobal(QPoint(bar->width()/2,bar->height()-80)));capture(window,s("08a-rail-drop-result"));QTRY_VERIFY(properties->isAutoHide());manager->showPanel(s("properties-dock"));QTRY_VERIFY(properties->autoHideDockContainer()->isVisible());QVERIFY(properties->autoHideDockContainer()->geometry().right()<bar->geometry().left());capture(window,s("08b-drag-to-rail"));

@@ -1,6 +1,9 @@
 #include "main-window.h"
 #include "domain/layer-commands.h"
 #include "render/compositor.h"
+#include "editor-icons.h"
+#include "domain/layer-commands.h"
+#include <QMenu>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QMouseEvent>
@@ -22,12 +25,35 @@ public:
     std::function<void(QString,bool)> selectTarget;
     std::function<void(QString)> openContents;
     using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *painter,const QStyleOptionViewItem &option,const QModelIndex &index)const override{
+        auto content=option;const bool locked=index.data(Qt::UserRole+5).toBool();
+        if(locked){auto background=option;background.text.clear();background.icon={};background.features={};QApplication::style()->drawPrimitive(QStyle::PE_PanelItemViewItem,&background,painter,option.widget);content.rect.adjust(0,0,-22,0);}
+        QStyledItemDelegate::paint(painter,content,index);
+        if(locked)editorIcon(s("lock")).paint(painter,QRect(option.rect.right()-19,option.rect.center().y()-8,16,16));
+    }
     bool editorEvent(QEvent *event,QAbstractItemModel *model,const QStyleOptionViewItem &option,const QModelIndex &index)override{
         if(event->type()==QEvent::MouseButtonDblClick&&index.data(Qt::UserRole+4).toBool()&&openContents){auto *mouse=static_cast<QMouseEvent *>(event);QStyleOptionViewItem styled(option);initStyleOption(&styled,index);const auto rectangle=styled.widget->style()->subElementRect(QStyle::SE_ItemViewItemDecoration,&styled,styled.widget);if(mouse->button()==Qt::LeftButton&&rectangle.contains(mouse->position().toPoint())&&mouse->position().x()-rectangle.x()<32){openContents(index.data(Qt::UserRole).toString());return true;}}
         if(event->type()==QEvent::MouseButtonRelease){auto *mouse=static_cast<QMouseEvent *>(event);QStyleOptionViewItem styled(option);initStyleOption(&styled,index);const auto rectangle=styled.widget->style()->subElementRect(QStyle::SE_ItemViewItemDecoration,&styled,styled.widget);if(mouse->button()==Qt::LeftButton&&rectangle.contains(mouse->position().toPoint())&&selectTarget){const bool mask=mouse->position().x()-rectangle.x()>=38;if(!mask||index.data(Qt::UserRole+2).toBool()){selectTarget(index.data(Qt::UserRole).toString(),mask);return true;}}}return QStyledItemDelegate::editorEvent(event,model,option,index);
     }
 };
-void MainWindow::setupLayerThumbnails(){auto *delegate=new LayerThumbnailDelegate(layers_);layers_->setItemDelegate(delegate);layers_->setIconSize({72,32});connect(layers_->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{refreshLayerThumbnails();});delegate->openContents=[this](const QString &id){run([&]{if(!canvas())return;canvas()->document()->selectLayer(id);editSmartObject();});};delegate->selectTarget=[this](const QString &id,bool mask){if(!canvas())return;auto *view=canvas();view->finishText(true);view->cancelGesture();view->document()->selectLayer(id);view->setMaskTarget(mask);refresh();if(mask){showPanel(s("mask-dock"));}};}
+void MainWindow::setupLayerThumbnails(){
+    layers_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(layers_,&QWidget::customContextMenuRequested,this,[this](QPoint point){
+        auto *view=canvas();auto *row=layers_->itemAt(point);if(!view||!row||view->document()->inTransaction())return;
+        const auto id=row->data(0,Qt::UserRole).toString();auto document=view->document();
+        if(!document->snapshot().selectedLayers.contains(id)){document->selectLayer(id);view->setMaskTarget(false,false);refresh();}
+        const auto state=document->snapshot();const auto *active=state.find(id);if(!active)return;
+        auto ids=state.selectedLayers;if(ids.isEmpty())ids.insert(id);bool locked=false,ownLocked=false;
+        for(const auto &selected:ids)if(const auto *layer=state.find(selected)){locked|=layerLocked(state,*layer);ownLocked|=layer->properties.value(s("locked")).toBool();}
+        QMenu menu(layers_);menu.setObjectName(s("layer-context-menu"));
+        menu.addAction(QStringLiteral("重命名图层…"),this,[this,row]{layers_->editItem(row,0);})->setEnabled(!locked&&ids.size()==1);
+        const auto command=[&](const QString &key,const QString &label,bool enabled){auto *entry=menu.addAction(label,this,[this,document,key]{run([&]{applyLayerCommand(*document,key);});});entry->setObjectName(key);entry->setEnabled(enabled);};
+        command(s("duplicate"),QStringLiteral("复制图层"),!locked);command(s("deleteLayer"),QStringLiteral("删除图层"),!locked);menu.addSeparator();
+        menu.addAction(ownLocked?QStringLiteral("解锁图层"):QStringLiteral("锁定图层"),this,[this,document,ids,ownLocked]{run([&]{document->edit(ownLocked?QStringLiteral("解锁图层"):QStringLiteral("锁定图层"),[&](Snapshot &snapshot){for(const auto &selected:ids)if(auto *layer=snapshot.find(selected))layer->properties[s("locked")]=!ownLocked;});});});
+        command(s("group"),QStringLiteral("编组"),!locked);command(s("ungroup"),QStringLiteral("取消编组"),!locked&&ids.size()==1&&active->type()==s("group"));menu.addSeparator();
+        menu.addAction(QStringLiteral("图层样式…"),this,[this]{if(auto *entry=findChild<QAction *>(s("layerStyles")))entry->trigger();})->setEnabled(!locked&&ids.size()==1);
+        menu.exec(layers_->viewport()->mapToGlobal(point));
+    });auto *delegate=new LayerThumbnailDelegate(layers_);layers_->setItemDelegate(delegate);layers_->setIconSize({72,32});connect(layers_->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{refreshLayerThumbnails();});delegate->openContents=[this](const QString &id){run([&]{if(!canvas())return;canvas()->document()->selectLayer(id);editSmartObject();});};delegate->selectTarget=[this](const QString &id,bool mask){if(!canvas())return;auto *view=canvas();view->finishText(true);view->cancelGesture();view->document()->selectLayer(id);view->setMaskTarget(mask);refresh();if(mask){showPanel(s("mask-dock"));}};}
 void MainWindow::refreshLayerThumbnails(){
     if(thumbnailsRefreshing_||!layers_||!tabs_||(canvas()&&canvas()->interacting()))return;
     const QScopedValueRollback<bool> thumbnailGuard(thumbnailsRefreshing_,true),refreshGuard(refreshing_,true);

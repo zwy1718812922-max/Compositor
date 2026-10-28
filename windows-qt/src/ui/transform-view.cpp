@@ -2,6 +2,7 @@
 #include "domain/layer-commands.h"
 #include <QPainter>
 #include <QLineF>
+#include <QPainterPath>
 #include <cmath>
 
 namespace compositor {
@@ -15,7 +16,7 @@ bool CanvasView::transformControlsVisible()const{return showTransform&&(!transfo
 std::optional<TransformFrame> CanvasView::visibleTransform()const{
     if(!transformControlsVisible()||textEditor_||(tool!=QStringLiteral("move")&&tool!=QStringLiteral("text")))return {};
     const auto *active=document_->snapshot().find(document_->snapshot().activeId());if(active&&active->properties.contains(QStringLiteral("artboard")))return {};
-    return transformFrame(document_->snapshot(),maskTarget);
+    auto frame=transformFrame(document_->snapshot(),maskTarget);if(frame)for(const auto &item:frame->items){const auto *layer=document_->snapshot().find(item.owner);if(!layer||layerLocked(document_->snapshot(),*layer))return {};}return frame;
 }
 QString CanvasView::transformHit(QPointF screen)const{
     const auto frame=visibleTransform();if(!frame)return {};
@@ -26,6 +27,16 @@ QString CanvasView::transformHit(QPointF screen)const{
     QPolygonF polygon;for(int i:{0,2,4,6})polygon<<points[i];
     if(!polygon.containsPoint(screen,Qt::OddEvenFill))for(int i:{0,2,4,6})if(QLineF(points[i],screen).length()<=16)return QStringLiteral("rotate");
     return {};
+}
+void CanvasView::updateTransformCursor(QPointF screen){
+    const auto hit=transformHit(screen);
+    if(hit==QStringLiteral("rotate")){
+        static const QCursor rotation=[] {QPixmap image(64,64);image.fill(Qt::transparent);image.setDevicePixelRatio(2);QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing);QPainterPath path;path.arcMoveTo(QRectF(7,7,18,18),35);path.arcTo(QRectF(7,7,18,18),35,270);path.moveTo(18,22);path.lineTo(22,25);path.lineTo(25,20);painter.setPen(QPen(Qt::black,4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));painter.drawPath(path);painter.setPen(QPen(Qt::white,2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));painter.drawPath(path);painter.end();return QCursor(image,16,16);}();setCursor(rotation);
+    }else if(hit==QStringLiteral("nw")||hit==QStringLiteral("se"))setCursor(Qt::SizeFDiagCursor);
+    else if(hit==QStringLiteral("ne")||hit==QStringLiteral("sw"))setCursor(Qt::SizeBDiagCursor);
+    else if(hit==QStringLiteral("n")||hit==QStringLiteral("s"))setCursor(Qt::SizeVerCursor);
+    else if(hit==QStringLiteral("w")||hit==QStringLiteral("e"))setCursor(Qt::SizeHorCursor);
+    else unsetCursor();
 }
 void CanvasView::paintTransform(QPainter &painter){
     const auto frame=visibleTransform();if(!frame)return;const auto points=handles(*frame,zoom_,pan_);
