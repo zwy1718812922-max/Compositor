@@ -64,6 +64,11 @@ private:
     void refreshViewportStatus();
     void constrainWorkspace();
     void setupWorkspaceWelcome();
+    void setHomeVisible(bool visible);
+    bool homeVisible_=false;
+    QPointer<QWidget> welcome_;
+    QList<QPointer<QWidget>> homeHiddenChrome_;
+    QStringList homeRecentPaths_;
     void refreshWorkspaceWelcome(bool showHome = false);
     void refreshFamiliarWorkspace();
     void setupWorkspacePanels();

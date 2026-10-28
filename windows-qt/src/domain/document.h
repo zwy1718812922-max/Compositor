@@ -39,6 +39,7 @@ public:
     const Snapshot &snapshot() const { return current_; }
     const QString &id() const { return id_; }
     quint64 revision() const { return revision_; }
+    quint64 selectionRevision()const{return selectionRevision_;}
     quint64 visualRevision() const { return visualRevision_; }
     bool dirty() const { return content_ != savedContent_; }
     bool inTransaction() const { return bool(before_); }
@@ -57,7 +58,7 @@ public:
     bool undo();
     bool redo();
     void selectLayer(const QString &id) { selectLayers({id},id); }
-    void selectLayers(const QSet<QString> &ids,const QString &active){if(inTransaction())return;QSet<QString> selected;for(const auto &id:ids)if(current_.find(id))selected.insert(id);if(current_.find(active)){selected.insert(active);current_.properties[QStringLiteral("activeId")]=active;}current_.selectedLayers=selected;}
+    void selectLayers(const QSet<QString> &ids,const QString &active){if(inTransaction())return;QSet<QString> selected;for(const auto &id:ids)if(current_.find(id))selected.insert(id);if(current_.find(active)){selected.insert(active);current_.properties[QStringLiteral("activeId")]=active;}current_.selectedLayers=selected;++selectionRevision_;}
     struct SaveToken { QString owner; quint64 serial, content, revision; Snapshot snapshot; };
     SaveToken beginSave();
     bool completeSave(const SaveToken &token, const QString &path);
@@ -67,6 +68,7 @@ public:
     void setDisplayName(const QString &name){displayName_=name.left(200);}
     void setOpenedPath(const QString &path) { path_ = path; }
 private:
+    quint64 selectionRevision_=0;
     struct Entry { Snapshot snapshot; quint64 content; QString label; };
     Snapshot current_;
     QString id_ = QUuid::createUuid().toString(QUuid::WithoutBraces), path_, label_,displayName_;

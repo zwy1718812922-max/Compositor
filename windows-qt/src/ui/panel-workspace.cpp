@@ -133,11 +133,17 @@ bool PanelWorkspace::restoreLayout(const QByteArray &bytes){
     else restoreState(previous,1);
     restoring_=false;decorateTimer_.start();QTimer::singleShot(0,this,&PanelWorkspace::recoverFloatingWindows);return okay;
 }
+void PanelWorkspace::setHomeMode(bool home){
+    if(homeMode_==home)return;
+    if(home){saveCurrent();homeMode_=true;saveTimer_.stop();decorateTimer_.stop();for(auto *dock:dockWidgetsMap()){if(dock->isInFloatingContainer()&&!dock->isClosed())homeFloatingDocks_.append(dock);}for(auto *floating:floatingWidgets())if(floating->isVisible())floating->hide();hide();}
+    else{homeMode_=false;show();for(auto &dock:homeFloatingDocks_)if(dock)dock->toggleView(true);homeFloatingDocks_.clear();decorateTimer_.start();}
+}
 void PanelWorkspace::saveCurrent(){
+    if(homeMode_)return;
     if(!ready_||restoring_||!hiddenLayout_.isEmpty())return;
     settings_->setValue(s("panels/v1/layout"),layoutState());settings_->sync();
 }
-void PanelWorkspace::scheduleSave(){if(!ready_||restoring_)return;saveTimer_.start();decorateTimer_.start();}
+void PanelWorkspace::scheduleSave(){if(!ready_||restoring_||homeMode_)return;saveTimer_.start();decorateTimer_.start();}
 void PanelWorkspace::initialize(QMenu *menu){
     resetLayout();
     if(!restoreLayout(settings_->value(s("panels/v1/layout")).toByteArray()))resetLayout();
@@ -224,7 +230,7 @@ void PanelWorkspace::rememberGroup(ads::CDockAreaWidget *area){
     previous.append(QJsonObject{{s("ids"),ids},{s("active"),area->currentDockWidget()->objectName()},{s("height"),area->height()}});collapsedGroups_=previous;
 }
 void PanelWorkspace::positionRail(){
-    if(positioning_||restoring_)return;positioning_=true;
+    if(positioning_||restoring_||homeMode_)return;positioning_=true;
     auto *bar=autoHideSideBar(ads::SideBarRight);auto *canvas=findDockWidget(s("canvas-dock"));auto *grid=qobject_cast<QGridLayout *>(layout());QSplitter *root=nullptr;
     if(canvas)for(auto *parent=canvas->parentWidget();parent&&parent!=this;parent=parent->parentWidget())if(auto *splitter=qobject_cast<QSplitter *>(parent);splitter&&splitter->orientation()==Qt::Horizontal&&splitter->count()==2&&splitter->widget(0)->isAncestorOf(canvas)){root=splitter;break;}
     // Reserve the existing splitter gutter, without putting a non-dock widget
@@ -285,6 +291,7 @@ void PanelWorkspace::decorate(){
     positionRail();
 }
 bool PanelWorkspace::eventFilter(QObject *object,QEvent *event){
+    if(homeMode_&&event->type()==QEvent::Shortcut)for(auto *dock:dockWidgetsMap())if(object==dock->toggleViewAction())return true;
     auto *widget=qobject_cast<QWidget *>(object);if(!widget)return false;
     if(widget->objectName()==s("panel-column-resize")){
         auto *mouse=dynamic_cast<QMouseEvent *>(event);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.14.0 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.15.0 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -208,3 +208,6 @@ target_link_libraries(real_psd_review PRIVATE compositor_ui)
 
 qt_add_executable(advanced_psd_tests tests/advanced-psd-tests.cpp)
 target_link_libraries(advanced_psd_tests PRIVATE compositor_ui Qt6::Test)
+
+qt_add_executable(home_performance_tests tests/home-performance-tests.cpp)
+target_link_libraries(home_performance_tests PRIVATE compositor_ui Qt6::Test)

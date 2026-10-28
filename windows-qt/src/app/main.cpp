@@ -34,6 +34,7 @@ int main(int argc, char *argv[]) {
     parser.addOption({QStringLiteral("cmyk-profile"),QStringLiteral("无嵌入 ICC 时的源 CMYK 配置文件"),QStringLiteral("path")});
     parser.addOption({QStringLiteral("profile"),QStringLiteral("配置与恢复资料目录"),QStringLiteral("directory")});
     parser.addOption({QStringLiteral("benchmark-plan"),QStringLiteral("运行隔离的本地 UI 测量计划"),QStringLiteral("json")});
+    parser.addPositionalArgument(QStringLiteral("files"),QStringLiteral("要打开的项目或图片"),QStringLiteral("[files...]"));
     parser.process(application);
     try {
         if(parser.isSet(QStringLiteral("benchmark-plan")))return compositor::runUiBenchmark(application,parser.value(QStringLiteral("benchmark-plan")));
@@ -54,6 +55,6 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         const auto profile=parser.isSet(QStringLiteral("profile"))?parser.value(QStringLiteral("profile")):QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-        compositor::MainWindow window(nullptr,profile); window.show(); return application.exec();
+        compositor::MainWindow window(nullptr,profile); window.show();const auto files=parser.positionalArguments();if(!files.isEmpty())QTimer::singleShot(0,&window,[&window,files]{for(const auto &path:files)window.run([&]{window.openPath(path);});}); return application.exec();
     } catch (const std::exception &error) { std::fprintf(stderr,"%s\n",error.what()); return 1; }
 }

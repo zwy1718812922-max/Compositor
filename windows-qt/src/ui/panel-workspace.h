@@ -18,6 +18,7 @@ public:
     void showPanel(const QString &id);
     void resetLayout();
     void saveCurrent();
+    void setHomeMode(bool home);
     QByteArray layoutState() const;
     bool restoreLayout(const QByteArray &state);
     void toggleColumn(ads::SideBarLocation side);
@@ -44,7 +45,8 @@ private:
     QList<int> columnStartSizes_;
     bool compactInitialColumn_=false;
     bool restoring_=false, ready_=false;
-    bool positioning_=false;
+    bool positioning_=false,homeMode_=false;
+    QList<QPointer<ads::CDockWidget>> homeFloatingDocks_;
     QPointer<QSplitter> railSplitter_;
     QByteArray hiddenLayout_;
     QList<QPointer<QWidget>> hiddenTools_;

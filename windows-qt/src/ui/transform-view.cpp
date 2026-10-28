@@ -11,8 +11,10 @@ static QPolygonF handles(const TransformFrame &frame,double zoom,QPointF pan){
     for(QPointF p:{QPointF(0,0),QPointF(w/2,0),QPointF(w,0),QPointF(w,h/2),QPointF(w,h),QPointF(w/2,h),QPointF(0,h),QPointF(0,h/2)})points<<pan+frame.transform.map(p)*zoom;
     const auto center=(points[0]+points[4])/2;auto direction=points[1]-center;const auto length=std::hypot(direction.x(),direction.y());direction=length>0?direction/length:QPointF(0,-1);points<<points[1]+direction*30;return points;
 }
+bool CanvasView::transformControlsVisible()const{return showTransform&&(!transformDismissed_||hiddenTransformId_!=document_->snapshot().activeId()||hiddenTransformSelection_!=document_->selectionRevision());}
 std::optional<TransformFrame> CanvasView::visibleTransform()const{
-    if(!showTransform||textEditor_||(tool!=QStringLiteral("move")&&tool!=QStringLiteral("text")))return {};
+    if(!transformControlsVisible()||textEditor_||(tool!=QStringLiteral("move")&&tool!=QStringLiteral("text")))return {};
+    const auto *active=document_->snapshot().find(document_->snapshot().activeId());if(active&&active->properties.contains(QStringLiteral("artboard")))return {};
     return transformFrame(document_->snapshot(),maskTarget);
 }
 QString CanvasView::transformHit(QPointF screen)const{

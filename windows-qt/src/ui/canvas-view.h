@@ -106,6 +106,8 @@ public:
     void setZoom(double scale,QPointF anchor);
     QString renderBackend() const;
     bool effectsReady()const;
+    bool interacting()const{return dragging_||panning_||interactionSettleTimer_.isActive();}
+    bool transformControlsVisible()const;
     void refreshPreview();
     QRect effectsCachedRegion()const{return effectsRegion_;}
     QImage contentPreview(QRect rectangle,double scale=1);
@@ -130,7 +132,10 @@ private:
     void pumpColorSample();
     friend class CanvasSurface;
     CanvasSurface *surface_=nullptr;
-    QTimer surfaceResizeTimer_;
+    QTimer surfaceResizeTimer_,interactionSettleTimer_;
+    quint64 hiddenTransformSelection_=0;
+    QString hiddenTransformId_;
+    bool transformDismissed_=false;
     void paintCanvas(QPainter &painter,bool content=true,bool overlays=true);
     struct FramePreview;
     std::array<std::shared_ptr<FramePreview>,2> framePreviews_;
