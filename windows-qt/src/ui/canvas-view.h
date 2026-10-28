@@ -12,6 +12,7 @@
 #include <QTimer>
 #include <functional>
 #include <array>
+#include <QCache>
 
 namespace compositor {
 class CanvasSurface;
@@ -149,6 +150,10 @@ private:
     bool effectsRegionReady(QRect rectangle,double scale=0)const;
     QImage cachedEffectsPreview(QRect rectangle,double scale)const;
     void cancelEffects();
+    struct ZoomPresentation;
+    std::shared_ptr<ZoomPresentation> zoomPresentation_;
+    QCache<quint64,QImage> zoomTiles_{64*1024*1024};
+    void paintZoomPresentation(QPainter &painter);
     TiledImage effectsCache_;
     QRect effectsRegion_,effectsRequestedRegion_;
     std::optional<quint64> effectsVisual_,effectsRequested_;

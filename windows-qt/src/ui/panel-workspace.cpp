@@ -74,6 +74,7 @@ QToolButton#rail-expand:hover{background:#626262;}
 
 PanelWorkspace::PanelWorkspace(QMainWindow *window,QSettings *settings):CDockManager(window),settings_(settings){
     setObjectName(s("panel-workspace"));
+    if(layout())layout()->setContentsMargins(0,0,8,6);
     compactInitialColumn_=settings_->value(s("panels/compactWidthsVersion")).toInt()<1;
     setStyleSheet(editorWorkspaceStyle()+dockingStyle());
     saveTimer_.setSingleShot(true);saveTimer_.setInterval(600);

@@ -281,7 +281,7 @@ void MainWindow::openPath(const QString &path,const QByteArray &sourceProfile){
         QPointer<QDialog> progress=new QDialog(this);progress->setObjectName(s("psd-import-progress"));progress->setWindowTitle(QStringLiteral("导入 PSD"));progress->setWindowModality(Qt::WindowModal);progress->setAttribute(Qt::WA_DeleteOnClose);progress->setFixedWidth(340);
         auto *layout=new QVBoxLayout(progress);layout->setContentsMargins(16,18,16,18);auto *bar=new QProgressBar(progress);bar->setObjectName(s("psd-import-bar"));bar->setRange(0,100);bar->setValue(0);layout->addWidget(bar);auto *timer=new QTimer(progress);connect(timer,&QTimer::timeout,bar,[bar,percent]{bar->setValue(percent->load());});timer->start(40);progress->show();
         try{const auto job=jobs_.submit(s("workspace"),QStringLiteral("导入 PSD"),128LL*1024*1024,[path,sourceProfile,result,pool,percent](const Scheduler::Cancellation &cancel)->QVariant{*result=PsdStore::load(path,pool,sourceProfile,[cancel]{return cancel->load();},[percent](int value){percent->store(value);});return true;},[this,path,result,progress](const Scheduler::Result &outcome){
-            if(outcome.cancelled)return;const auto dismiss=qScopeGuard([progress]{if(progress)progress->accept();});
+            if(outcome.cancelled)return;auto dismiss=qScopeGuard([progress]{if(progress)progress->accept();});
             if(!outcome.error.isEmpty()){
                 if(outcome.error.contains(s("no embedded ICC profile"))){const auto profilePath=QFileDialog::getOpenFileName(this,QStringLiteral("选择该 PSD 的源 CMYK 配置文件"),{},s("ICC (*.icc *.icm)"));if(profilePath.isEmpty())return;QFile file(profilePath);if(!file.open(QIODevice::ReadOnly)||file.size()>16*1024*1024){statusBar()->showMessage(QStringLiteral("无法读取此 ICC 配置文件。"),15000);return;}openPath(path,file.readAll());}
                 else {if(homeVisible_)QMessageBox::warning(this,QStringLiteral("无法打开文件"),outcome.error);else statusBar()->showMessage(outcome.error,15000);}return;
@@ -289,6 +289,9 @@ void MainWindow::openPath(const QString &path,const QByteArray &sourceProfile){
             // Preserve the imported layers without interrupting opening with a
             // material report. The source PSD remains untouched.
             setProperty("lastPsdReport",QStringLiteral("%1\n恢复图层：%2\n\n%3").arg(path).arg(result->snapshot.layers.size()).arg(result->warnings.join(QLatin1Char('\n'))));addDocument(result->snapshot,true,{},QFileInfo(path).completeBaseName());rememberRecent(path);
+            // Opening finishes when the complete sharp camera source is ready.
+            // Keep the existing progress-only dialog modal during preparation.
+            if(progress){dismiss.dismiss();if(auto *bar=progress->findChild<QProgressBar *>(s("psd-import-bar")))bar->setRange(0,0);auto *ready=new QTimer(progress);ready->setInterval(25);QPointer<CanvasView> view(canvas());connect(ready,&QTimer::timeout,this,[this,progress,view]{if(!progress)return;const auto failure=view?view->property("sourcePresentationError").toString():QString();if(!view||!failure.isEmpty()||(!view->property("initializingPreview").toBool()&&!view->property("sourcePresentationPending").toBool()&&view->effectsReady())){progress->accept();if(!failure.isEmpty())QMessageBox::warning(this,QStringLiteral("无法准备清晰视图"),failure);}});ready->start();}
         });connect(progress,&QDialog::rejected,this,[this,job]{jobs_.cancel(job);});}catch(...){if(progress)progress->accept();throw;}return;
     }
     auto result=std::make_shared<Snapshot>();auto pool=pool_;
