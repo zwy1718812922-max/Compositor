@@ -4,6 +4,7 @@
 #include "filters.h"
 #include "filtered-raster.h"
 #include <QJsonArray>
+#include <QElapsedTimer>
 #include <QSet>
 #include <QPainterPath>
 #include <algorithm>
@@ -41,6 +42,18 @@ static QRect surfaceBounds(const Snapshot &snapshot,const Layer &layer){
     const double text=layer.type()==s("text")&&layer.pixels.isNull()?properties.value(s("fontSize")).toDouble()*scale:2;
     const double pad=effectPadding(properties)+filters*scale+maskPad+text;
     return layerTransform(properties).mapRect(local.adjusted(-stroke,-stroke,stroke,stroke)).adjusted(-pad,-pad,pad,pad).toAlignedRect();
+}
+TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled,SourcePresentationStats *stats){
+    const RenderCancellationScope scope(cancelled);checkRenderCancellation();SourcePresentationStats measured;bool reusable=snapshot.properties.value(s("colorMode")).toString(s("RGB"))==s("RGB");qint64 bytes=0;
+    for(const auto &layer:snapshot.layers){if(!layerIsRendered(snapshot,layer))continue;if(layer.type()==s("group")){if(hasEffects(layer))reusable=false;continue;}if(layer.type()!=s("raster")&&(layer.type()!=s("text")||layer.pixels.isNull())){reusable=false;continue;}
+        const auto props=layer.properties;const double x=props.value(s("x")).toDouble(),y=props.value(s("y")).toDouble();if(x!=std::floor(x)||y!=std::floor(y))reusable=false;
+        auto local=props;local[s("x")]=0;local[s("y")]=0;const int padding=effectPadding(props)+4;const auto bounds=layerTransform(local).mapRect(QRectF({},layerSize(layer))).toAlignedRect().adjusted(-padding,-padding,padding,padding);const qint64 pixels=qint64(bounds.width())*bounds.height();if(pixels>16LL*1024*1024){if(hasEffects(layer)||!layer.mask.isNull()||!props.value(s("filters")).toArray().isEmpty())reusable=false;continue;}bytes+=pixels*4;if(bytes>192LL*1024*1024)reusable=false;
+    }
+    // Prepare each native surface once, then reuse it for the sharp source and
+    // subsequent gestures. Complex or oversized documents keep the paged path.
+    const auto warm=[&]{QElapsedTimer timer;timer.start();for(const auto &layer:snapshot.layers)if(layerIsRendered(snapshot,layer)){checkRenderCancellation();(void)nativeLayerSurface(layer,1);}measured.warmMs=timer.nsecsElapsed()/1e6;};
+    TiledImage output;QElapsedTimer timer;if(reusable){warm();timer.start();output=TiledImage(snapshot.size().width(),snapshot.size().height(),pool);const int halo=maskHalo(snapshot);for(int y=0;y<snapshot.size().height();y+=512)for(int x=0;x<snapshot.size().width();x+=512){checkRenderCancellation();const QRect part(x,y,std::min(512,snapshot.size().width()-x),std::min(512,snapshot.size().height()-y));const auto region=part.adjusted(-halo,-halo,halo,halo);output.replaceRegion(part.topLeft(),render(snapshot,region,1,true,false,true).copy(halo,halo,part.width(),part.height()),cancelled);}measured.reused=true;measured.composeMs=timer.nsecsElapsed()/1e6;}
+    else{timer.start();output=renderTiled(snapshot,QRect({},snapshot.size()),pool,true,cancelled);measured.composeMs=timer.nsecsElapsed()/1e6;warm();}checkRenderCancellation();if(stats)*stats=measured;return output;
 }
 TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof,const std::function<bool()> &cancelled,bool whiteBackground){
     const RenderCancellationScope cancellation(cancelled);const auto check=[]{checkRenderCancellation();};check();
