@@ -154,6 +154,11 @@ private:
     std::shared_ptr<ZoomPresentation> zoomPresentation_;
     QCache<quint64,QImage> zoomTiles_{64*1024*1024};
     void paintZoomPresentation(QPainter &painter);
+    void paintSharpCamera(QPainter &painter);
+    QImage sharpCameraPixels_;
+    QRect sharpCameraRectangle_;
+    double sharpCameraScale_=0;
+    std::optional<quint64> sharpCameraVisual_;
     TiledImage effectsCache_;
     QRect effectsRegion_,effectsRequestedRegion_;
     std::optional<quint64> effectsVisual_,effectsRequested_;
