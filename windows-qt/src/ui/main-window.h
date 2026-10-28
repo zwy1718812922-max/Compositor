@@ -47,6 +47,8 @@ private:
     QTabWidget *tabs_ = nullptr;
     QTreeWidget *layers_ = nullptr;
     LayerInspector *inspector_=nullptr;
+    QPointer<QWidget> toolProperties_;
+    void refreshToolProperties();
     LayerInspector *maskInspector_=nullptr;
     QByteArray defaultLayout_;
     PanelWorkspace *panelWorkspace_=nullptr;

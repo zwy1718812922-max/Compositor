@@ -166,6 +166,9 @@ private:
     struct PendingMove {QPointF start,last;Qt::KeyboardModifiers modifiers;bool released=false;};
     std::optional<PendingMove> pendingMove_;
     void replayPendingMove();
+    bool beginCurveEdit(QPointF screen);
+    void updateCurveNodeHover(QPointF screen);
+    int curveNodeHover_=-1;
     struct CameraTarget {double zoom;QPointF pan;};
     std::optional<CameraTarget> cameraTarget_;
     Scheduler cameraJobs_{nullptr,1};

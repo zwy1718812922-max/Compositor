@@ -1,6 +1,7 @@
 #pragma once
 #include "domain/document.h"
 #include <QFormLayout>
+#include <QPointer>
 #include <QScrollArea>
 #include <functional>
 
@@ -10,6 +11,7 @@ public:
     explicit LayerInspector(QWidget *parent=nullptr,bool maskOnly=false);
     ~LayerInspector() override;
     void setDocument(std::shared_ptr<Document> document,bool force=false);
+    void setToolPanel(QWidget *panel);
     std::function<void()> changed;
     std::function<void()> resetDefaults;
     std::function<void(QPointF)> coordinatesShifted;
@@ -20,6 +22,7 @@ private:
     std::shared_ptr<Document> document_;
     QString owner_,layer_,type_,shapeSignature_;
     QWidget *body_=nullptr;
+    QPointer<QWidget> toolPanel_;
     QFormLayout *form_=nullptr;
     std::vector<Binding> bindings_;
     bool refreshing_=false;

@@ -262,7 +262,7 @@ void MainWindow::refresh() {
         documentStatus_->setText(QStringLiteral("%1 × %2 px   %3%   %4 dpi   %5   %6").arg(snapshot.size().width()).arg(snapshot.size().height()).arg(qRound(view->zoom()*100)).arg(snapshot.properties.value(s("resolution")).toDouble(300)).arg(snapshot.properties.value(s("colorMode")).toString(s("RGB"))).arg(view->maskTarget?QStringLiteral("绘制蒙版"):QStringLiteral("绘制图层")));view->refreshPreview();
     }
     if(!canvas()){inspector_->setDocument({});documentStatus_->clear();for(const auto &name:{s("artboard-options"),s("gradient-options"),s("curve-options"),s("selection-options")})if(auto *bar=findChild<QToolBar *>(name))bar->hide();}
-    refreshFamiliarWorkspace();
+    refreshFamiliarWorkspace();refreshToolProperties();
     if(homeVisible_){for(auto *bar:findChildren<QToolBar *>())bar->hide();menuBar()->hide();statusBar()->hide();}
     refreshing_ = false;
     if(!recoveryTimer_.isActive())recoveryTimer_.start();
