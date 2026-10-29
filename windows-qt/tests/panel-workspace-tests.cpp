@@ -85,6 +85,7 @@ private slots:
         QTimer::singleShot(60,&window,[&]{auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());QVERIFY(menu);QCOMPARE(menu->objectName(),s("layer-context-menu"));QCOMPARE(document->snapshot().selectedLayers.size(),2);QVERIFY(menu->findChild<QAction *>(s("duplicate")));capture(window,s("layer-context-menu"));menu->close();});
         const auto at=tree->visualItemRect(row).center();QTest::mousePress(tree->viewport(),Qt::RightButton,Qt::NoModifier,at);QTest::mouseRelease(tree->viewport(),Qt::RightButton,Qt::NoModifier,at);QMetaObject::invokeMethod(tree,"customContextMenuRequested",Qt::DirectConnection,Q_ARG(QPoint,at));
         capture(window,s("editing-controls"));
+        {auto *field=window.findChild<QDoubleSpinBox *>(s("property-opacity"));QVERIFY(field);QVERIFY(field->width()>=64);QVERIFY(field->width()<=104);capture(*field->parentWidget(),s("image-properties"));}
     }
     void collapsedGroupPlacement(){
         QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1400,900);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));scene(window);QTest::qWait(200);

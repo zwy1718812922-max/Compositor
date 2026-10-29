@@ -11,6 +11,8 @@
 #include <QCheckBox>
 #include <QJsonArray>
 #include <QDir>
+#include <QStyleOptionComboBox>
+#include <QStyle>
 #include <QtTest>
 using namespace compositor;
 static QString s(const char *v){return QString::fromLatin1(v);}
@@ -29,6 +31,26 @@ private slots:
         for(const auto &[tool,field]:fields){v->changeTool(s(tool));QCoreApplication::processEvents();auto *panel=window.findChild<QWidget *>(s("tool-properties"));QVERIFY(panel);QCOMPARE(panel->property("tool").toString(),s(tool));auto *control=panel->findChild<QWidget *>(s("tool-property-")+s(field));QVERIFY2(control,field);QVERIFY2(!control->isHidden(),field);}
         v->changeTool(s("brush"));QCoreApplication::processEvents();number(window,"tool-property-brush-size",47);QCOMPARE(v->diameter,47.);auto *source=window.findChild<QDoubleSpinBox *>(s("brush-size"));source->setValue(63);QCOMPARE(window.findChild<QDoubleSpinBox *>(s("tool-property-brush-size"))->value(),63.);capture(window,s("brush-properties"));
         v->changeTool(s("wand"));QCoreApplication::processEvents();auto *mirror=window.findChild<QComboBox *>(s("tool-property-selection-mode"));QVERIFY(mirror);mirror->setCurrentIndex(1);QMetaObject::invokeMethod(mirror,"activated",Qt::DirectConnection,Q_ARG(int,1));QCOMPARE(v->selectionMode,s("add"));capture(window,s("selection-properties"));
+    }
+    void compactProperties(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());prepare(window);auto *v=window.canvas();
+        for(const auto &tool:{s("brush"),s("penInterpolate")}){
+            v->changeTool(tool);QCoreApplication::processEvents();auto *panel=window.findChild<QWidget *>(s("tool-properties"));QVERIFY(panel);
+            for(int width:{220,260,300,360}){
+                panel->setFixedWidth(width);QTest::qWait(100);
+                const auto names=tool==s("brush")?QStringList{s("brush-size"),s("brush-hardness"),s("brush-opacity"),s("brush-flow")}:QStringList{s("curve-degree"),s("curve-tool-strokeWidth"),s("curve-tool-pathStyle"),s("curve-tool-lineCap"),s("curve-tool-dashLength"),s("curve-tool-dashGap")};
+                QList<QRect> bounds;
+                for(const auto &name:names){auto *control=panel->findChild<QWidget *>(s("tool-property-")+name);QVERIFY(control);for(auto *ancestor=control->parentWidget();ancestor;ancestor=ancestor->parentWidget()){QVERIFY2(ancestor->rect().contains(QRect(control->mapTo(ancestor,QPoint()),control->size())),qPrintable(name+QStringLiteral(" clipped at %1").arg(width)));if(ancestor==panel)break;}const QRect rect(control->mapTo(panel,QPoint()),control->size());QVERIFY2(panel->rect().contains(rect),qPrintable(name+QStringLiteral(" at %1").arg(width)));for(const auto &previous:bounds)QVERIFY(!previous.intersects(rect));bounds.append(rect);}
+                if(width>=260)QCOMPARE(bounds[0].top(),bounds[1].top());
+                if(!output.isEmpty()){QDir().mkpath(output);panel->grab().save(output+s("/")+tool+QStringLiteral("-%1.png").arg(width));}
+            }
+            panel->setMinimumWidth(0);panel->setMaximumWidth(QWIDGETSIZE_MAX);
+        }
+        auto *category=window.findChild<QComboBox *>(s("brush-category"));QVERIFY(category);category->ensurePolished();
+        QStyleOptionComboBox option;option.initFrom(category);option.editable=false;option.frame=true;option.currentText=category->currentText();
+        const auto textRect=category->style()->subControlRect(QStyle::CC_ComboBox,&option,QStyle::SC_ComboBoxEditField,category);
+        for(int i=0;i<category->count();++i)QVERIFY2(category->fontMetrics().horizontalAdvance(category->itemText(i))<=textRect.width(),qPrintable(category->itemText(i)));
+        capture(window,s("compact-properties-workspace"));
     }
     void curveEditingAndDefaults(){
         QTemporaryDir profile;QString saved;{
