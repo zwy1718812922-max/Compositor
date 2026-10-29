@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.16.3 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.16.4 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -89,6 +89,7 @@ endif()
 add_library(compositor_ui STATIC
     src/ui/brush-library.cpp
     src/ui/brush-studio.cpp
+    src/ui/pressure-feedback.cpp
     src/ui/editor-theme.cpp
     src/ui/workspace-welcome.cpp
     src/ui/reference-workspace.cpp

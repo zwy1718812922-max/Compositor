@@ -8,11 +8,17 @@
 
 static void initializeBrushResources(){Q_INIT_RESOURCE(brushes);}
 namespace compositor {
+double BrushProfile::mappedPressure(double raw)const{
+    const double low=std::isfinite(pressureMin)?std::clamp(pressureMin,0.,.95):0;
+    const double high=std::isfinite(pressureMax)?std::clamp(pressureMax,low+.05,1.):1;
+    const double gamma=std::isfinite(pressureGamma)?std::clamp(pressureGamma,.2,3.):1;
+    return std::pow(std::clamp(((std::isfinite(raw)?raw:0)-low)/(high-low),0.,1.),gamma);
+}
 QJsonObject BrushProfile::toJson()const{
     QJsonObject j{{QStringLiteral("id"),id},{QStringLiteral("name"),name},{QStringLiteral("category"),category},{QStringLiteral("source"),QString::fromUtf8(source)}};
 #define NUMBER(field) j[QStringLiteral(#field)]=field
     NUMBER(diameter);NUMBER(hardness);NUMBER(opacity);NUMBER(flow);NUMBER(spacing);NUMBER(smoothing);NUMBER(roundness);NUMBER(angle);NUMBER(scatter);NUMBER(grain);NUMBER(minSize);NUMBER(pressureGamma);NUMBER(sprayRate);
-    NUMBER(pressureSize);NUMBER(pressureFlow);NUMBER(pressureOpacity);NUMBER(spray);
+    NUMBER(pressureMin);NUMBER(pressureMax);NUMBER(pressureSize);NUMBER(pressureFlow);NUMBER(pressureOpacity);NUMBER(spray);
 #undef NUMBER
     return j;
 }
@@ -22,6 +28,8 @@ BrushProfile BrushProfile::fromJson(const QJsonObject &j){
 #define NUMBER(field,low,high) p.field=number(#field,p.field,low,high)
     NUMBER(diameter,1,1000);NUMBER(hardness,0,1);NUMBER(opacity,0,1);NUMBER(flow,0,1);NUMBER(spacing,.03,2);NUMBER(smoothing,0,1);NUMBER(roundness,.1,1);NUMBER(angle,-180,180);NUMBER(scatter,0,3);NUMBER(grain,0,1);NUMBER(minSize,.01,1);NUMBER(pressureGamma,.2,3);NUMBER(sprayRate,1,60);
 #undef NUMBER
+    p.pressureMin=number("pressureMin",0,0,.95);p.pressureMax=number("pressureMax",1,.05,1);
+    if(p.pressureMax-p.pressureMin<.05-1e-9){p.pressureMin=0;p.pressureMax=1;}
     p.pressureSize=j.value(QStringLiteral("pressureSize")).toBool();p.pressureFlow=j.value(QStringLiteral("pressureFlow")).toBool();p.pressureOpacity=j.value(QStringLiteral("pressureOpacity")).toBool();p.spray=j.value(QStringLiteral("spray")).toBool();return p;
 }
 std::vector<BrushProfile> builtinBrushes(){

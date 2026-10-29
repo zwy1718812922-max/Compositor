@@ -1,6 +1,11 @@
 #include "raster/brush-stroke.h"
 #include "ui/brush-studio.h"
 #include "ui/brush-library.h"
+#include "ui/pressure-feedback.h"
+#include <QComboBox>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <limits>
 #include "ui/main-window.h"
 #include "ui/editor-theme.h"
 #include "render/compositor.h"
@@ -24,6 +29,41 @@ class BrushTests:public QObject {
     }
     static void capture(QWidget &widget,const QString &name){const auto path=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");if(path.isEmpty())return;QDir().mkpath(path);QVERIFY(widget.grab().save(path+QLatin1Char('/')+name+s(".png")));}
 private slots:
+    void pressureCalibrationMapping(){
+        BrushProfile profile;QCOMPARE(profile.mappedPressure(.27),.27);profile.pressureMin=.2;profile.pressureMax=.8;profile.pressureGamma=2;
+        QCOMPARE(profile.mappedPressure(.1),0.);QVERIFY(std::abs(profile.mappedPressure(.5)-.25)<1e-12);QCOMPARE(profile.mappedPressure(.9),1.);QCOMPARE(profile.mappedPressure(std::numeric_limits<double>::quiet_NaN()),0.);
+        const auto saved=BrushProfile::fromJson(profile.toJson());QCOMPARE(saved.pressureMin,.2);QCOMPARE(saved.pressureMax,.8);QCOMPARE(saved.pressureGamma,2.);QCOMPARE(BrushProfile::fromJson({}).mappedPressure(.27),.27);
+        auto invalid=profile.toJson();invalid[s("pressureMin")]=.9;invalid[s("pressureMax")]=.1;auto clean=BrushProfile::fromJson(invalid);QCOMPARE(clean.pressureMin,0.);QCOMPARE(clean.pressureMax,1.);
+        profile.pressureSize=profile.pressureFlow=profile.pressureOpacity=true;profile.diameter=40;
+        QCOMPARE(stroke(profile,.12,false).pixelHash(),stroke(profile,.98,false).pixelHash());auto identity=profile;identity.pressureMin=0;identity.pressureMax=1;identity.pressureGamma=1;QCOMPARE(stroke(profile,.12,false).pixelHash(),stroke(identity,1,false).pixelHash());
+        QVERIFY(stroke(profile,.3,true).contentBounds().height()<stroke(profile,.7,true).contentBounds().height());
+        QCOMPARE(stroke(profile,1,true).pixelHash(),stroke(identity,1,true).pixelHash());
+    }
+    void pressureFeedbackLifecycle(){
+        QWidget pad,other;PressureFeedback feedback;BrushProfile profile;profile.pressureMin=.2;profile.pressureMax=.8;profile.pressureGamma=2;feedback.profile=[&]{return profile;};feedback.watch(&pad);
+        QPointingDevice pen(s("Meter pen"),204,QInputDevice::DeviceType::Stylus,QPointingDevice::PointerType::Pen,QInputDevice::Capability::Position|QInputDevice::Capability::Pressure,1,2);
+        const auto send=[&](QWidget *target,QEvent::Type type,double pressure){QTabletEvent event(type,&pen,{50,50},{50,50},pressure,0,0,0,0,0,Qt::NoModifier,type==QEvent::TabletMove?Qt::NoButton:Qt::LeftButton,type==QEvent::TabletRelease?Qt::NoButton:Qt::LeftButton);QApplication::sendEvent(target,&event);};
+        send(&pad,QEvent::TabletPress,.5);QCOMPARE(feedback.rawPressure(),.5);QVERIFY(std::abs(feedback.outputPressure()-.25)<1e-12);QVERIFY(feedback.penInput());send(&pad,QEvent::TabletMove,.8);QCOMPARE(feedback.outputPressure(),1.);
+        send(&pad,QEvent::TabletRelease,0);QCOMPARE(feedback.rawPressure(),0.);QCOMPARE(feedback.outputPressure(),0.);QTest::mousePress(&pad,Qt::LeftButton);QVERIFY(!feedback.penInput());QCOMPARE(feedback.outputPressure(),0.);QTest::mouseRelease(&pad,Qt::LeftButton);
+        send(&pad,QEvent::TabletPress,.7);QTest::keyClick(&pad,Qt::Key_Escape);QCOMPARE(feedback.rawPressure(),0.);send(&pad,QEvent::TabletPress,.7);feedback.watch(&other);QCOMPARE(feedback.rawPressure(),0.);send(&pad,QEvent::TabletMove,.8);QCOMPARE(feedback.rawPressure(),0.);send(&other,QEvent::TabletPress,.6);QCOMPARE(feedback.rawPressure(),.6);feedback.enabled=[]{return false;};send(&other,QEvent::TabletMove,.8);QCOMPARE(feedback.rawPressure(),0.);
+    }
+    void studioPressureCalibration(){
+        BrushProfile profile;profile.pressureSize=true;BrushStudio studio(profile);studio.show();QVERIFY(QTest::qWaitForWindowExposed(&studio));studio.findChild<QListWidget *>(s("brush-sections"))->setCurrentRow(4);QTest::qWait(150);
+        auto *pad=studio.findChild<QWidget *>(s("brush-test-pad"));auto *light=studio.findChild<QPushButton *>(s("pressure-capture-light"));auto *heavy=studio.findChild<QPushButton *>(s("pressure-capture-heavy"));auto *feedback=dynamic_cast<PressureFeedback *>(studio.findChild<QWidget *>(s("pressure-feedback")));QVERIFY(pad&&light&&heavy&&feedback);
+        QPointingDevice pen(s("Calibration pen"),205,QInputDevice::DeviceType::Stylus,QPointingDevice::PointerType::Pen,QInputDevice::Capability::Position|QInputDevice::Capability::Pressure,1,2);
+        const auto send=[&](QEvent::Type type,double pressure,int index){QPointF point(45+index*20,130);QTabletEvent event(type,&pen,point,pad->mapToGlobal(point.toPoint()),pressure,0,0,0,0,0,Qt::NoModifier,type==QEvent::TabletMove?Qt::NoButton:Qt::LeftButton,type==QEvent::TabletRelease?Qt::NoButton:Qt::LeftButton);event.setTimestamp(1000+index*10);QApplication::sendEvent(pad,&event);};
+        light->click();QTest::mouseClick(pad,Qt::LeftButton,Qt::NoModifier,{40,40});QCOMPARE(studio.resultProfile().pressureMin,0.);QVERIFY(light->isChecked());
+        send(QEvent::TabletPress,.1,0);send(QEvent::TabletMove,.12,1);send(QEvent::TabletMove,.14,2);send(QEvent::TabletMove,.12,3);send(QEvent::TabletMove,.1,4);send(QEvent::TabletRelease,0,5);QCOMPARE(studio.resultProfile().pressureMin,.12);QVERIFY(!light->isChecked());
+        heavy->click();for(int i=0;i<5;++i)send(i?QEvent::TabletMove:QEvent::TabletPress,.13,i);send(QEvent::TabletRelease,0,5);QCOMPARE(studio.resultProfile().pressureMax,1.);QVERIFY(heavy->isChecked());
+        for(int i=0;i<5;++i)send(i?QEvent::TabletMove:QEvent::TabletPress,.82,i);send(QEvent::TabletRelease,0,5);QCOMPARE(studio.resultProfile().pressureMax,.82);QVERIFY(!heavy->isChecked());
+        QTest::qWait(150);send(QEvent::TabletPress,.47,0);QCOMPARE(feedback->rawPressure(),.47);QVERIFY(std::abs(feedback->outputPressure()-.5)<1e-12);capture(studio,s("pressure-calibration-live"));send(QEvent::TabletRelease,0,1);
+        QTemporaryDir directory;QSettings settings(directory.filePath(s("pressure.ini")),QSettings::IniFormat);{BrushLibrary library(&settings);library.storeCurrent(studio.resultProfile());}BrushLibrary restored(&settings);QCOMPARE(restored.current().pressureMin,.12);QCOMPARE(restored.current().pressureMax,.82);
+        studio.findChild<QPushButton *>(s("pressure-reset"))->click();QCOMPARE(studio.resultProfile().pressureMin,0.);QCOMPARE(studio.resultProfile().pressureMax,1.);QCOMPARE(studio.resultProfile().pressureGamma,1.);QVERIFY(studio.resultProfile().pressureSize);
+        light->click();send(QEvent::TabletPress,.2,0);send(QEvent::TabletRelease,0,1);QVERIFY(light->isChecked());QCOMPARE(studio.resultProfile().pressureMin,0.);light->click();QVERIFY(!light->isChecked());
+        studio.findChild<QDoubleSpinBox *>(s("studio-pressure-min"))->setValue(40);studio.findChild<QDoubleSpinBox *>(s("studio-pressure-max"))->setValue(20);QCOMPARE(studio.resultProfile().pressureMax,.45);studio.findChild<QPushButton *>(s("brush-reset"))->click();QCOMPARE(studio.resultProfile().pressureMin,0.);QCOMPARE(studio.resultProfile().pressureMax,1.);
+        studio.resize(880,590);QTest::qWait(150);QCOMPARE(studio.size(),QSize(880,590));for(auto *scroll:studio.findChildren<QScrollArea *>())if(scroll->isVisible())QCOMPARE(scroll->horizontalScrollBar()->maximum(),0);capture(studio,s("pressure-calibration-compact"));studio.reject();QCOMPARE(restored.current().pressureMin,.12);
+    }
+
     void strokeStartWidth_data(){
         QTest::addColumn<QString>("id");for(const auto &id:{s("round-hard"),s("pen"),s("pointy_ink"),s("slow_ink")})QTest::newRow(qPrintable(id))<<id;
     }
@@ -42,9 +82,9 @@ private slots:
         auto erased=next;QImage empty(1200,900,QImage::Format_RGBA8888);empty.fill(Qt::transparent);erased.layers[0].pixels.replaceRegion({},empty);QVERIFY(!erased.layers[0].pixels.changedTileBounds(next.layers[0].pixels).isEmpty());const auto removed=renderPresentationSource(erased,pool,{},&stats,&next,&partial);QCOMPARE(removed.pixelHash(),renderPresentationSource(erased,pool).pixelHash());QVERIFY(snapshot.layers[0].pixels.changedTileBounds(snapshot.layers[0].pixels).isEmpty());
     }
     void pressureInterpolation(){
-        for(double gamma:{.5,1.,2.})for(bool falling:{false,true})for(bool opacity:{false,true}){
+        for(bool calibrated:{false,true})for(double gamma:{.5,1.,2.})for(bool falling:{false,true})for(bool opacity:{false,true}){
             const auto pressure=[&](double t){return falling?.9-.8*t:.1+.8*t;};
-            const auto ramp=[&](int samples){auto pool=std::make_shared<PagePool>();TiledImage pixels(1100,120,pool);BrushSettings settings;settings.profile=BrushProfile{};settings.profile->pressureGamma=gamma;settings.profile->pressureFlow=!opacity;settings.profile->pressureOpacity=opacity;settings.profile->flow=opacity?1:.08;settings.profile->spacing=.08;settings.diameter=24;settings.color=Qt::red;BrushStroke brush(pixels,settings);brush.append(pixels,{100,60},pressure(0),.008,{},true);for(int i=1;i<=samples;++i)brush.append(pixels,{100+800.*i/samples,60},pressure(double(i)/samples),.08/samples,{},true);return pixels;};
+            const auto ramp=[&](int samples){auto pool=std::make_shared<PagePool>();TiledImage pixels(1100,120,pool);BrushSettings settings;settings.profile=BrushProfile{};settings.profile->pressureGamma=gamma;if(calibrated){settings.profile->pressureMin=.1;settings.profile->pressureMax=.9;}settings.profile->pressureFlow=!opacity;settings.profile->pressureOpacity=opacity;settings.profile->flow=opacity?1:.08;settings.profile->spacing=.08;settings.diameter=24;settings.color=Qt::red;BrushStroke brush(pixels,settings);brush.append(pixels,{100,60},pressure(0),.008,{},true);for(int i=1;i<=samples;++i)brush.append(pixels,{100+800.*i/samples,60},pressure(double(i)/samples),.08/samples,{},true);return pixels;};
             const auto sparse=ramp(1),dense=ramp(80);double error=0;int jump=0;for(int x=140;x<860;++x){error+=std::abs(sparse.pixel(x,60).alpha()-dense.pixel(x,60).alpha());jump=std::max(jump,std::abs(sparse.pixel(x,60).alpha()-sparse.pixel(x-1,60).alpha()));}qInfo()<<"Pressure"<<(opacity?"opacity":"flow")<<"gamma"<<gamma<<"falling"<<falling<<"sparse/dense alpha error"<<error/720<<"largest adjacent jump"<<jump;QVERIFY(error/720<4);QVERIFY(jump<8);QVERIFY(falling?sparse.pixel(200,60).alpha()>sparse.pixel(800,60).alpha():sparse.pixel(200,60).alpha()<sparse.pixel(800,60).alpha());
         }
     }
@@ -54,6 +94,7 @@ private slots:
     void fastCanvasFeedback_data(){QTest::addColumn<QSize>("size");QTest::newRow("standard")<<QSize(2400,1600);QTest::newRow("large")<<QSize(6500,4200);}
     void fastCanvasFeedback(){
         QFETCH(QSize,size);Scheduler scheduler;auto document=std::make_shared<Document>(blankDocument(size,std::make_shared<PagePool>()));CanvasView view(document);view.scheduler=&scheduler;view.resize(1000,700);view.tool=s("brush");view.diameter=48;view.brushProfile.pressureSize=true;view.brushProfile.pressureFlow=true;view.brushProfile.smoothing=.6;view.show();QVERIFY(QTest::qWaitForWindowExposed(&view));view.setZoom(.5,{});view.refreshPreview();QTRY_VERIFY_WITH_TIMEOUT(view.effectsReady()&&scheduler.pending()==0,30000);
+        PressureFeedback feedback(&view);feedback.profile=[&]{return view.brushProfile;};feedback.watch(&view);feedback.resize(280,62);feedback.show();view.brushProfile.pressureMin=.1;view.brushProfile.pressureMax=.9;
         QPointingDevice pen(s("Fast pen"),102,QInputDevice::DeviceType::Stylus,QPointingDevice::PointerType::Pen,QInputDevice::Capability::Position|QInputDevice::Capability::Pressure,1,2);QElapsedTimer clock;clock.start();QHash<quint64,double> times;std::vector<double> input,ages;quint64 shown=0;int updates=0;
         const auto send=[&](QEvent::Type type,int i){QPointF point(120+i*6.,350+80*std::sin(i*.06));QTabletEvent event(type,&pen,point,view.mapToGlobal(point.toPoint()),type==QEvent::TabletRelease?0:.2+.7*(.5+.5*std::sin(i*.04)),0,0,0,0,0,Qt::NoModifier,type==QEvent::TabletMove?Qt::NoButton:Qt::LeftButton,type==QEvent::TabletRelease?Qt::NoButton:Qt::LeftButton);event.setTimestamp(1000+i*4);QElapsedTimer elapsed;elapsed.start();QApplication::sendEvent(&view,&event);input.push_back(elapsed.nsecsElapsed()/1e6);times[document->visualRevision()]=clock.nsecsElapsed()/1e6;};
         send(QEvent::TabletPress,0);QEventLoop loop;QTimer packets;packets.setTimerType(Qt::PreciseTimer);packets.setInterval(4);int samples=0;connect(&packets,&QTimer::timeout,&loop,[&]{send(QEvent::TabletMove,++samples);const auto next=view.property("displayedContentVisual").toULongLong();if(next!=shown&&times.contains(next)){++updates;ages.push_back(clock.nsecsElapsed()/1e6-times[next]);shown=next;}if(samples==120){packets.stop();loop.quit();}});QTimer::singleShot(10000,&loop,&QEventLoop::quit);packets.start();loop.exec();QCOMPARE(samples,120);
@@ -86,7 +127,7 @@ private slots:
     }
     void brushRestartFixture(){
         const auto path=qEnvironmentVariable("COMPOSITOR_BRUSH_RESTART_PROFILE");if(path.isEmpty())QSKIP("Used by the isolated restart test");MainWindow window(nullptr,path);window.addDocument(blankDocument({600,400},std::make_shared<PagePool>()),false);auto *library=dynamic_cast<BrushLibrary *>(window.findChild<QWidget *>(s("brush-library")));QVERIFY(library);window.canvas()->changeTool(s("brush"));
-        if(qEnvironmentVariable("COMPOSITOR_BRUSH_RESTART_PHASE")==s("write")){library->selectBrush(s("pointy_ink"));window.findChild<QDoubleSpinBox *>(s("brush-flow"))->setValue(31);window.findChild<QDoubleSpinBox *>(s("brush-size"))->setValue(73);QCOMPARE(window.canvas()->diameter,73.);QCOMPARE(window.canvas()->brushProfile.flow,.31);}else{QCOMPARE(library->current().id,s("pointy_ink"));QCOMPARE(window.canvas()->diameter,73.);QCOMPARE(window.canvas()->brushProfile.flow,.31);window.addDocument(blankDocument({300,200},std::make_shared<PagePool>()),false);QCOMPARE(window.canvas()->diameter,73.);QCOMPARE(window.canvas()->brushProfile.flow,.31);}
+        if(qEnvironmentVariable("COMPOSITOR_BRUSH_RESTART_PHASE")==s("write")){library->selectBrush(s("pointy_ink"));window.findChild<QDoubleSpinBox *>(s("brush-flow"))->setValue(31);window.findChild<QDoubleSpinBox *>(s("brush-size"))->setValue(73);QCOMPARE(window.canvas()->diameter,73.);QCOMPARE(window.canvas()->brushProfile.flow,.31);auto calibrated=library->current();calibrated.pressureMin=.12;calibrated.pressureMax=.82;library->storeCurrent(calibrated);}else{QCOMPARE(window.canvas()->brushProfile.pressureMin,.12);QCOMPARE(window.canvas()->brushProfile.pressureMax,.82);QCOMPARE(library->current().id,s("pointy_ink"));QCOMPARE(window.canvas()->diameter,73.);QCOMPARE(window.canvas()->brushProfile.flow,.31);window.addDocument(blankDocument({300,200},std::make_shared<PagePool>()),false);QCOMPARE(window.canvas()->diameter,73.);QCOMPARE(window.canvas()->brushProfile.flow,.31);}
     }
     void restartPersistence(){
         QTemporaryDir profile;for(const auto &phase:{s("write"),s("read")}){QProcess child;auto environment=QProcessEnvironment::systemEnvironment();environment.insert(s("COMPOSITOR_BRUSH_RESTART_PROFILE"),profile.path());environment.insert(s("COMPOSITOR_BRUSH_RESTART_PHASE"),phase);child.setProcessEnvironment(environment);child.start(QCoreApplication::applicationFilePath(),{s("brushRestartFixture")});QVERIFY(child.waitForFinished(30000));const auto output=child.readAllStandardOutput()+child.readAllStandardError();QVERIFY2(child.exitStatus()==QProcess::NormalExit&&child.exitCode()==0,output.constData());}

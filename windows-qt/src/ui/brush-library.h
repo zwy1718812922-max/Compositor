@@ -10,6 +10,7 @@
 #include <functional>
 namespace compositor {
 class CanvasView;
+class PressureFeedback;
 class BrushLibrary:public QWidget {
 public:
     explicit BrushLibrary(QSettings *settings,QWidget *parent=nullptr);
@@ -30,6 +31,7 @@ private:
     QComboBox *category_;
     QLineEdit *search_;
     QLabel *count_;
+    PressureFeedback *feedback_;
     QHash<QString,QImage> previews_;
     bool rebuilding_=false;
     void rebuild();

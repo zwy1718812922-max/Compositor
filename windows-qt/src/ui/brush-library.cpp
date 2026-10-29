@@ -1,5 +1,6 @@
 #include "brush-library.h"
 #include "brush-studio.h"
+#include "pressure-feedback.h"
 #include "canvas-view.h"
 #include "editor-icons.h"
 #include <QStyledItemDelegate>
@@ -36,6 +37,7 @@ BrushLibrary::BrushLibrary(QSettings *settings,QWidget *parent):QWidget(parent),
     search_=new QLineEdit(this);search_->setObjectName(s("brush-search"));search_->setPlaceholderText(QStringLiteral("搜索名称或分类"));search_->setClearButtonEnabled(true);search_->setMinimumHeight(28);
     category_=new QComboBox(this);category_->setObjectName(s("brush-category"));category_->addItems({QStringLiteral("全部画笔"),QStringLiteral("收藏"),QStringLiteral("最近使用"),QStringLiteral("基础"),QStringLiteral("素描"),QStringLiteral("墨线"),QStringLiteral("书法"),QStringLiteral("绘画"),QStringLiteral("喷涂"),QStringLiteral("纹理"),QStringLiteral("装饰"),QStringLiteral("我的画笔")});auto *filters=new QHBoxLayout;filters->setSpacing(6);filters->addWidget(search_,1);category_->setFixedWidth(88);filters->addWidget(category_);layout->addLayout(filters);
     list_=new QListWidget(this);list_->setObjectName(s("brush-list"));list_->setItemDelegate(new BrushDelegate(list_));list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);list_->setStyleSheet(s("QListWidget{background:transparent;border:0;}"));list_->setContextMenuPolicy(Qt::CustomContextMenu);layout->addWidget(list_,1);
+    feedback_=new PressureFeedback(this);feedback_->profile=[this]{return canvas_?canvas_->brushProfile:current();};feedback_->enabled=[this]{return canvas_&&(canvas_->tool==s("brush")||canvas_->tool==s("eraser"));};layout->addWidget(feedback_);
     auto *edit=new QPushButton(QStringLiteral("画笔工作室…"),this);edit->setObjectName(s("brush-studio-open"));edit->setMinimumHeight(32);edit->setIcon(editorIcon(s("brush")));auto *footer=new QHBoxLayout;footer->addWidget(edit,1);footer->addWidget(count_);footer->addWidget(more);layout->addLayout(footer);
     connect(edit,&QPushButton::clicked,this,&BrushLibrary::editCurrent);connect(search_,&QLineEdit::textChanged,this,[this]{rebuild();});connect(category_,&QComboBox::currentIndexChanged,this,[this]{rebuild();});connect(list_,&QListWidget::currentItemChanged,this,[this](QListWidgetItem *item){if(item&&!rebuilding_)selectBrush(item->data(Qt::UserRole).toString());});connect(list_,&QListWidget::itemDoubleClicked,this,[this]{editCurrent();});connect(list_,&QListWidget::customContextMenuRequested,this,&BrushLibrary::menu);
     rebuild();queuePreviews();
@@ -43,11 +45,11 @@ BrushLibrary::BrushLibrary(QSettings *settings,QWidget *parent):QWidget(parent),
 BrushProfile BrushLibrary::current()const{for(const auto &p:profiles_)if(p.id==currentId_)return p;return profiles_.front();}
 void BrushLibrary::initialize(CanvasView *view){view->brushProfile=current();view->diameter=view->brushProfile.diameter;view->hardness=view->brushProfile.hardness;view->opacity=view->brushProfile.opacity;}
 void BrushLibrary::sync(CanvasView *view){
-    const auto nextMode=view&&view->tool==s("eraser")?s("eraser"):s("brush");const bool switched=canvas_!=view||mode_!=nextMode;canvas_=view;if(!view)return;
+    const auto nextMode=view&&view->tool==s("eraser")?s("eraser"):s("brush");const bool switched=canvas_!=view||mode_!=nextMode;canvas_=view;feedback_->watch(view);if(!view)return;
     if(switched){mode_=nextMode;currentId_=settings_->value(s("brushLibrary/")+mode_,s("round-hard")).toString();currentId_=current().id;apply();rebuild();return;}
     auto p=current();if(p.diameter!=view->diameter||p.hardness!=view->hardness||p.opacity!=view->opacity){p.diameter=view->diameter;p.hardness=view->hardness;p.opacity=view->opacity;storeCurrent(p);}
 }
-void BrushLibrary::apply(){if(canvas_){canvas_->cancelGesture();canvas_->brushProfile=current();canvas_->diameter=current().diameter;canvas_->hardness=current().hardness;canvas_->opacity=current().opacity;canvas_->update();}}
+void BrushLibrary::apply(){feedback_->reset();if(canvas_){canvas_->cancelGesture();canvas_->brushProfile=current();canvas_->diameter=current().diameter;canvas_->hardness=current().hardness;canvas_->opacity=current().opacity;canvas_->update();}}
 void BrushLibrary::selectBrush(const QString &id){
     if(std::none_of(profiles_.begin(),profiles_.end(),[&](const auto &p){return p.id==id;}))return;currentId_=id;recent_.removeAll(id);recent_.prepend(id);while(recent_.size()>12)recent_.removeLast();settings_->setValue(s("brushLibrary/")+mode_,id);persist();apply();if(canvas_&&canvas_->tool!=s("brush")&&canvas_->tool!=s("eraser"))canvas_->changeTool(s("brush"));if(changed)changed();
 }

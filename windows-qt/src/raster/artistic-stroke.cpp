@@ -56,7 +56,7 @@ struct ArtisticStroke::State {
         }
         set(MYPAINT_BRUSH_SETTING_RADIUS_BY_RANDOM,0);
         set(MYPAINT_BRUSH_SETTING_PRESSURE_GAIN_LOG,0);
-        if(profile.pressureSize){mypaint_brush_set_mapping_n(brush,MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,MYPAINT_BRUSH_INPUT_PRESSURE,64);for(int i=0;i<64;++i)mypaint_brush_set_mapping_point(brush,MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,MYPAINT_BRUSH_INPUT_PRESSURE,i,i/63.f,float(std::log(std::max(profile.minSize,std::pow(i/63.,profile.pressureGamma)))));}
+        if(profile.pressureSize){mypaint_brush_set_mapping_n(brush,MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,MYPAINT_BRUSH_INPUT_PRESSURE,64);for(int i=0;i<64;++i)mypaint_brush_set_mapping_point(brush,MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,MYPAINT_BRUSH_INPUT_PRESSURE,i,i/63.f,float(std::log(std::max(profile.minSize,profile.mappedPressure(i/63.)))));}
         // Spacing is a fraction of the current diameter, independent of event rate.
         set(MYPAINT_BRUSH_SETTING_DABS_PER_ACTUAL_RADIUS,1/(2*profile.spacing));
         set(MYPAINT_BRUSH_SETTING_DABS_PER_BASIC_RADIUS,0);
@@ -74,7 +74,7 @@ struct ArtisticStroke::State {
     int dab(QPointF point,double radius,QColor color,double alpha,double hardness,double eraser,double aspect,double angle,double lock,double){
         if(failure||!std::isfinite(radius)||radius<=0||!std::isfinite(point.x())||!std::isfinite(point.y()))return 0;
         // The engine interpolates raw pressure for each dab, including sparse input.
-        const double dabPressure=std::pow(std::clamp(double(mypaint_brush_get_state(brush,MYPAINT_BRUSH_STATE_PRESSURE)),0.,1.),profile.pressureGamma);
+        const double dabPressure=profile.mappedPressure(double(mypaint_brush_get_state(brush,MYPAINT_BRUSH_STATE_PRESSURE)));
         alpha=std::clamp(alpha*profile.flow*(profile.pressureFlow?dabPressure:1),0.,1.);if(alpha<=0||settings.opacity<=0)return 0;
         radius=std::clamp(radius,.2,1000.);aspect=std::clamp(aspect,1.,10.);hardness=std::clamp(hardness,0.,1.);
         QTransform tipToDocument;tipToDocument.translate(point.x(),point.y());tipToDocument.rotate(angle);tipToDocument.scale(radius,radius/aspect);const auto transform=tipToDocument*inverse;

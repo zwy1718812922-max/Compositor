@@ -6,14 +6,24 @@
 - E:/Compositor 是保留的旧 macOS/Windows WebView2 工作树，不能把其旧框架决策当成当前方案。
 - 当前目标：独立 Windows C++/Qt 中文图像编辑器，支持 PSD 分层编辑、颜色、图层/蒙版/文字/曲线、工作区及清晰流畅的交互。
 - 开始时读实际根目录 AGENTS.md；其中 Swift/Xcode 仅适用于原 macOS 项目。Windows 独立版本化，不改 macOS ProjectManifest.current。
-- 最新任务第028条：去掉起笔大圆点；鼠标保持设定粗细，数位板按实际压力变化，保留单击点画。已完成0.16.3；保留快速跟手、稳定画布与画笔库/工作室。
-- 当前交付0.16.3。起笔与线宽修复已验证并原位更新；本次部署时用户的旧会话未关闭，需保存后重开生效。等待新的任务，不重复实施。
+- 最新任务第029条：压感校准与实时压力反馈，鼠标固定粗细、数位板按实际压力变化。已完成0.16.4；保留0.16.3的起笔与点画规则、快速跟手和稳定画布。
+- 当前交付0.16.4。压感校准与反馈已验证并原位更新，部署时未发现运行中的Compositor。等待新任务，不重复实施。
 - 用户后续确认执行时，一次完成授权范围，不逐阶段询问；只做必要验证，原位更新运行目录，不要 ZIP，不安装到正式目录，不覆盖用户项目。
 - 本轮允许提交Git、不推送。不要reset/clean或丢弃其他改动；新任务以届时最新授权为准。
 - 不重复安装依赖、不重做研究、不扫描整个仓库；只查任务相关入口。不要结束用户正在使用的程序。
-- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027/028条及本文。
+- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027/028/029条及本文。
 
-## 最新修复：0.16.3 起笔大圆点与线宽规则
+## 最新功能：0.16.4 压感校准与实时压力反馈
+
+- 入口「画笔工作室 → 压力响应」。当前画笔独立保存pressureMin/pressureMax，默认0/1，沿用已有pressureGamma；提供轻手感/标准/重手感曲线和重置原始压力。项目格式仍18，QSettings向后兼容。
+- 点击采集轻压/重压，在试画区用数位笔画一段，抬笔取中位数/第90百分位；至少3个正压力样本、区间至少5%。鼠标不参与采集，无效采样可重试或取消。
+- 新PressureFeedback只观察输入，画笔库/试画区显示原始与输出压力，曲线显示实时采样点；抬笔归零，鼠标显示固定粗细。绘画端仍逐落点插值原始压力后映射，未添加模拟压感或渐尖。
+- 工作室预览设置更新等待当前笔画结束，避免中途重置。880×590与150%显示缩放无横向溢出，压力控制勾选在页面上方。
+- brush_tests完整30 passed/0 failed，1个辅助fixture按设计跳过，由子进程完成重启保存验证；最终布局在100%/150%单独通过。150%起笔等宽、反馈及快速绘画通过。带反馈普通/大画布输入P95约2.12/1.84ms，预览帧年龄约25/24ms（150%约36/28ms）。
+- 证据windows-qt/validation/brush-0.16.4，最终布局截图在studio-final和hidpi-studio；初轮布局失败已修复，勿将旧hidpi.txt的布局失败误判为最终状态。实际交付EXE启动/打开/点画/撤销passed=true。真实数位板硬件仍未实机验证；既有底层采样失败未扩大修复。
+- 发布说明windows-qt/docs/RELEASE-0.16.4.md；源码基线f6430d6，提交主题Add brush pressure calibration and live feedback，准确HEAD用git log -1获取。
+
+## 历史修复：0.16.3 起笔大圆点与线宽规则
 
 - 用户明确：鼠标无压感，线宽不随快慢改变；数位板按实际压力及已有设置变化，不人为加起笔渐尖/渐粗；单击点画保留。
 - 复现确认部分预设隐藏的速度、笔程尺寸和硬度映射造成首印粗、线身细。24px精细钢笔修复前起笔/慢画/快画为26/16/12px，修复后24/24/24px。
@@ -51,14 +61,14 @@
 
 ## 3. Git、版本与运行目录（本次核对）
 
-- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。0.16.3修复基线f454c93；提交主题 Keep brush starts consistent with mouse width and pen pressure，准确HEAD用git log -1获取。
-- 产品版本 **0.16.3**；构建入口 windows-qt/CMakeLists.txt。
-- 本轮修改ArtisticStroke预设映射初始化、起笔宽度回归、版本和文档。outputs/是既存未跟踪设计输出，不加入Git；以git status为准。
+- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。0.16.4基线f6430d6；提交主题 Add brush pressure calibration and live feedback，准确HEAD用git log -1获取。
+- 产品版本 **0.16.4**；构建入口 windows-qt/CMakeLists.txt。
+- 本轮修改BrushProfile/ArtisticStroke压力映射、画笔工作室/库、PressureFeedback、回归测试、版本和文档。outputs/是既存未跟踪设计输出，不加入Git；以git status为准。
 - 原运行目录：E:/Compositor-qt/windows-qt/run/Compositor-Native。
 - 启动快捷方式：该目录/Compositor 中文版.lnk；EXE同名，快捷方式使用该目录/PreviewProfile隔离配置。
-- 最终0.16.3 EXE SHA256：e7076fc4d6567b74e90e8c4d1252fb531c8bf13e3522a6596697418d354d0d3f。
-- 本轮回退：E:/Compositor-backups/native-0.16.3-20261029，含旧0.16.2 EXE与rollback.json；源码基线f454c93。此前备份保持不变。
-- 部署时旧EXE正在运行，直接覆盖被Windows拒绝；已将旧文件安全改名为运行目录/Compositor 中文版.previous-0.16.2.exe，再放入新版，没有结束旧进程。保留该旧文件，不要在仍被使用时清理。
+- 最终0.16.4 EXE SHA256：f991109964160ed83bb80a382f0ae80ca0f6d0cfc3dbd29b6c0967091b61226b。
+- 本轮回退：E:/Compositor-backups/native-0.16.4-20261029，含旧0.16.3 EXE与rollback.json；源码基线f6430d6。此前备份保持不变。
+- 本轮部署时未发现运行中的Compositor。此前0.16.3部署保留的运行目录/Compositor 中文版.previous-0.16.2.exe仍保留，不在本轮清理。
 - 旧仓库：E:/Compositor，分支 codex/windows-advanced，HEAD 9b43e80；核对时27项已跟踪修改、25项未跟踪条目。
 - 旧仓库改动集中在 windows/宿主、前端、存储、测试及 docs/，包含未提交迁移任务书等。它们是历史遗留，全部保留，不代为提交或清理。
 - 本轮只同步旧根目录的交接说明；精确状态用下方Git命令获取，勿把旧业务工作树当干净基线。
