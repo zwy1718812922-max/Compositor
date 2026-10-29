@@ -6,14 +6,26 @@
 - E:/Compositor 是保留的旧 macOS/Windows WebView2 工作树，不能把其旧框架决策当成当前方案。
 - 当前目标：独立 Windows C++/Qt 中文图像编辑器，支持 PSD 分层编辑、颜色、图层/蒙版/文字/曲线、工作区及清晰流畅的交互。
 - 开始时读实际根目录 AGENTS.md；其中 Swift/Xcode 仅适用于原 macOS 项目。Windows 独立版本化，不改 macOS ProjectManifest.current。
-- 最新任务第029条：压感校准与实时压力反馈，鼠标固定粗细、数位板按实际压力变化。已完成0.16.4；保留0.16.3的起笔与点画规则、快速跟手和稳定画布。
-- 当前交付0.16.4。压感校准与反馈已验证并原位更新，部署时未发现运行中的Compositor。等待新任务，不重复实施。
+- 最新任务第030条：轻压/收笔、压感诊断、设备级校准、三档稳定、多格式画笔导入；用户指定优先Photoshop ABR。已完成0.17.0，鼠标等宽、真实压感、点画及稳定画布规则保持。
+- 当前交付0.17.0。五项画笔增强已验证并原位更新，部署时未发现运行中的Compositor。等待新任务，不重复实施。
 - 用户后续确认执行时，一次完成授权范围，不逐阶段询问；只做必要验证，原位更新运行目录，不要 ZIP，不安装到正式目录，不覆盖用户项目。
 - 本轮允许提交Git、不推送。不要reset/clean或丢弃其他改动；新任务以届时最新授权为准。
 - 不重复安装依赖、不重做研究、不扫描整个仓库；只查任务相关入口。不要结束用户正在使用的程序。
-- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027/028/029条及本文。
+- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027/028/029/030条及本文。
 
-## 最新功能：0.16.4 压感校准与实时压力反馈
+## 最新功能：0.17.0 设备校准、诊断、稳定及导入
+
+- 用户选择建议1–4，第5项改为多格式画笔导入，并明确最常用Photoshop ABR。入口：画笔库顶部“导入”；工作室“压力响应 / 压感诊断 / 笔迹与稳定”。
+- 修复零压仍出墨和抬笔沿用上帧压力延伸到离开坐标；低压连续、稳定器补最后接触点，鼠标等宽及单击点画保持。忽略笔侧键的非左键接触/释放，不把悬停当作绘画。
+- 新PressureDevices按设备序列（缺失时型号+笔端）保存轻/重压范围；画笔独立保存gamma。旧非默认画笔范围通过useDevicePressure=false保留独立校准，新画笔默认共用设备校准。实际CanvasView和试画区都在笔画开始选择有效profile，保持原始压力逐落点插值。工作室取消不提交设备修改，恢复画笔默认不清除设备范围。
+- 压感诊断显示设备、能力、样本数、压力范围和最近一笔原始/输出轨迹；可提示鼠标输入、未收到正压力、恒压和画笔压力控制未开启。三档稳定写入smoothing 0/.3/.75，仍可自定义；直接模式清除隐藏逐落点跟踪。
+- 新interop/brush-import独立限界读取ABR 1/2/6.1/6.2/10.1/10.2的8位采样笔尖（原始/RLE、多笔尖），MYB v3、GBR v1/v2灰度/RGBA、PNG。后台读取、缩略图预览、勾选、取消和重复跳过，导入“我的画笔”。自定义tipPng参与实际渲染，随QSettings保存，项目格式仍18。
+- 不宣称完整Photoshop画笔引擎兼容。ABR高级动态/双重画笔/纹理/混色未还原；现代ABR顺序名称和默认间距。位图笔尖保留边缘/颗粒，禁用不适用的硬度/颗粒控件，其他主要设置可用。超过512像素的笔尖等比缩小；文件/解压/素材/库容量有限界，详见RELEASE-0.17.0.md。
+- brush_tests完整36 passed/0 failed，1辅助fixture按设计跳过、子进程验证设备/旧设置/导入笔尖重启恢复；150%专项11 passed。最终导入UI样式后100%/150%交互及重启专项通过。合成抖动方差3.13/2.76/1.59；快速输入P95约1.9ms，普通/大画布预览帧年龄约22/21ms（150%约33/28ms）。
+- 真实外部ABR测试样本解码31笔尖，两个GBR通过；样本只在validation不提交/分发。证据windows-qt/validation/brush-0.17.0，最终UI截图ui-final/hidpi-ui-final。实际部署EXE启动/打开/点画/撤销passed=true。真实数位板尚未实机验证，既有缩小采样失败保持原记录。
+- 源码基线e15d16d；提交主题Improve pen input and add multi-format brush import，准确HEAD用git log -1获取。发布说明windows-qt/docs/RELEASE-0.17.0.md。
+
+## 历史功能：0.16.4 压感校准与实时压力反馈
 
 - 入口「画笔工作室 → 压力响应」。当前画笔独立保存pressureMin/pressureMax，默认0/1，沿用已有pressureGamma；提供轻手感/标准/重手感曲线和重置原始压力。项目格式仍18，QSettings向后兼容。
 - 点击采集轻压/重压，在试画区用数位笔画一段，抬笔取中位数/第90百分位；至少3个正压力样本、区间至少5%。鼠标不参与采集，无效采样可重试或取消。
@@ -61,13 +73,13 @@
 
 ## 3. Git、版本与运行目录（本次核对）
 
-- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。0.16.4基线f6430d6；提交主题 Add brush pressure calibration and live feedback，准确HEAD用git log -1获取。
-- 产品版本 **0.16.4**；构建入口 windows-qt/CMakeLists.txt。
-- 本轮修改BrushProfile/ArtisticStroke压力映射、画笔工作室/库、PressureFeedback、回归测试、版本和文档。outputs/是既存未跟踪设计输出，不加入Git；以git status为准。
+- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。0.17.0基线e15d16d；提交主题 Improve pen input and add multi-format brush import，准确HEAD用git log -1获取。
+- 产品版本 **0.17.0**；构建入口 windows-qt/CMakeLists.txt。
+- 本轮修改BrushProfile/ArtisticStroke、CanvasView笔输入、画笔库/工作室、设备校准/诊断、画笔导入、相关UI及回归、版本和文档。outputs/是既存未跟踪设计输出，不加入Git；以git status为准。
 - 原运行目录：E:/Compositor-qt/windows-qt/run/Compositor-Native。
 - 启动快捷方式：该目录/Compositor 中文版.lnk；EXE同名，快捷方式使用该目录/PreviewProfile隔离配置。
-- 最终0.16.4 EXE SHA256：f991109964160ed83bb80a382f0ae80ca0f6d0cfc3dbd29b6c0967091b61226b。
-- 本轮回退：E:/Compositor-backups/native-0.16.4-20261029，含旧0.16.3 EXE与rollback.json；源码基线f6430d6。此前备份保持不变。
+- 最终0.17.0 EXE SHA256：0e8e6dd04507987a2c957a8884a62076a782409e1279d23d8b0837fdcecae119。
+- 本轮回退：E:/Compositor-backups/native-0.17.0-20261029，含旧0.16.4 EXE与rollback.json；源码基线e15d16d。此前备份保持不变。
 - 本轮部署时未发现运行中的Compositor。此前0.16.3部署保留的运行目录/Compositor 中文版.previous-0.16.2.exe仍保留，不在本轮清理。
 - 旧仓库：E:/Compositor，分支 codex/windows-advanced，HEAD 9b43e80；核对时27项已跟踪修改、25项未跟踪条目。
 - 旧仓库改动集中在 windows/宿主、前端、存储、测试及 docs/，包含未提交迁移任务书等。它们是历史遗留，全部保留，不代为提交或清理。

@@ -18,6 +18,7 @@ QJsonObject BrushProfile::toJson()const{
     QJsonObject j{{QStringLiteral("id"),id},{QStringLiteral("name"),name},{QStringLiteral("category"),category},{QStringLiteral("source"),QString::fromUtf8(source)}};
 #define NUMBER(field) j[QStringLiteral(#field)]=field
     NUMBER(diameter);NUMBER(hardness);NUMBER(opacity);NUMBER(flow);NUMBER(spacing);NUMBER(smoothing);NUMBER(roundness);NUMBER(angle);NUMBER(scatter);NUMBER(grain);NUMBER(minSize);NUMBER(pressureGamma);NUMBER(sprayRate);
+    j[QStringLiteral("tipPng")]=QString::fromLatin1(tipPng.toBase64());NUMBER(useDevicePressure);
     NUMBER(pressureMin);NUMBER(pressureMax);NUMBER(pressureSize);NUMBER(pressureFlow);NUMBER(pressureOpacity);NUMBER(spray);
 #undef NUMBER
     return j;
@@ -30,6 +31,8 @@ BrushProfile BrushProfile::fromJson(const QJsonObject &j){
 #undef NUMBER
     p.pressureMin=number("pressureMin",0,0,.95);p.pressureMax=number("pressureMax",1,.05,1);
     if(p.pressureMax-p.pressureMin<.05-1e-9){p.pressureMin=0;p.pressureMax=1;}
+    p.useDevicePressure=j.value(QStringLiteral("useDevicePressure")).toBool(p.pressureMin==0&&p.pressureMax==1);
+    const auto encoded=j.value(QStringLiteral("tipPng")).toString();if(encoded.size()<=2*1024*1024)p.tipPng=QByteArray::fromBase64(encoded.toLatin1());
     p.pressureSize=j.value(QStringLiteral("pressureSize")).toBool();p.pressureFlow=j.value(QStringLiteral("pressureFlow")).toBool();p.pressureOpacity=j.value(QStringLiteral("pressureOpacity")).toBool();p.spray=j.value(QStringLiteral("spray")).toBool();return p;
 }
 std::vector<BrushProfile> builtinBrushes(){

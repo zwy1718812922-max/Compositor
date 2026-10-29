@@ -43,6 +43,7 @@ public:
     void startColorSample(QPointF point,bool background);
     double diameter = 20, hardness = 1, opacity = 1;
     BrushProfile brushProfile;
+    std::function<BrushProfile(const BrushProfile &,const QPointingDevice *)> calibratedBrush;
     bool maskTarget = false;
     bool setMaskTarget(bool enabled,bool notifyChange=true);
     void syncMaskTarget();
@@ -281,6 +282,8 @@ private:
     quint64 brushLastTimestamp_=0;
     bool brushTabletDispatch_=false,brushPenDown_=false,brushInputPen_=false;
     double brushPressure_=1;
+    BrushProfile brushPenProfile_;
+    bool brushReleaseSample_=false;
     QPointF brushTilt_,brushHover_;
     bool brushHoverVisible_=false;
     QString strokeLayer_;

@@ -1,5 +1,6 @@
 #pragma once
 #include "raster/brush-profile.h"
+#include "pressure-devices.h"
 #include <QWidget>
 #include <QSettings>
 #include <QListWidget>
@@ -20,10 +21,16 @@ public:
     void selectBrush(const QString &id);
     BrushProfile current()const;
     void storeCurrent(const BrushProfile &profile);
+    void importBrushes();
+    void importBrushPaths(const QStringList &paths);
+    int addImportedProfiles(const std::vector<BrushProfile> &profiles);
+    PressureDevices pressureDevices()const{return devices_;}
+    void setPressureDevices(PressureDevices devices);
     std::function<void()> changed;
 private:
     QSettings *settings_;
     QPointer<CanvasView> canvas_;
+    PressureDevices devices_;
     std::vector<BrushProfile> profiles_;
     QString currentId_,mode_=QStringLiteral("brush");
     QStringList favorites_,recent_;
