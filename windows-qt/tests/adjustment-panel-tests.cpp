@@ -1,4 +1,5 @@
 #include "ui/adjustment-panel.h"
+#include "ui/filter-dialog.h"
 #include "render/tone-curve.h"
 #include "render/filters.h"
 #include "ui/main-window.h"
@@ -27,6 +28,9 @@ class AdjustmentPanelTests:public QObject {
     std::shared_ptr<Document> document(){auto state=blankDocument({640,480},std::make_shared<PagePool>());Layer layer{baseLayer(s("adjustment"),QStringLiteral("亮度/对比度")),{},{}};layer.properties[s("adjustment")]=QJsonObject{{s("kind"),s("brightness")},{s("values"),QJsonObject{{s("brightness"),0},{s("contrast"),0}}}};state.properties[s("activeId")]=layer.id();state.selectedLayers={layer.id()};state.layers.push_back(layer);return std::make_shared<Document>(state);}
 private slots:
     void smoothCurveRendering(){
+        const auto defaults=editableAdjustmentValues(s("curves"),QJsonObject{{s("amount"),0}});QCOMPARE(defaults.value(s("points")).toObject().value(s("rgb")).toArray().size(),2);
+        const auto legacy=editableAdjustmentValues(s("curves"),QJsonObject{{s("amount"),25}});QCOMPARE(legacy.value(s("points")).toObject().value(s("rgb")).toArray().size(),17);QCOMPARE(editableAdjustmentValues(s("curves"),legacy),legacy);
+
         const QJsonArray points{QJsonArray{0,0},QJsonArray{64,48},QJsonArray{192,208},QJsonArray{255,255}};ToneCurve smooth(points,true),linear(points,false);
         for(const auto &p:points){auto pair=p.toArray();QVERIFY(std::abs(smooth(pair[0].toDouble())-pair[1].toDouble())<1e-8);}
         for(double x:{64.,192.}){const double e=.001,left=(smooth(x)-smooth(x-e))/e,right=(smooth(x+e)-smooth(x))/e;QVERIFY(std::abs(left-right)<.001);}
@@ -58,10 +62,14 @@ private slots:
     void creationAndCategories(){
         QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1400,900);window.show();window.addDocument(blankDocument({640,480},std::make_shared<PagePool>()),false);auto *dock=window.findChild<PanelWorkspace *>()->dockWidgetsMap().value(s("adjustments-dock"));QVERIFY(dock);dock->toggleView(true);dock->setAsCurrentTab();QTest::qWait(150);auto *panel=window.findChild<QWidget *>(s("adjustment-panel"));QVERIFY(panel);auto *tabs=panel->findChild<QTabBar *>(s("adjustment-categories"));QCOMPARE(tabs->count(),3);
         auto doc=window.canvas()->document();auto *tile=panel->findChild<QToolButton *>(s("adjustment-tile-curves"));QVERIFY(tile);tile->click();QVERIFY(!QApplication::activeModalWidget());QCOMPARE(doc->snapshot().layers.size(),size_t(2));QCOMPARE(doc->snapshot().find(doc->snapshot().activeId())->type(),s("adjustment"));tile->click();QCOMPARE(doc->snapshot().layers.size(),size_t(2));
+        const auto pointCount=[&]{return doc->snapshot().find(doc->snapshot().activeId())->properties.value(s("adjustment")).toObject().value(s("values")).toObject().value(s("points")).toObject().value(s("rgb")).toArray().size();};QCOMPARE(pointCount(),2);capture(*panel,s("default-two-points"));
+        auto *curve=panel->findChild<QWidget *>(s("curves-editor"));QVERIFY(curve);QTest::mouseClick(curve,Qt::LeftButton,Qt::NoModifier,curve->rect().center());QTest::qWait(450);QCOMPARE(pointCount(),3);
+        panel->findChild<QPushButton *>(s("adjustment-reset"))->click();QCOMPARE(pointCount(),2);QVERIFY(doc->undo());window.refresh();QCOMPARE(pointCount(),3);QVERIFY(doc->redo());window.refresh();QCOMPARE(pointCount(),2);
         auto *preset=panel->findChild<QComboBox *>(s("parameter-curve-preset"));QVERIFY(preset);preset->setCurrentIndex(2);QMetaObject::invokeMethod(preset,"activated",Qt::DirectConnection,Q_ARG(int,2));QTest::qWait(450);QVERIFY(!doc->inTransaction());auto values=doc->snapshot().find(doc->snapshot().activeId())->properties.value(s("adjustment")).toObject().value(s("values")).toObject();QCOMPARE(values.value(s("points")).toObject().value(s("rgb")).toArray().size(),4);
         for(int width:{280,320,380}){panel->setFixedWidth(width);panel->resize(width,680);QTest::qWait(80);capture(*panel,QStringLiteral("curves-%1").arg(width));}
         for(int i=0;i<3;++i){tabs->setCurrentIndex(i);QTest::qWait(50);int count=0;for(auto *button:panel->findChildren<QToolButton *>())if(button->objectName().startsWith(s("adjustment-tile-"))&&button->isVisible())++count;QCOMPARE(count,i==0?4:6);capture(*panel,QStringLiteral("category-%1").arg(i));}
         for(const auto &kind:{s("hue"),s("invert"),s("photo"),s("gradientMap"),s("lookup"),s("selective")}){panel->findChild<QToolButton *>(s("adjustment-tile-")+kind)->click();QVERIFY(!QApplication::activeModalWidget());QCOMPARE(doc->snapshot().find(doc->snapshot().activeId())->properties.value(s("adjustment")).toObject().value(s("kind")).toString(),kind);}
+        panel->findChild<QToolButton *>(s("adjustment-tile-curves"))->click();QCOMPARE(pointCount(),2);
         const auto saved=profile.filePath(s("adjustments.ccompx"));ProjectStore::save(saved,doc->snapshot());QCOMPARE(ProjectStore::metadata(ProjectStore::load(saved,std::make_shared<PagePool>())),ProjectStore::metadata(doc->snapshot()));
         window.addDocument(blankDocument({320,240},std::make_shared<PagePool>()),false);window.refresh();QVERIFY(!panel->findChild<QPushButton *>(s("adjustment-reset"))->isEnabled());capture(window,s("workspace"));
     }

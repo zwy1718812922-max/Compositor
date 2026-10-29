@@ -85,7 +85,7 @@ static QJsonObject parseCube(const QString &text,const QString &name){QJsonObjec
     const int n=lut.value(s("size")).toInt();if(n<2||data.size()!=n*n*n*3)throw std::runtime_error("Incomplete LUT");const auto low=lut.value(s("min")).toArray(),high=lut.value(s("max")).toArray();for(int i=0;i<3;++i)if(high[i].toDouble()<=low[i].toDouble())throw std::runtime_error("Invalid LUT bounds");lut[s("data")]=data;return lut;
 }
 QJsonObject editableAdjustmentValues(const QString &kind,QJsonObject values){
-    if(kind==s("curves")&&!values.contains(s("points"))){values[s("interpolation")]=s("smooth");QJsonArray points;for(int i=0;i<=16;++i){const double input=std::round(i/16.*255),x=input/255,output=std::clamp(255*(x+values.value(s("amount")).toDouble()/100*(3*x*x-2*x*x*x-x)),0.,255.);points.append(QJsonArray{input,output});}values[s("points")]=QJsonObject{{s("rgb"),points}};}
+    if(kind==s("curves")&&!values.contains(s("points"))){values[s("interpolation")]=s("smooth");QJsonArray points;const int segments=values.value(s("amount")).toDouble()==0?1:16;for(int i=0;i<=segments;++i){const double input=std::round(i/double(segments)*255),x=input/255,output=std::clamp(255*(x+values.value(s("amount")).toDouble()/100*(3*x*x-2*x*x*x-x)),0.,255.);points.append(QJsonArray{input,output});}values[s("points")]=QJsonObject{{s("rgb"),points}};}
     if(kind==s("photo")||kind==s("gradientMap")){if(!values.contains(s("color")))values[s("color")]=kind==s("gradientMap")?s("#000000"):s("#ec8d32");if(!values.contains(s("color2")))values[s("color2")]=s("#ffffff");}
     if(kind==s("selective")&&!values.contains(s("range")))values[s("range")]=s("neutrals");return values;
 }
