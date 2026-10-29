@@ -1,3 +1,4 @@
+#include "tone-curve.h"
 #include "canvas-rgba.h"
 #include "cancellation.h"
 #include "filters.h"
@@ -18,17 +19,14 @@ static int byte(double value) {
     return int(floor + (fraction > .5 || (fraction == .5 && (int(floor)&1)) ? 1 : 0));
 }
 static double parameter(const QJsonObject &object, const char *key, double fallback = 0) { return object.value(s(key)).toDouble(fallback); }
-static double curve(const QJsonArray &points, double x) {
-    if (points.isEmpty()) return x;
-    int j = 0; while (j < points.size()-2 && x > points[j+1].toArray()[0].toDouble()) ++j;
-    const auto a = points[j].toArray(), b = points[j+1].toArray(); if (a.size()!=2 || b.size()!=2) throw std::runtime_error("Invalid curve points");
-    return a[1].toDouble()+(b[1].toDouble()-a[1].toDouble())*(x-a[0].toDouble())/(b[0].toDouble()-a[0].toDouble());
-}
 QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &p,const std::function<bool()> &cancelled) {
     const RenderCancellationScope cancellation(cancelled);checkRenderCancellation();
     auto image = input.convertToFormat(QImage::Format_RGBA8888); image.detach();
     const QColor start(p.value(s("color")).toString(s("#ec8d32"))), end(p.value(s("color2")).toString(s("#ffffff")));
     const auto points = p.value(s("points")).toObject();
+    std::array<std::array<double,256>,3> curveMap{};
+    if(kind==s("curves")&&!points.isEmpty()){const bool smooth=p.value(s("interpolation"))==s("smooth");ToneCurve master(points.value(s("rgb")).toArray(),smooth);const std::array<QString,3> names{s("red"),s("green"),s("blue")};for(int c=0;c<3;++c){ToneCurve channel(points.value(names[c]).toArray(),smooth);for(int i=0;i<256;++i){const double value=master(i),low=std::floor(value),high=std::min(255.,low+1),fraction=value-low;curveMap[c][i]=channel(low)*(1-fraction)+channel(high)*fraction;}}}
+
     for (int y=0;renderingContinues(y,image.height());++y) {for (int x=0;x<image.width();++x) {
         auto *pixel = image.scanLine(y)+x*4; const double r=pixel[0],g=pixel[1],b=pixel[2],l=r*.2126+g*.7152+b*.0722; std::array<double,3> rgb{r,g,b};
         auto map = [&](auto function) { for (auto &value : rgb) value = function(value); };
@@ -36,8 +34,7 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
         else if (kind == s("levels")) map([&](double v) { return std::pow(std::clamp((v-parameter(p,"black"))/std::max(1.,parameter(p,"white",255)-parameter(p,"black")),0.,1.),1/parameter(p,"gamma",1))*255; });
         else if (kind == s("curves")) {
             if (!points.isEmpty()) {
-                const std::array<QString,3> channels{s("red"),s("green"),s("blue")};
-                for (int c=0;c<3;++c) { const double value = curve(points.value(s("rgb")).toArray(),rgb[c]); const auto low = std::floor(value), high = std::min(255.,low+1), fraction = value-low; rgb[c] = curve(points.value(channels[c]).toArray(),low)*(1-fraction)+curve(points.value(channels[c]).toArray(),high)*fraction; }
+                for(int c=0;c<3;++c)rgb[c]=curveMap[c][int(rgb[c])];
             } else map([&](double v) { const double value = v/255; return 255*(value+parameter(p,"amount")/100*(3*value*value-2*value*value*value-value)); });
         }
         else if (kind == s("exposure")) map([&](double v) { return std::pow(std::max(0.,v/255*std::pow(2.,parameter(p,"exposure"))+parameter(p,"offset")),1/parameter(p,"gamma",1))*255; });

@@ -577,7 +577,7 @@ Start-Sleep -Seconds 120
     void metadataHierarchy() {
         auto pool = std::make_shared<PagePool>(); auto snapshot = blankDocument({16,16},pool); auto metadata = ProjectStore::metadata(snapshot); validateMetadata(metadata);
         auto layers = metadata.value(QStringLiteral("layers")).toArray(); layers.append(layers[0]); metadata[QStringLiteral("layers")] = layers; QVERIFY_EXCEPTION_THROWN(validateMetadata(metadata),std::runtime_error);
-        metadata = ProjectStore::metadata(snapshot); metadata[QStringLiteral("version")] = 19; QVERIFY_EXCEPTION_THROWN(validateMetadata(metadata),std::runtime_error);
+        metadata = ProjectStore::metadata(snapshot); metadata[QStringLiteral("version")] = 20; QVERIFY_EXCEPTION_THROWN(validateMetadata(metadata),std::runtime_error);
     }
     void baselineFilterAndAdjustmentOracles() {
         QFile file(QStringLiteral(COMPOSITOR_FIXTURES "/render-oracles.json"));QVERIFY(file.open(QIODevice::ReadOnly));const auto root=QJsonDocument::fromJson(file.readAll()).object();

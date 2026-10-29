@@ -1,3 +1,4 @@
+#include "adjustment-panel.h"
 #include <QMessageBox>
 #include <QFileDialog>
 #include <QSaveFile>
@@ -414,9 +415,12 @@ void MainWindow::setupPanelDocking(){
         auto *editor=new LayerInspector;editor->setObjectName(section+s("-inspector"));editor->setProperty("settingsPath",settings_->fileName());editor->setProperty("visibleSection",section);editor->changed=[this]{refresh();};editor->error=[this](const QString &message){statusBar()->showMessage(message,10000);};
         panelWorkspace_->addPanel(section+s("-dock"),section==s("character")?QStringLiteral("字符"):QStringLiteral("段落"),editorIcon(section),editor);
     }
-    auto *adjustments=new QWidget;auto *grid=new QGridLayout(adjustments);grid->setContentsMargins(8,8,8,8);grid->setSpacing(6);int index=0;
-    for(auto *command:findChildren<QAction *>())if(command->objectName().startsWith(s("adjustment:"))){auto *button=new QToolButton(adjustments);button->setDefaultAction(command);button->setToolButtonStyle(Qt::ToolButtonTextOnly);button->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);grid->addWidget(button,index/2,index%2);++index;}
-    grid->setRowStretch((index+1)/2,1);panelWorkspace_->addPanel(s("adjustments-dock"),QStringLiteral("调整"),editorIcon(s("adjustments")),adjustments);
+    adjustmentPanel_=new AdjustmentPanel;
+    adjustmentPanel_->create=[this](const QString &kind){run([this,kind]{createParameterLayer(s("adjustment"),kind,true);});};
+    adjustmentPanel_->changed=[this]{refresh();};
+    adjustmentPanel_->previewChanged=[this]{if(canvas())canvas()->refreshPreview();};
+    adjustmentPanel_->error=[this](const QString &message){statusBar()->showMessage(message,10000);};
+    panelWorkspace_->addPanel(s("adjustments-dock"),QStringLiteral("调整"),editorIcon(s("adjustments")),adjustmentPanel_);
     QMenu *menu=nullptr;for(auto *entry:menuBar()->actions())if(entry->menu()&&entry->menu()->title().contains(QStringLiteral("窗口"))){menu=entry->menu();break;}
     for(const auto &entry:std::vector<std::pair<QString,QString>>{{s("panelSwatches"),s("swatches-dock")},{s("panelProperties"),s("properties-dock")},{s("panelMask"),s("mask-dock")},{s("panelBrush"),s("brush-dock")},{s("panelLayers"),s("layers-dock")},{s("panelCanvas"),s("canvas-dock")}}){if(auto *command=findChild<QAction *>(entry.first)){disconnect(command,nullptr,this,nullptr);connect(command,&QAction::triggered,this,[this,id=entry.second]{showPanel(id);});}}
     if(auto *reset=findChild<QAction *>(s("resetPanels"))){disconnect(reset,nullptr,this,nullptr);connect(reset,&QAction::triggered,panelWorkspace_,&PanelWorkspace::resetLayout);}

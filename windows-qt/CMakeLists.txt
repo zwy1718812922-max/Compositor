@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.17.1 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.18.0 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -110,6 +110,7 @@ add_library(compositor_ui STATIC
     src/ui/artboard-view.cpp
     src/ui/transform-view.cpp
     src/ui/shape-view.cpp
+    src/ui/adjustment-panel.cpp
     src/ui/tool-properties.cpp
     src/ui/curve-view.cpp
     src/ui/gradient-view.cpp
@@ -232,3 +233,6 @@ target_link_libraries(psd_open_tests PRIVATE compositor_ui Qt6::Test)
 
 qt_add_executable(brush_tests tests/brush-tests.cpp)
 target_link_libraries(brush_tests PRIVATE compositor_ui Qt6::Test)
+
+qt_add_executable(adjustment_panel_tests tests/adjustment-panel-tests.cpp)
+target_link_libraries(adjustment_panel_tests PRIVATE compositor_ui Qt6::Test)

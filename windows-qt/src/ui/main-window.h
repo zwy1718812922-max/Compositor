@@ -21,6 +21,7 @@
 namespace compositor {
 class PanelWorkspace;
 class BrushLibrary;
+class AdjustmentPanel;
 class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr,const QString &profile = {});
@@ -54,6 +55,7 @@ private:
     QByteArray defaultLayout_;
     PanelWorkspace *panelWorkspace_=nullptr;
     BrushLibrary *brushLibrary_=nullptr;
+    AdjustmentPanel *adjustmentPanel_=nullptr;
     QList<QWidget *> panelContentRoots()const;
     void setupPanelDocking();
     void showPanel(const QString &name);
@@ -95,7 +97,7 @@ private:
     void changeShapeOptions(const std::function<void(QJsonObject &)> &change);
     void editShapeToolFill();
     void editToolStroke(bool curve);
-    void createParameterLayer(const QString &type,const QString &kind);
+    void createParameterLayer(const QString &type,const QString &kind,bool inlineEditor=false);
     QString shapeOptionsOwner_,shapeOptionsLayer_;
     bool shapeFresh_=false,shapeProportion_=false;
     QColor workspaceBackground_=QColor(QStringLiteral("#262626"));

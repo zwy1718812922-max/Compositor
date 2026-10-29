@@ -51,6 +51,7 @@ for directory in ("ai", "docs", "licenses", "automation"):
 copy(root / "licenses/Compositor-MIT.txt", target / "LICENSE.txt")
 copy(root.parent / "docs/windows-format-v17.md", target / "docs/windows-format-v17.md")
 copy(root.parent / "docs/windows-format-v18.md", target / "docs/windows-format-v18.md")
+copy(root.parent / "docs/windows-format-v19.md", target / "docs/windows-format-v19.md")
 # The local companion shares its already-installed dependencies; no npm install.
 dependencies = root.parent.parent / "Compositor/windows/mcp/node_modules"
 link = target / "automation/mcp/node_modules"
