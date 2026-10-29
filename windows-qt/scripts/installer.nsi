@@ -3,15 +3,15 @@ Unicode true
 !ifndef VERSION
  !error "Use package.py to provide the frozen version and payload."
 !endif
-Name "Compositor"
+Name "Prism Photo Studio"
 OutFile "${SETUP_PATH}"
 InstallDir "$LOCALAPPDATA\Programs\CompositorZH-Native"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 16
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=2052 "ProductName" "Compositor"
-VIAddVersionKey /LANG=2052 "FileDescription" "Compositor原生安装器"
+VIAddVersionKey /LANG=2052 "ProductName" "Prism Photo Studio"
+VIAddVersionKey /LANG=2052 "FileDescription" "Prism Photo Studio 安装器"
 VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}.0"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Compositor contributors"
 !define MUI_ABORTWARNING
@@ -34,28 +34,28 @@ Function .onVerifyInstDir
  Abort
 FunctionEnd
 
-Section "Compositor" SEC_MAIN
+Section "Prism Photo Studio" SEC_MAIN
  SetShellVarContext current
- IfFileExists "$INSTDIR\Compositor.exe" 0 copy_files
+ IfFileExists "$INSTDIR\PrismPhotoStudio.exe" 0 copy_files
  ClearErrors
- FileOpen $R2 "$INSTDIR\Compositor.exe" a
+ FileOpen $R2 "$INSTDIR\PrismPhotoStudio.exe" a
  IfErrors app_running
  FileClose $R2
  Goto copy_files
  app_running:
  IfSilent stop_install
- MessageBox MB_ICONEXCLAMATION "请先关闭该目录中的 Compositor，然后重新运行安装器。"
+ MessageBox MB_ICONEXCLAMATION "请先关闭该目录中的 Prism Photo Studio，然后重新运行安装器。"
  stop_install:
  SetErrorLevel 2
  Quit
  copy_files:
  !include "${PAYLOAD_INSTALL}"
  WriteUninstaller "$INSTDIR\卸载.exe"
- CreateDirectory "$SMPROGRAMS\Compositor"
- CreateShortCut "$SMPROGRAMS\Compositor\Compositor.lnk" "$INSTDIR\Compositor.exe"
- CreateShortCut "$SMPROGRAMS\Compositor\卸载.lnk" "$INSTDIR\卸载.exe"
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "DisplayName" "Compositor"
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "DisplayIcon" "$INSTDIR\Compositor.exe"
+ CreateDirectory "$SMPROGRAMS\Prism Photo Studio"
+ CreateShortCut "$SMPROGRAMS\Prism Photo Studio\Prism Photo Studio.lnk" "$INSTDIR\PrismPhotoStudio.exe"
+ CreateShortCut "$SMPROGRAMS\Prism Photo Studio\卸载.lnk" "$INSTDIR\卸载.exe"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "DisplayName" "Prism Photo Studio"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "DisplayIcon" "$INSTDIR\PrismPhotoStudio.exe"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "DisplayVersion" "${VERSION}"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "UninstallString" '$\"$INSTDIR\卸载.exe$\"'
@@ -66,9 +66,9 @@ SectionEnd
 Section "Uninstall"
  SetShellVarContext current
  !include "${PAYLOAD_UNINSTALL}"
- Delete "$SMPROGRAMS\Compositor\Compositor.lnk"
- Delete "$SMPROGRAMS\Compositor\卸载.lnk"
- RMDir "$SMPROGRAMS\Compositor"
+ Delete "$SMPROGRAMS\Prism Photo Studio\Prism Photo Studio.lnk"
+ Delete "$SMPROGRAMS\Prism Photo Studio\卸载.lnk"
+ RMDir "$SMPROGRAMS\Prism Photo Studio"
  Delete "$INSTDIR\卸载.exe"
  RMDir "$INSTDIR"
  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native"

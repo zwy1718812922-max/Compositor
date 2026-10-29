@@ -60,7 +60,7 @@ def sample(root_pid, wrapper=False):
     entries = processes()
     if wrapper:
         roots = {pid for pid, (parent, name) in entries.items()
-                 if parent == root_pid and name == 'Compositor.exe'}
+                 if parent == root_pid and name == 'PrismPhotoStudio.exe'}
     else:
         roots = {root_pid}
     selected = set(roots)

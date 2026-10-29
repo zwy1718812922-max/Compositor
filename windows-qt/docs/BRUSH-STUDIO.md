@@ -1,6 +1,6 @@
 # 画笔库与画笔工作室
 
-适用于 Compositor 0.16.3。
+适用于 Prism Photo Studio（原 Compositor）；画笔功能自0.16.3起提供，后续改进见发布说明。
 
 ## 选择与管理
 

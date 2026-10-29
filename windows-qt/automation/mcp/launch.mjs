@@ -11,7 +11,7 @@ for(let i=2;i<process.argv.length;i+=2){
  if(!['--executable','--profile'].includes(key)||!value||!path.isAbsolute(value)||options.has(key))throw new Error('Use --executable and --profile with unique absolute paths.');
  options.set(key,value);
 }
-const executable=options.get('--executable')??fileURLToPath(new URL('../../Compositor.exe',import.meta.url));
+const executable=options.get('--executable')??fileURLToPath(new URL('../../PrismPhotoStudio.exe',import.meta.url));
 await access(executable);
 const connection={name:'compositor-'+randomBytes(16).toString('hex'),token:randomBytes(32).toString('hex')};
 const env={...process.env,COMPOSITOR_AUTOMATION_PIPE:connection.name,COMPOSITOR_AUTOMATION_TOKEN:connection.token};

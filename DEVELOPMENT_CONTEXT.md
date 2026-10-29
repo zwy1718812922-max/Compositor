@@ -1,4 +1,4 @@
-# Compositor 开发交接（2026-10-29，Asia/Shanghai）
+# Prism Photo Studio 开发交接（2026-10-29，Asia/Shanghai）
 
 ## 1. 先确认目录与授权
 
@@ -6,14 +6,23 @@
 - E:/Compositor 是保留的旧 macOS/Windows WebView2 工作树，不能把其旧框架决策当成当前方案。
 - 当前目标：独立 Windows C++/Qt 中文图像编辑器，支持 PSD 分层编辑、颜色、图层/蒙版/文字/曲线、工作区及清晰流畅的交互。
 - 开始时读实际根目录 AGENTS.md；其中 Swift/Xcode 仅适用于原 macOS 项目。Windows 独立版本化，不改 macOS ProjectManifest.current。
-- 最新任务第034条：去除当前应用名称中的“中文版”，统一为Compositor，并替换安装。已完成0.18.2；保留中文界面、内部配置身份与用户项目。第033条默认两端点仍有效。
-- 当前交付0.18.2，预览运行目录和正式原生安装均更新；实际安装目录在裁剪PATH下启动/打开/点画/撤销passed=true。保存格式仍v19，继续读取旧格式；含平滑曲线不能另存旧JSON .ccomp。等待新任务，不重复实施。
+- 最新任务第035条：用户最终选定新名称Prism Photo Studio。已完成0.18.3改名并替换正式原生安装；中文界面、内部配置身份与用户项目保留。前序画笔/曲线功能继续有效。
+- 当前交付0.18.3，预览运行目录和正式原生安装均更新；实际安装目录在裁剪PATH下启动/打开/点画/撤销passed=true。保存格式仍v19，继续读取旧格式；含平滑曲线不能另存旧JSON .ccomp。等待新任务，不重复实施。
 - 用户后续确认执行时，一次完成授权范围，不逐阶段询问；只做必要验证，原位更新运行目录，不要ZIP、不覆盖用户项目。第034条用户已明确授权替换正式原生安装，该授权覆盖此前“不安装到正式目录”的限制。
 - 本轮允许提交Git、不推送。不要reset/clean或丢弃其他改动；新任务以届时最新授权为准。
 - 不重复安装依赖、不重做研究、不扫描整个仓库；只查任务相关入口。不要结束用户正在使用的程序。
-- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027/028/029/030/031/032/033/034条及本文。
+- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027/028/029/030/031/032/033/034/035条及本文。
 
-## 最新更新：0.18.2 应用命名与替换安装
+## 最新更新：0.18.3 Prism Photo Studio
+
+- 用户经过中文/英文命名讨论，最终选定Prism Photo Studio。当前产品全名、窗口标题、欢迎页、关于/帮助、项目筛选器、EXE元数据、安装项与快捷方式统一；启动文件PrismPhotoStudio.exe。欢迎页侧栏Prism / Photo Studio两行，截图确认没有遮挡。图标沿用，未做商标或域名核查。
+- 实际安装C:/Users/17188/AppData/Local/Programs/CompositorZH-Native/PrismPhotoStudio.exe；桌面Prism Photo Studio.lnk、开始菜单Prism Photo Studio/Prism Photo Studio.lnk均指向新文件。预览目录仍windows-qt/run/Compositor-Native，预览快捷方式也改名，仍使用PreviewProfile。
+- 保留applicationName=CompositorNative、organizationName=Compositor、安装目录及卸载注册表键；新旧--diagnostics对比确认defaultProfile完全一致。项目格式仍v19，版权/第三方许可保留，历史证据不改写，旧WebView版保持。
+- Release构建通过，候选和正式安装startup/open/editProof（点画及撤销）均passed=true；正式安装裁剪PATH验证，245项更新文件及清单校验通过，修改过的Python脚本语法检查通过。证据windows-qt/validation/branding-0.18.3，欢迎页candidate/prism-welcome.png及installed-final/prism-welcome.png。未跑无关全量测试。
+- 三处EXE SHA256相同：37470984fc0505e0f2f2188cb034c82df4173d334505669711ad0c4699bff0e8。旧0.18.2文件和快捷方式备份E:/Compositor-backups/prism-0.18.3-20261029。无依赖安装、无ZIP、未终止用户进程、未改用户项目或推送。
+- 源码基线bd8b808，提交主题Rename native app to Prism Photo Studio。名称改动限原生应用与活动入口，工作树路径/内部命名空间保留，避免失效路径或迁移设置。outputs/仍未跟踪并保持。
+
+## 历史更新：0.18.2 应用命名与替换安装
 
 - 当前源码的窗口标题、帮助、应用显示名、EXE元数据、CMake输出、安装器、部署/自动化/验证入口统一为Compositor / Compositor.exe。中文界面保留；applicationName仍为CompositorNative，安装目录和卸载注册表键仍为CompositorZH-Native，避免丢失已有配置。
 - 实际安装路径C:/Users/17188/AppData/Local/Programs/CompositorZH-Native/Compositor.exe；桌面Compositor.lnk与开始菜单Compositor/Compositor.lnk均指向该文件。正式原生版从0.12.0更新到0.18.2，旧WebView版CompositorZH-Lite保留；旧桌面入口归档，旧版开始菜单保持可用。
@@ -110,10 +119,10 @@
 ## 3. Git、版本与运行目录（本次核对）
 
 - 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。0.17.0基线e15d16d；提交主题 Improve pen input and add multi-format brush import，准确HEAD用git log -1获取。
-- 产品版本 **0.18.2**；构建入口 windows-qt/CMakeLists.txt。
+- 产品版本 **0.18.3**；构建入口 windows-qt/CMakeLists.txt。
 - 本轮修改BrushProfile/ArtisticStroke、CanvasView笔输入、画笔库/工作室、设备校准/诊断、画笔导入、相关UI及回归、版本和文档。outputs/是既存未跟踪设计输出，不加入Git；以git status为准。
 - 原运行目录：E:/Compositor-qt/windows-qt/run/Compositor-Native。
-- 预览快捷方式：该目录/Compositor.lnk；EXE为Compositor.exe，快捷方式使用该目录/PreviewProfile隔离配置。日常正式运行用桌面Compositor.lnk。
+- 预览快捷方式：该目录/Prism Photo Studio.lnk；EXE为PrismPhotoStudio.exe，快捷方式使用该目录/PreviewProfile隔离配置。日常正式运行用桌面Prism Photo Studio.lnk。
 - 最终0.17.0 EXE SHA256：0e8e6dd04507987a2c957a8884a62076a782409e1279d23d8b0837fdcecae119。
 - 本轮回退：E:/Compositor-backups/native-0.17.0-20261029，含旧0.16.4 EXE与rollback.json；源码基线e15d16d。此前备份保持不变。
 - 本轮部署时未发现运行中的Compositor。此前0.16.3部署保留的运行目录/Compositor 中文版.previous-0.16.2.exe仍保留，不在本轮清理。

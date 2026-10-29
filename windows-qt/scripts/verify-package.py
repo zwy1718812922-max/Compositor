@@ -112,7 +112,7 @@ try:
     execute('extract-installer',[seven,'x',installer,'-o'+str(isolated/'installer'),'-y'])
     for entry in receipt['files']:assert digest(isolated/'installer'/entry['path'])==entry['sha256'],'Installer differs: '+entry['path']
     assert digest(isolated/'installer/payload-manifest.json')==digest(payload/'payload-manifest.json')
-    exe=payload/'Compositor.exe'
+    exe=payload/'PrismPhotoStudio.exe'
     assert digest(exe)==receipt['executableSHA256']
     skia=json.loads((payload/'source/skia-native-lock.json').read_text(encoding='utf-8'))
     assert digest(payload/'libSkiaSharp.dll')==skia['runtimeSHA256']

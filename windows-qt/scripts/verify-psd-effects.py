@@ -14,7 +14,7 @@ out.mkdir(parents=True)
 env = os.environ.copy()
 env["PATH"] = str(root / ".tools/bin") + os.pathsep + env["PATH"]
 env["QT_QPA_PLATFORM"] = "offscreen"
-native = root / "build/Release/Release/Compositor.exe"
+native = root / "build/Release/Release/PrismPhotoStudio.exe"
 
 generator = r"""
 const fs=require('node:fs'),path=require('node:path');const [base,out]=process.argv.slice(2);

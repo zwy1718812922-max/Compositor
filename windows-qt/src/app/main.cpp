@@ -19,11 +19,11 @@
 #include <cstdio>
 
 int main(int argc, char *argv[]) {
-    QApplication application(argc,argv);application.setWindowIcon(compositor::applicationIcon());application.setApplicationName(QStringLiteral("CompositorNative"));application.setApplicationDisplayName(QStringLiteral("Compositor"));application.setOrganizationName(QStringLiteral("Compositor"));application.setApplicationVersion(QStringLiteral(COMPOSITOR_PRODUCT_VERSION));const auto translator=compositor::installChineseQtTranslations();
+    QApplication application(argc,argv);application.setWindowIcon(compositor::applicationIcon());application.setApplicationName(QStringLiteral("CompositorNative"));application.setApplicationDisplayName(QStringLiteral("Prism Photo Studio"));application.setOrganizationName(QStringLiteral("Compositor"));application.setApplicationVersion(QStringLiteral(COMPOSITOR_PRODUCT_VERSION));const auto translator=compositor::installChineseQtTranslations();
 #ifdef Q_OS_WIN
     if(QGuiApplication::platformName()==QStringLiteral("offscreen")){const QDir fonts(QDir(qEnvironmentVariable("WINDIR",QStringLiteral("C:/Windows"))).filePath(QStringLiteral("Fonts")));for(const auto &file:{QStringLiteral("msyh.ttc"),QStringLiteral("segoeui.ttf"),QStringLiteral("arial.ttf")})QFontDatabase::addApplicationFont(fonts.filePath(file));application.setFont(QFont(QStringLiteral("Microsoft YaHei"),9));}
 #endif
-    QCommandLineParser parser;parser.setApplicationDescription(QStringLiteral("Compositor"));parser.addHelpOption();parser.addVersionOption();parser.addOption({QStringLiteral("diagnostics"),QStringLiteral("输出运行环境与依赖诊断 JSON")});
+    QCommandLineParser parser;parser.setApplicationDescription(QStringLiteral("Prism Photo Studio"));parser.addHelpOption();parser.addVersionOption();parser.addOption({QStringLiteral("diagnostics"),QStringLiteral("输出运行环境与依赖诊断 JSON")});
     parser.addOption({QStringLiteral("roundtrip"),QStringLiteral("验证并另存项目"),QStringLiteral("input")});
     parser.addOption({QStringLiteral("output"),QStringLiteral("输出项目或图像"),QStringLiteral("path")});
     parser.addOption({QStringLiteral("legacy"),QStringLiteral("显式导出 v15")});

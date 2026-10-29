@@ -56,7 +56,7 @@ print(out,flush=True)
 try:
     summary['jpeg']=run('jpeg',root/'build/Release/Release/image_export_fixture.exe',[source,out/'native.jpg',92,out/'native.json'])
     summary['jpeg']['report']=json.loads((out/'native.json').read_text())
-    summary['png']=run('png-cli',root/'build/Release/Release/Compositor.exe',['--render',source,'--output',out/'native.png'])
+    summary['png']=run('png-cli',root/'build/Release/Release/PrismPhotoStudio.exe',['--render',source,'--output',out/'native.png'])
     rgba_hash=pixels_hash(reference,'RGBA');assert summary['jpeg']['report']['sourceRgbaSha256']==(args.source_rgba_hash or rgba_hash),'Active raster source pixels changed'
     assert pixels_hash(out/'native.png','RGBA')==rgba_hash
     with Image.open(reference) as image:rgb=image.convert('RGB')

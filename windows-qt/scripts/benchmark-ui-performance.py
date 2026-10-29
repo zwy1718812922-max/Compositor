@@ -25,7 +25,7 @@ out.mkdir()
 data_root = Path(os.environ['LOCALAPPDATA']) / 'Temp/Compositor-qt-evidence' / out.name
 data_root.mkdir()
 baseline = json.loads(Path((root / 'validation/latest-webview-benchmark-copy.txt').read_text(encoding='utf-8')).read_text(encoding='utf-8'))
-native = root / 'build/Release/Release/Compositor.exe'
+native = root / 'build/Release/Release/PrismPhotoStudio.exe'
 spec = importlib.util.spec_from_file_location('memory_samples', root / 'scripts/windows-process-samples.py')
 memory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(memory)

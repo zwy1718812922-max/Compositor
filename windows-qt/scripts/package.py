@@ -38,7 +38,7 @@ def record_files(directory):
 def nsis(value):
     return str(value).replace('$','$$').replace('"','$\\"')
 
-exe=root/'build/Release/Release/Compositor.exe'
+exe=root/'build/Release/Release/PrismPhotoStudio.exe'
 if not exe.is_file():raise RuntimeError('Build Release before packaging')
 (run/'source-manifest.json').write_text(json.dumps(record_files(root/'src'),indent=2),encoding='utf-8')
 shutil.copy2(exe,payload/exe.name)
@@ -94,14 +94,14 @@ with zipfile.ZipFile(sources/'Compositor-native-source.zip','x',zipfile.ZIP_DEFL
         if not file.is_relative_to(workspace):raise RuntimeError('Source is outside the worktree')
         archive.write(file,name)
 
-(payload/'运行界面预览.cmd').write_text('@echo off\nchcp 65001 >nul\nstart "" "%~dp0Compositor.exe" --profile "%~dp0PreviewProfile"\n',encoding='utf-8')
+(payload/'运行界面预览.cmd').write_text('@echo off\nchcp 65001 >nul\nstart "" "%~dp0PrismPhotoStudio.exe" --profile "%~dp0PreviewProfile"\n',encoding='utf-8')
 evidence_pointer=root/'validation/latest-dialog-ui.txt'
 if evidence_pointer.is_file():
     evidence=Path(evidence_pointer.read_text(encoding='utf-8').strip())
     if (evidence/'UI示例.ccompx').is_file():
         (payload/'examples').mkdir()
         shutil.copy2(evidence/'UI示例.ccompx',payload/'examples/UI示例.ccompx')
-(payload/'PACKAGE-STATUS.txt').write_text('Compositor '+version+' native UI update\nSee docs/UI-RESTORATION-RESULT.md for scope, actual GUI evidence and remaining platform limits.\nArtifact verification is recorded beside the ZIP and Setup after packaging.\nThe packager does not install, change file associations, migrate profiles, commit or push.\n',encoding='utf-8')
+(payload/'PACKAGE-STATUS.txt').write_text('Prism Photo Studio '+version+' native UI update\nSee docs/UI-RESTORATION-RESULT.md for scope, actual GUI evidence and remaining platform limits.\nArtifact verification is recorded beside the ZIP and Setup after packaging.\nThe packager does not install, change file associations, migrate profiles, commit or push.\n',encoding='utf-8')
 receipt={'product':'CompositorNative','version':version,'state':'candidate_unverified','executableSHA256':digest(payload/exe.name),'files':record_files(payload)}
 (payload/'payload-manifest.json').write_text(json.dumps(receipt,indent=2),encoding='utf-8')
 files=record_files(payload)
@@ -126,9 +126,9 @@ install_file.write_text('\n'.join(install)+'\n',encoding='utf-8-sig')
 uninstall_file.write_text('\n'.join(uninstall)+'\n',encoding='utf-8-sig')
 compiler_candidates=sorted((Path(os.environ['LOCALAPPDATA'])/'electron-builder/Cache').glob('nsis-*/**/Bin/makensis.exe'))
 if not compiler_candidates:raise RuntimeError('Existing NSIS compiler missing; no system installation attempted')
-setup=run/('Compositor-'+version+'-x64-Native-Setup.exe')
+setup=run/('PrismPhotoStudio-'+version+'-x64-Native-Setup.exe')
 command('nsis',[compiler_candidates[-1],'/INPUTCHARSET','UTF8','/DVERSION='+version,'/DSETUP_PATH='+str(setup),'/DPAYLOAD_DIR='+str(payload),'/DPAYLOAD_INSTALL='+str(install_file),'/DPAYLOAD_UNINSTALL='+str(uninstall_file),root/'scripts/installer.nsi'])
-portable=run/('Compositor-'+version+'-x64-Native.zip')
+portable=run/('PrismPhotoStudio-'+version+'-x64-Native.zip')
 with zipfile.ZipFile(portable,'x',zipfile.ZIP_DEFLATED) as archive:
     for f in files:archive.write(payload/f['path'],payload.name+'/'+f['path'])
 artifacts=[{'name':file.name,'bytes':file.stat().st_size,'sha256':digest(file)} for file in (portable,setup)]
