@@ -68,6 +68,7 @@ public:
     QByteArray contentIdentity()const;
     QRect contentBounds(bool sparse=false)const;
     bool sameContent(const TiledImage &other) const;
+    QRect changedTileBounds(const TiledImage &other) const;
     int allocatedTiles() const { return pages_.size(); }
     std::shared_ptr<PagePool> pool() const { return pool_; }
 private:

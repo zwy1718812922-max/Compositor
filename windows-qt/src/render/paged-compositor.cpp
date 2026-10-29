@@ -57,13 +57,20 @@ static QRect presentationDamage(const Snapshot &before,const Snapshot &after){
     const QRect full({},after.size());auto a=before.properties,b=after.properties;a.remove(s("activeId"));b.remove(s("activeId"));if(a!=b||before.colorProfile!=after.colorProfile||before.layers.size()!=after.layers.size())return full;
     QRect dirty;for(size_t i=0;i<after.layers.size();++i){const auto &old=before.layers[i],&layer=after.layers[i];if(old.id()!=layer.id())return full;if(old.properties==layer.properties&&old.pixels.sameContent(layer.pixels)&&old.mask.sameContent(layer.mask)&&old.attachments==layer.attachments)continue;
         if(layer.type()==s("adjustment")||old.type()==s("adjustment"))return full;
-        dirty=dirty.united(surfaceBounds(before,old)).united(surfaceBounds(after,layer));
+        // Pixel-only edits on a plain raster affect its changed pages, not the
+        // full layer. Keep global filters, effects and group dependencies conservative.
+        if(layer.type()==s("raster")&&!layer.properties.contains(s("smartObject"))&&old.properties==layer.properties&&old.attachments==layer.attachments&&old.mask.sameContent(layer.mask)&&layer.properties.value(s("parentId")).toString().isEmpty()&&!hasEffects(layer)&&layer.properties.value(s("filters")).toArray().isEmpty()){
+            const auto local=layer.pixels.changedTileBounds(old.pixels);
+            if(!local.isEmpty()){const auto transform=layerTransform(layer.properties);const bool aligned=transform.m11()==1&&transform.m22()==1&&transform.m12()==0&&transform.m21()==0&&transform.dx()==std::floor(transform.dx())&&transform.dy()==std::floor(transform.dy());const auto bounds=aligned?transform.mapRect(local):transform.mapRect(QRectF(local).adjusted(-2,-2,2,2)).toAlignedRect().adjusted(-2,-2,2,2);dirty=dirty.united(bounds);}
+            continue;
+        }
+        dirty=dirty.united(surfaceBounds(before,old).adjusted(-2,-2,2,2)).united(surfaceBounds(after,layer).adjusted(-2,-2,2,2));
         // A changed child can change an isolated group's effects or clipping.
-        for(const auto *scene:{&before,&after}){const Layer *parent=scene->find(layer.id());while(parent){const auto id=parent->properties.value(s("parentId")).toString();parent=id.isEmpty()?nullptr:scene->find(id);if(parent)dirty=dirty.united(surfaceBounds(*scene,*parent));}}
+        for(const auto *scene:{&before,&after}){const Layer *parent=scene->find(layer.id());while(parent){const auto id=parent->properties.value(s("parentId")).toString();parent=id.isEmpty()?nullptr:scene->find(id);if(parent)dirty=dirty.united(surfaceBounds(*scene,*parent).adjusted(-2,-2,2,2));}}
     }
     // Adjustment filters above the changed object can spread pixels globally.
     if(!dirty.isEmpty())for(const auto *scene:{&before,&after})for(const auto &layer:scene->layers)if(layerIsRendered(*scene,layer)&&(layer.type()==s("adjustment")||layer.type()==s("fill")||layer.properties.value(s("clipping")).toBool()))return full;
-    return dirty.isEmpty()?QRect():dirty.adjusted(-2,-2,2,2).intersected(full);
+    return dirty.intersected(full);
 }
 TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled,SourcePresentationStats *stats,const Snapshot *previous,const TiledImage *previousPixels){
     const QScopedValueRollback<bool> cacheScope(presentationCacheActive,true);const RenderCancellationScope scope(cancelled);checkRenderCancellation();SourcePresentationStats measured;
@@ -71,7 +78,7 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
         auto dirty=presentationDamage(*previous,snapshot);const QRect full({},snapshot.size());
         if(dirty!=full){QElapsedTimer elapsed;elapsed.start();auto output=*previousPixels;
             if(!dirty.isEmpty()){dirty=QRect(QPoint(dirty.left()/512*512,dirty.top()/512*512),QPoint((dirty.right()/512+1)*512-1,(dirty.bottom()/512+1)*512-1)).intersected(full);const auto patch=renderTiled(snapshot,dirty,pool,true,cancelled);for(int y=0;y<dirty.height();y+=512){checkRenderCancellation();output.replaceRegion(dirty.topLeft()+QPoint(0,y),patch.region(QRect(0,y,dirty.width(),std::min(512,dirty.height()-y))),cancelled);}}
-            measured.incremental=true;measured.composeMs=elapsed.nsecsElapsed()/1e6;if(stats)*stats=measured;return output;
+            measured.incremental=true;measured.damage=dirty;measured.composeMs=elapsed.nsecsElapsed()/1e6;if(stats)*stats=measured;return output;
         }
     }
     if(!previous)for(const auto &layer:snapshot.layers){checkRenderCancellation();if(!layer.pixels.isNull())layer.pixels.contentBounds(qint64(layer.pixels.width())*layer.pixels.height()>8LL*1024*1024);}

@@ -6,14 +6,23 @@
 - E:/Compositor 是保留的旧 macOS/Windows WebView2 工作树，不能把其旧框架决策当成当前方案。
 - 当前目标：独立 Windows C++/Qt 中文图像编辑器，支持 PSD 分层编辑、颜色、图层/蒙版/文字/曲线、工作区及清晰流畅的交互。
 - 开始时读实际根目录 AGENTS.md；其中 Swift/Xcode 仅适用于原 macOS 项目。Windows 独立版本化，不改 macOS ProjectManifest.current。
-- 最新任务第026条：修复画笔接触画布时已有内容抖动。已完成0.16.1；第025条画笔库与工作室保留。
-- 当前交付0.16.1。落笔显示稳定性已修复、验证并原位更新；等待新的任务，不重复实施。
+- 最新任务第027条：继续优化快速画线的跟手程度与自然压感。已完成0.16.2；保留0.16.1落笔稳定性修复及画笔库/工作室。
+- 当前交付0.16.2。快速输入、压力插值、局部刷新已优化、验证并原位更新；等待新的任务，不重复实施。
 - 用户后续确认执行时，一次完成授权范围，不逐阶段询问；只做必要验证，原位更新运行目录，不要 ZIP，不安装到正式目录，不覆盖用户项目。
 - 本轮允许提交Git、不推送。不要reset/clean或丢弃其他改动；新任务以届时最新授权为准。
 - 不重复安装依赖、不重做研究、不扫描整个仓库；只查任务相关入口。不要结束用户正在使用的程序。
-- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026条及本文。
+- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027条及本文。
 
-## 最新修复：0.16.1 落笔显示稳定性
+## 最新优化：0.16.2 快速画线与自然压感
+
+- 原始压力由libmypaint逐落点插值，流量/不透明度在落点求压力曲线，大小使用64点映射；零压力移动有效。画布与试画区按输入时间戳计算速度，快画降低稳定器滞后。
+- 缓存着色笔尖、最多16个工作瓦片；压力覆盖仅处理笔尖局部。普通根级像素层按变化页合成，复用清晰源；整数原比例变换无需额外邻接瓦片。全局效果/滤镜/组/智能对象仍保守处理。
+- 160次输入计算耗时从291/716ms降至139/308ms（普通压力大小/压力不透明度）。4ms定时器模拟笔输入，普通/大画布输入P95约1.94/1.88ms，预览帧年龄P95约21/24ms；150%显示缩放约28/25ms。并非真实硬件端到端延迟。
+- brush_tests 23 passed/0 failed，辅助重启fixture主流程跳过1项；高分屏9个主要场景、清晰缩放、核心笔画及事务通过；实际交付EXE打开/绘画/撤销passed=true。落笔稳定性仍为未涂画区域0像素变化。
+- 额外核心测试tiledRasterSamplingPreservesFullSourceAcrossViewports在zoom=.15 angle=0失败（alpha125/color164）。隔离重编本次改动的三个核心实现单元为898dc71版本后同样失败，确认既有问题，本轮未修。不要把全部核心测试写成通过。
+- 证据：windows-qt/validation/brush-0.16.2，发布说明windows-qt/docs/RELEASE-0.16.2.md。真实数位板手感仍未验证。
+
+## 历史修复：0.16.1 落笔显示稳定性
 
 - 根因是静态源/交互预览采样不同，以及小画布落笔GPU/CPU切换；并非笔迹坐标需要取整。
 - 画笔/橡皮擦使用一致的原像素清晰源和缩放层级；大画布保留清晰视口的范围、采样密度及插值。后台增量合成，同一事务允许连续发布中间帧；取消后的过期任务主动刷新当前版本。
@@ -34,13 +43,13 @@
 
 ## 3. Git、版本与运行目录（本次核对）
 
-- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。0.16.1修复基线2a634dc；提交主题 Keep canvas sampling stable throughout brush gestures，准确HEAD用git log -1获取。
-- 产品版本 **0.16.1**；构建入口 windows-qt/CMakeLists.txt。
-- 本轮修改限于CanvasView显示路径、画笔显示回归、版本及文档。outputs/是既存未跟踪设计输出，不加入Git；以git status为准。
+- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。0.16.2修复基线898dc71；提交主题 Optimize fast brush input and interpolate pressure per dab，准确HEAD用git log -1获取。
+- 产品版本 **0.16.2**；构建入口 windows-qt/CMakeLists.txt。
+- 本轮修改画笔输入/渲染热点、逐落点压感、清晰源局部刷新及相关回归、版本和文档。outputs/是既存未跟踪设计输出，不加入Git；以git status为准。
 - 原运行目录：E:/Compositor-qt/windows-qt/run/Compositor-Native。
 - 启动快捷方式：该目录/Compositor 中文版.lnk；EXE同名，快捷方式使用该目录/PreviewProfile隔离配置。
-- 最终0.16.1 EXE SHA256：0e56117ab43d0dcbef776cfd5900bf76aacff547e6435f7def0f1fb1643be6e9。
-- 本轮回退：E:/Compositor-backups/native-0.16.1-20261029，含旧0.16.0 EXE与rollback.json；源码基线2a634dc。此前0.16.0等备份保持不变。
+- 最终0.16.2 EXE SHA256：9173b3ba4c78b0faa77967c1bc52b7ed1340fe5b16644e3cca06cb192e45b5de。
+- 本轮回退：E:/Compositor-backups/native-0.16.2-20261029，含旧0.16.1 EXE与rollback.json；源码基线898dc71。此前备份保持不变。
 - 旧仓库：E:/Compositor，分支 codex/windows-advanced，HEAD 9b43e80；核对时27项已跟踪修改、25项未跟踪条目。
 - 旧仓库改动集中在 windows/宿主、前端、存储、测试及 docs/，包含未提交迁移任务书等。它们是历史遗留，全部保留，不代为提交或清理。
 - 本轮只同步旧根目录的交接说明；精确状态用下方Git命令获取，勿把旧业务工作树当干净基线。

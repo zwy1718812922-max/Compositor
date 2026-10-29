@@ -33,10 +33,10 @@ public:
     void example(){reset();example_=brushPreview(profile,{480,180},light?QColor(s("#333d43")):QColor(s("#e3dfd5")));update();}
 protected:
     void paintEvent(QPaintEvent *)override{QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setPen(Qt::NoPen);p.setBrush(light?paper:QColor(s("#303438")));p.drawRoundedRect(rect(),10,10);if(!pixels_.isNull())p.drawImage(0,0,pixels_.region(QRect({},pixels_.size())));else if(!example_.isNull())p.drawImage(QRectF(12,height()*.25,width()-24,height()*.45),example_);p.setPen(light?QColor(s("#8e8981")):QColor(s("#aaaaaa")));auto f=font();f.setPixelSize(11);p.setFont(f);p.drawText(rect().adjusted(16,16,-16,-16),Qt::AlignBottom|Qt::AlignHCenter,QStringLiteral("在此试画 · 不影响文档"));}
-    void mousePressEvent(QMouseEvent *e)override{if(e->button()!=Qt::LeftButton||e->source()!=Qt::MouseEventNotSynthesized)return;begin(e->position(),1,false);}
-    void mouseMoveEvent(QMouseEvent *e)override{if(stroke_&&!pen_&&(e->buttons()&Qt::LeftButton))append(e->position(),1,false);}
-    void mouseReleaseEvent(QMouseEvent *e)override{if(e->button()==Qt::LeftButton&&!pen_){if(stroke_){append(e->position(),1,false);stroke_->finish(pixels_,e->position(),1,false);update();}stroke_.reset();timer_.stop();}}
-    void tabletEvent(QTabletEvent *e)override{if(e->type()==QEvent::TabletPress)begin(e->position(),e->pressure(),true);else if(e->type()==QEvent::TabletMove&&stroke_)append(e->position(),e->pressure(),true);else if(e->type()==QEvent::TabletRelease){if(stroke_){append(e->position(),pressure_,true);stroke_->finish(pixels_,e->position(),pressure_,true);update();}stroke_.reset();timer_.stop();pen_=false;}e->accept();}
+    void mousePressEvent(QMouseEvent *e)override{if(e->button()!=Qt::LeftButton||e->source()!=Qt::MouseEventNotSynthesized)return;begin(e->position(),1,false,e->timestamp());}
+    void mouseMoveEvent(QMouseEvent *e)override{if(stroke_&&!pen_&&(e->buttons()&Qt::LeftButton))append(e->position(),1,false,e->timestamp());}
+    void mouseReleaseEvent(QMouseEvent *e)override{if(e->button()==Qt::LeftButton&&!pen_){if(stroke_){append(e->position(),1,false,e->timestamp());stroke_->finish(pixels_,e->position(),1,false);update();}stroke_.reset();timer_.stop();}}
+    void tabletEvent(QTabletEvent *e)override{if(e->type()==QEvent::TabletPress)begin(e->position(),e->pressure(),true,e->timestamp());else if(e->type()==QEvent::TabletMove&&stroke_)append(e->position(),e->pressure(),true,e->timestamp());else if(e->type()==QEvent::TabletRelease){if(stroke_){append(e->position(),pressure_,true,e->timestamp());stroke_->finish(pixels_,e->position(),pressure_,true);update();}stroke_.reset();timer_.stop();pen_=false;}e->accept();}
     void resizeEvent(QResizeEvent *)override{reset();}
 private:
     TiledImage pixels_;
@@ -44,11 +44,12 @@ private:
     QImage example_;
     QTimer timer_;
     QElapsedTimer clock_;
+    quint64 timestamp_=0;
     QPointF last_;
     double pressure_=1;
     bool pen_=false;
-    void begin(QPointF point,double pressure,bool pen){example_={};if(pixels_.size()!=size())pixels_=TiledImage(width(),height(),std::make_shared<PagePool>(32LL*1024*1024));BrushSettings settings;settings.profile=profile;settings.diameter=profile.diameter;settings.hardness=profile.hardness;settings.opacity=profile.opacity;settings.color=light?QColor(s("#333d43")):QColor(s("#e3dfd5"));stroke_=std::make_unique<BrushStroke>(pixels_,settings);clock_.start();append(point,pressure,pen);if(profile.spray)timer_.start();}
-    void append(QPointF point,double pressure,bool pen){if(!stroke_)return;const auto seconds=clock_.isValid()?clock_.nsecsElapsed()/1e9:.016;clock_.restart();stroke_->append(pixels_,point,pressure,seconds,{},pen);last_=point;pressure_=pressure;pen_=pen;update();}
+    void begin(QPointF point,double pressure,bool pen,quint64 timestamp=0){example_={};if(pixels_.size()!=size())pixels_=TiledImage(width(),height(),std::make_shared<PagePool>(32LL*1024*1024));BrushSettings settings;settings.profile=profile;settings.diameter=profile.diameter;settings.hardness=profile.hardness;settings.opacity=profile.opacity;settings.color=light?QColor(s("#333d43")):QColor(s("#e3dfd5"));stroke_=std::make_unique<BrushStroke>(pixels_,settings);timestamp_=0;clock_.start();append(point,pressure,pen,timestamp);if(profile.spray)timer_.start();}
+    void append(QPointF point,double pressure,bool pen,quint64 timestamp=0){if(!stroke_)return;const auto seconds=timestamp&&timestamp_&&timestamp>timestamp_?(timestamp-timestamp_)/1000.:clock_.isValid()?clock_.nsecsElapsed()/1e9:.016;timestamp_=timestamp;clock_.restart();stroke_->append(pixels_,point,pressure,seconds,{},pen);last_=point;pressure_=pressure;pen_=pen;update();}
 };
 class PressureGraph:public QWidget {
 public:double gamma=1;using QWidget::QWidget;

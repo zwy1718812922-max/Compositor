@@ -278,13 +278,14 @@ private:
     std::unique_ptr<BrushStroke> stroke_;
     QTimer brushSprayTimer_;
     QElapsedTimer brushSampleClock_;
+    quint64 brushLastTimestamp_=0;
     bool brushTabletDispatch_=false,brushPenDown_=false,brushInputPen_=false;
     double brushPressure_=1;
     QPointF brushTilt_,brushHover_;
     bool brushHoverVisible_=false;
     QString strokeLayer_;
     bool strokeMask_=false;
-    void paintTo(QPointF point);
+    void paintTo(QPointF point,quint64 timestamp=0);
     void textAt(QPointF point,const QString &existing={},QSizeF box={});
     void notify();
 };

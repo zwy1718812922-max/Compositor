@@ -216,6 +216,14 @@ QByteArray TiledImage::pixelHash() const {
 }
 QByteArray TiledImage::contentIdentity()const{QMutexLocker lock(&identity_->mutex);if(!identity_->value.isEmpty())return identity_->value;QCryptographicHash hash(QCryptographicHash::Sha256);const auto add=[&](quint64 n){char b[8];qToLittleEndian(n,b);hash.addData(QByteArrayView(b,8));};add(pool_?pool_->identity():0);add(width_);add(height_);auto keys=pages_.keys();std::sort(keys.begin(),keys.end());for(const auto key:keys){add(key);add(pages_[key]->id);}identity_->value=hash.result();return identity_->value;}
 QRect TiledImage::contentBounds(bool sparse)const{QRect result;for(auto it=pages_.cbegin();it!=pages_.cend();++it){const QPoint origin((it.key()%columns_)*TileSize,(it.key()/columns_)*TileSize);const auto part=(sparse?QRect(0,0,TileSize,TileSize):pool_->alphaBounds(it.value())).translated(origin).intersected(QRect({},size()));if(!part.isEmpty())result=result.united(part);}return result;}
+QRect TiledImage::changedTileBounds(const TiledImage &other) const {
+    if(size()!=other.size())return QRect({},size()).united(QRect({},other.size()));
+    QRect changed;
+    const auto include=[&](int index){changed=changed.united(QRect(index%columns_*TileSize,index/columns_*TileSize,TileSize,TileSize));};
+    for(auto it=pages_.cbegin();it!=pages_.cend();++it)if(other.pages_.value(it.key())!=it.value())include(it.key());
+    for(auto it=other.pages_.cbegin();it!=other.pages_.cend();++it)if(!pages_.contains(it.key()))include(it.key());
+    return changed.intersected(QRect({},size()));
+}
 bool TiledImage::sameContent(const TiledImage &other) const {
     if(identity_==other.identity_&&size()==other.size())return true;
     if (size() != other.size() || pages_.size() != other.pages_.size()) return false;

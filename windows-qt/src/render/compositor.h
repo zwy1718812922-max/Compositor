@@ -9,7 +9,7 @@ QSizeF layerSize(const Layer &layer);
 QPainter::CompositionMode blendMode(const QString &name);
 QImage render(const Snapshot &snapshot, QRect rectangle, double scale = 1,bool proof = true,bool whiteBackground=false,bool interactive=false);
 TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof=true,const std::function<bool()> &cancelled={},bool whiteBackground=false);
-struct SourcePresentationStats {bool reused=false,incremental=false;double warmMs=0,composeMs=0;};
+struct SourcePresentationStats {bool reused=false,incremental=false;double warmMs=0,composeMs=0;QRect damage;};
 TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={},SourcePresentationStats *stats=nullptr,const Snapshot *previous=nullptr,const TiledImage *previousPixels=nullptr);
 QByteArray presentationIdentity(const Snapshot &snapshot);
 bool hasLayerEffects(const Snapshot &snapshot);
