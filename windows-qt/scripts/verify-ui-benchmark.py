@@ -47,7 +47,7 @@ for host in ('native', 'webview') if arguments.host == 'both' else (arguments.ho
         baseline = json.loads(Path(baseline_pointer.read_text(encoding='utf-8')).read_text(encoding='utf-8'))
         config.update(nativeExecutable=baseline['executable'], requireInternalStartup=True)
     plan.write_text(json.dumps(config), encoding='utf-8')
-    command = [str(root / 'build/Release/Release/Compositor 中文版.exe'), '--benchmark-plan', str(plan)] if host == 'native' else ['node', str(root / 'scripts/benchmark-webview.cjs'), str(plan)]
+    command = [str(root / 'build/Release/Release/Compositor.exe'), '--benchmark-plan', str(plan)] if host == 'native' else ['node', str(root / 'scripts/benchmark-webview.cjs'), str(plan)]
     samples = []
     temporary = folder / 'temporary'
     temporary.mkdir()

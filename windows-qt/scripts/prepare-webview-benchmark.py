@@ -39,7 +39,7 @@ marker = b'<script type="module" src="app.js"></script>'
 assert original.count(marker) == 1
 index.write_bytes(original.replace(marker, b'<script src="benchmark-ready-observer.js"></script>\r\n  ' + marker))
 report = {'schema': 1, 'source': str(source), 'payload': str(payload),
-          'executable': str(payload / 'Compositor 中文版.exe'), 'sourceFiles': manifest,
+          'executable': str(next(payload.glob('Compositor*.exe'))), 'sourceFiles': manifest,
           'changes': [{'path': 'src/index.html', 'before': hashlib.sha256(original).hexdigest(),
                        'after': hashlib.sha256(index.read_bytes()).hexdigest()},
                       {'path': 'src/benchmark-ready-observer.js', 'sha256': hashlib.sha256(script.read_bytes()).hexdigest()}],

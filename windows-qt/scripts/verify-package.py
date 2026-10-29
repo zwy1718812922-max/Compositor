@@ -97,7 +97,8 @@ def pe(file):
     return {'machine':'x64','imports':imports}
 
 summary={'passed':False,'installed':False,'candidate':str(candidate),'isolatedRoot':str(isolated),'scope':'Candidate extraction, actual native runtime, unchanged legacy input, atomic roundtrip/render, packaged optional MCP, loaded modules and PE imports; not full feature/performance acceptance.'}
-formal=Path(os.environ['LOCALAPPDATA'])/'Programs/CompositorZH-Lite/Compositor 中文版.exe'
+legacy=Path(os.environ['LOCALAPPDATA'])/'Programs/CompositorZH-Lite'
+formal=next(legacy.glob('Compositor*.exe'),legacy/'Compositor.exe')
 before_formal=digest(formal) if formal.is_file() else None
 print(out,flush=True)
 try:
@@ -111,7 +112,7 @@ try:
     execute('extract-installer',[seven,'x',installer,'-o'+str(isolated/'installer'),'-y'])
     for entry in receipt['files']:assert digest(isolated/'installer'/entry['path'])==entry['sha256'],'Installer differs: '+entry['path']
     assert digest(isolated/'installer/payload-manifest.json')==digest(payload/'payload-manifest.json')
-    exe=payload/'Compositor 中文版.exe'
+    exe=payload/'Compositor.exe'
     assert digest(exe)==receipt['executableSHA256']
     skia=json.loads((payload/'source/skia-native-lock.json').read_text(encoding='utf-8'))
     assert digest(payload/'libSkiaSharp.dll')==skia['runtimeSHA256']

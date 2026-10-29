@@ -3,15 +3,15 @@ Unicode true
 !ifndef VERSION
  !error "Use package.py to provide the frozen version and payload."
 !endif
-Name "Compositor 中文版"
+Name "Compositor"
 OutFile "${SETUP_PATH}"
 InstallDir "$LOCALAPPDATA\Programs\CompositorZH-Native"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 16
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=2052 "ProductName" "Compositor 中文版"
-VIAddVersionKey /LANG=2052 "FileDescription" "Compositor 中文版原生安装器"
+VIAddVersionKey /LANG=2052 "ProductName" "Compositor"
+VIAddVersionKey /LANG=2052 "FileDescription" "Compositor原生安装器"
 VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}.0"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Compositor contributors"
 !define MUI_ABORTWARNING
@@ -36,9 +36,9 @@ FunctionEnd
 
 Section "Compositor" SEC_MAIN
  SetShellVarContext current
- IfFileExists "$INSTDIR\Compositor 中文版.exe" 0 copy_files
+ IfFileExists "$INSTDIR\Compositor.exe" 0 copy_files
  ClearErrors
- FileOpen $R2 "$INSTDIR\Compositor 中文版.exe" a
+ FileOpen $R2 "$INSTDIR\Compositor.exe" a
  IfErrors app_running
  FileClose $R2
  Goto copy_files
@@ -51,10 +51,11 @@ Section "Compositor" SEC_MAIN
  copy_files:
  !include "${PAYLOAD_INSTALL}"
  WriteUninstaller "$INSTDIR\卸载.exe"
- CreateDirectory "$SMPROGRAMS\Compositor 原生版"
- CreateShortCut "$SMPROGRAMS\Compositor 原生版\Compositor 中文版.lnk" "$INSTDIR\Compositor 中文版.exe"
- CreateShortCut "$SMPROGRAMS\Compositor 原生版\卸载.lnk" "$INSTDIR\卸载.exe"
- WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "DisplayName" "Compositor 中文版（原生版）"
+ CreateDirectory "$SMPROGRAMS\Compositor"
+ CreateShortCut "$SMPROGRAMS\Compositor\Compositor.lnk" "$INSTDIR\Compositor.exe"
+ CreateShortCut "$SMPROGRAMS\Compositor\卸载.lnk" "$INSTDIR\卸载.exe"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "DisplayName" "Compositor"
+ WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "DisplayIcon" "$INSTDIR\Compositor.exe"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "DisplayVersion" "${VERSION}"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "InstallLocation" "$INSTDIR"
  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native" "UninstallString" '$\"$INSTDIR\卸载.exe$\"'
@@ -65,9 +66,9 @@ SectionEnd
 Section "Uninstall"
  SetShellVarContext current
  !include "${PAYLOAD_UNINSTALL}"
- Delete "$SMPROGRAMS\Compositor 原生版\Compositor 中文版.lnk"
- Delete "$SMPROGRAMS\Compositor 原生版\卸载.lnk"
- RMDir "$SMPROGRAMS\Compositor 原生版"
+ Delete "$SMPROGRAMS\Compositor\Compositor.lnk"
+ Delete "$SMPROGRAMS\Compositor\卸载.lnk"
+ RMDir "$SMPROGRAMS\Compositor"
  Delete "$INSTDIR\卸载.exe"
  RMDir "$INSTDIR"
  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native"

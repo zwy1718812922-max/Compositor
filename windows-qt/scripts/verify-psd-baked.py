@@ -25,7 +25,7 @@ try:
     for case in cases:
         name = case["name"]
         (out / (name + ".ccomp")).write_text(json.dumps(case["project"]), encoding="utf-8")
-        result = subprocess.run([str(root / "build/Release/Release/Compositor 中文版.exe"), "--export-psd", str(out / (name + ".ccomp")), "--output", str(out / (name + ".psd"))], env=env, capture_output=True, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
+        result = subprocess.run([str(root / "build/Release/Release/Compositor.exe"), "--export-psd", str(out / (name + ".ccomp")), "--output", str(out / (name + ".psd"))], env=env, capture_output=True, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
         (out / (name + ".stdout.log")).write_bytes(result.stdout)
         (out / (name + ".stderr.log")).write_bytes(result.stderr)
         if result.returncode:

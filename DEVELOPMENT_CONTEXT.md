@@ -6,14 +6,22 @@
 - E:/Compositor 是保留的旧 macOS/Windows WebView2 工作树，不能把其旧框架决策当成当前方案。
 - 当前目标：独立 Windows C++/Qt 中文图像编辑器，支持 PSD 分层编辑、颜色、图层/蒙版/文字/曲线、工作区及清晰流畅的交互。
 - 开始时读实际根目录 AGENTS.md；其中 Swift/Xcode 仅适用于原 macOS 项目。Windows 独立版本化，不改 macOS ProjectManifest.current。
-- 最新任务第033条：默认曲线不要密集控制点。已完成0.18.1，新建/重置曲线只保留两个端点，单击添加中间点；已有曲线控制点不自动删除。
-- 当前交付0.18.1，原位更新及启动/打开/点画/撤销验证通过；部署时未发现运行中的Compositor。新保存格式v19，继续读取旧格式；含平滑曲线不能另存旧JSON .ccomp。等待新任务，不重复实施。
-- 用户后续确认执行时，一次完成授权范围，不逐阶段询问；只做必要验证，原位更新运行目录，不要 ZIP，不安装到正式目录，不覆盖用户项目。
+- 最新任务第034条：去除当前应用名称中的“中文版”，统一为Compositor，并替换安装。已完成0.18.2；保留中文界面、内部配置身份与用户项目。第033条默认两端点仍有效。
+- 当前交付0.18.2，预览运行目录和正式原生安装均更新；实际安装目录在裁剪PATH下启动/打开/点画/撤销passed=true。保存格式仍v19，继续读取旧格式；含平滑曲线不能另存旧JSON .ccomp。等待新任务，不重复实施。
+- 用户后续确认执行时，一次完成授权范围，不逐阶段询问；只做必要验证，原位更新运行目录，不要ZIP、不覆盖用户项目。第034条用户已明确授权替换正式原生安装，该授权覆盖此前“不安装到正式目录”的限制。
 - 本轮允许提交Git、不推送。不要reset/clean或丢弃其他改动；新任务以届时最新授权为准。
 - 不重复安装依赖、不重做研究、不扫描整个仓库；只查任务相关入口。不要结束用户正在使用的程序。
-- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027/028/029/030/031/032/033条及本文。
+- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027/028/029/030/031/032/033/034条及本文。
 
-## 最新修复：0.18.1 默认曲线两端点
+## 最新更新：0.18.2 应用命名与替换安装
+
+- 当前源码的窗口标题、帮助、应用显示名、EXE元数据、CMake输出、安装器、部署/自动化/验证入口统一为Compositor / Compositor.exe。中文界面保留；applicationName仍为CompositorNative，安装目录和卸载注册表键仍为CompositorZH-Native，避免丢失已有配置。
+- 实际安装路径C:/Users/17188/AppData/Local/Programs/CompositorZH-Native/Compositor.exe；桌面Compositor.lnk与开始菜单Compositor/Compositor.lnk均指向该文件。正式原生版从0.12.0更新到0.18.2，旧WebView版CompositorZH-Lite保留；旧桌面入口归档，旧版开始菜单保持可用。
+- 备份E:/Compositor-backups/native-0.18.2-20261029，含被覆盖文件、旧EXE/卸载器/清单及旧快捷方式。运行目录PreviewProfile及用户设置、项目未迁移或重置；旧预览EXE/快捷方式移入备份。
+- 使用已有Qt/NSIS生成本机更新安装器（无ZIP、不重新安装依赖）。实际候选与正式安装均启动/打开/点画/撤销passed=true，正式安装使用裁剪PATH验证部署依赖齐全。证据windows-qt/validation/branding-0.18.2，项目格式仍v19。
+- 三处EXE（构建/运行/正式安装）SHA256均为cb5dd6f6f99f6d2755058af9dc088fe54cabd8df94946ba36d336a933ef2b3c3。历史发布文档、冻结旧版测试素材来源名称和旧版独立安装保留原样，不伪改历史证据。源码基线cb08f6d，提交主题Unify Compositor branding and update native installation。
+
+## 历史修复：0.18.1 默认曲线两端点
 
 - editableAdjustmentValues在缺少points且amount=0时只生成(0,0)/(255,255)；非零旧amount继续原转换，显式已有points原样保留。createParameterLayer新建曲线不再套用记住的adjustment控制点，其他默认属性仍使用layerDefaults。
 - 新建/重置/标准预设都是两点，中间点单击添加；旧密集曲线可手动重置（会恢复标准曲线，可撤销），不静默删除用户节点。仍为项目格式v19。
@@ -102,10 +110,10 @@
 ## 3. Git、版本与运行目录（本次核对）
 
 - 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。0.17.0基线e15d16d；提交主题 Improve pen input and add multi-format brush import，准确HEAD用git log -1获取。
-- 产品版本 **0.17.0**；构建入口 windows-qt/CMakeLists.txt。
+- 产品版本 **0.18.2**；构建入口 windows-qt/CMakeLists.txt。
 - 本轮修改BrushProfile/ArtisticStroke、CanvasView笔输入、画笔库/工作室、设备校准/诊断、画笔导入、相关UI及回归、版本和文档。outputs/是既存未跟踪设计输出，不加入Git；以git status为准。
 - 原运行目录：E:/Compositor-qt/windows-qt/run/Compositor-Native。
-- 启动快捷方式：该目录/Compositor 中文版.lnk；EXE同名，快捷方式使用该目录/PreviewProfile隔离配置。
+- 预览快捷方式：该目录/Compositor.lnk；EXE为Compositor.exe，快捷方式使用该目录/PreviewProfile隔离配置。日常正式运行用桌面Compositor.lnk。
 - 最终0.17.0 EXE SHA256：0e8e6dd04507987a2c957a8884a62076a782409e1279d23d8b0837fdcecae119。
 - 本轮回退：E:/Compositor-backups/native-0.17.0-20261029，含旧0.16.4 EXE与rollback.json；源码基线e15d16d。此前备份保持不变。
 - 本轮部署时未发现运行中的Compositor。此前0.16.3部署保留的运行目录/Compositor 中文版.previous-0.16.2.exe仍保留，不在本轮清理。

@@ -13,7 +13,7 @@ RUN.mkdir(parents=True)
 ENV = os.environ.copy()
 ENV['PATH'] = str(ROOT / '.tools/bin') + os.pathsep + ENV['PATH']
 ENV['QT_QPA_PLATFORM'] = 'offscreen'
-NATIVE = ROOT / 'build/Release/Release/Compositor 中文版.exe'
+NATIVE = ROOT / 'build/Release/Release/Compositor.exe'
 
 
 def run(args, name):

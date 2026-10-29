@@ -1,10 +1,10 @@
-# Compositor 中文版原生版使用说明
+# Compositor原生版使用说明
 
 本页说明原生编辑器的已有操作。完整迁移的验收进度及未解决差异见CURRENT_NATIVE_STATUS.md和feature-matrix.md；候选包不是完成验收的正式发行版。
 
 ## 启动与文件保护
 
-解压便携ZIP后运行“Compositor 中文版.exe”。Qt、图片插件、中文翻译和MSVC运行库随包，不需要安装WebView2或Electron。保留整个解压目录，不能只复制EXE。
+解压便携ZIP后运行“Compositor.exe”。Qt、图片插件、中文翻译和MSVC运行库随包，不需要安装WebView2或Electron。保留整个解压目录，不能只复制EXE。
 
 普通启动的配置与恢复资料位于本机AppLocalDataLocation的Compositor/CompositorNative子目录，与程序目录分离。测试时用命令行 `--profile <绝对目录>` 指定独立位置。不要让两个实例使用同一profile。候选Setup默认选择独立的CompositorZH-Native目录；本轮开发不会运行安装器或改变文件关联。
 

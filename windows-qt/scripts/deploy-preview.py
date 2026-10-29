@@ -29,7 +29,7 @@ def tree(source, destination):
         if path.is_file() and "__pycache__" not in path.parts and "node_modules" not in path.parts and path.suffix != ".pyc":
             copy(path, destination / path.relative_to(source))
 
-exe = root / "build/Release/Release/Compositor 中文版.exe"
+exe = root / "build/Release/Release/Compositor.exe"
 copy(exe, target / exe.name)
 copy(exe.parent / "libSkiaSharp.dll", target / "libSkiaSharp.dll")
 copy(exe.parent / "qtadvanceddocking-qt6.dll", target / "qtadvanceddocking-qt6.dll")
@@ -57,7 +57,7 @@ dependencies = root.parent.parent / "Compositor/windows/mcp/node_modules"
 link = target / "automation/mcp/node_modules"
 if dependencies.is_dir() and not link.exists():
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(dependencies)], check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
-(target / "启动界面.cmd").write_text('@echo off\nchcp 65001 >nul\nstart "" "%~dp0Compositor 中文版.exe" --profile "%~dp0PreviewProfile"\n', encoding="utf-8")
+(target / "启动界面.cmd").write_text('@echo off\nchcp 65001 >nul\nstart "" "%~dp0Compositor.exe" --profile "%~dp0PreviewProfile"\n', encoding="utf-8")
 (target / "LOCAL-PREVIEW.txt").write_text("本机运行目录，后续构建原位更新。使用“启动界面.cmd”启动隔离配置。\n未生成 ZIP/Setup，未安装，不改变文件关联或用户项目。\nAI 模型按已有按需准备流程使用；自动化 companion 共用既有 node_modules。\nQt 对应源码保留在工作区 windows-qt/.tools/license-sources，不重复复制。\n", encoding="utf-8")
 receipt = {"executable": str(target / exe.name), "sha256": digest(target / exe.name), "format": "local-directory", "installer": False, "archive": False}
 shortcut_env = env.copy()
@@ -65,8 +65,8 @@ shortcut_env["COMPOSITOR_PREVIEW_DIR"] = str(target)
 subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", r'''
 $preview = $env:COMPOSITOR_PREVIEW_DIR
 $shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path $preview 'Compositor 中文版.lnk'))
-$shortcut.TargetPath = Join-Path $preview 'Compositor 中文版.exe'
+$shortcut = $shell.CreateShortcut((Join-Path $preview 'Compositor.lnk'))
+$shortcut.TargetPath = Join-Path $preview 'Compositor.exe'
 $shortcut.Arguments = '--profile "' + (Join-Path $preview 'PreviewProfile') + '"'
 $shortcut.WorkingDirectory = $preview
 $shortcut.IconLocation = $shortcut.TargetPath + ',0'

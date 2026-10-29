@@ -13,7 +13,7 @@ env=os.environ.copy();env['PATH']=str(ROOT/'.tools/bin')+os.pathsep+env['PATH'];
 env['COMPOSITOR_AUTOMATION_PIPE']='compositor-native-'+secrets.token_hex(8)
 env['COMPOSITOR_AUTOMATION_TOKEN']=secrets.token_hex(32)
 with (RUN/'host.stdout.log').open('wb') as out,(RUN/'host.stderr.log').open('wb') as err:
- host=subprocess.Popen([str(ROOT/'build/Release/Release/Compositor 中文版.exe'),'--profile',str(RUN/'profile')],env=env,stdout=out,stderr=err,creationflags=subprocess.CREATE_NO_WINDOW)
+ host=subprocess.Popen([str(ROOT/'build/Release/Release/Compositor.exe'),'--profile',str(RUN/'profile')],env=env,stdout=out,stderr=err,creationflags=subprocess.CREATE_NO_WINDOW)
  try:
   time.sleep(.3)
   if host.poll() is not None:raise RuntimeError('Native host exited before automation')

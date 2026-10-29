@@ -18,7 +18,7 @@ CACHE = Path(os.environ['TEMP']) / 'Compositor-qt-validation' / OUT.name
 CACHE.mkdir(parents=True)
 ENV = os.environ.copy()
 ENV.update(PATH=str(ROOT / '.tools/bin') + os.pathsep + ENV['PATH'], QT_QPA_PLATFORM='offscreen', TEMP=str(CACHE), TMP=str(CACHE))
-EXE = ROOT / 'build/Release/Release/Compositor 中文版.exe'
+EXE = ROOT / 'build/Release/Release/Compositor.exe'
 
 
 def digest(path):
