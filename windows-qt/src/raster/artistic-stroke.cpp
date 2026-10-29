@@ -46,7 +46,16 @@ struct ArtisticStroke::State {
         set(MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,std::log(settings.diameter/2));set(MYPAINT_BRUSH_SETTING_HARDNESS,settings.hardness);
         set(MYPAINT_BRUSH_SETTING_COLOR_H,std::max(0.,double(settings.color.hsvHueF())));set(MYPAINT_BRUSH_SETTING_COLOR_S,settings.color.hsvSaturationF());set(MYPAINT_BRUSH_SETTING_COLOR_V,settings.color.valueF());
         set(MYPAINT_BRUSH_SETTING_OPAQUE_MULTIPLY,1);mypaint_brush_set_mapping_n(brush,MYPAINT_BRUSH_SETTING_OPAQUE_MULTIPLY,MYPAINT_BRUSH_INPUT_PRESSURE,0);
-        mypaint_brush_set_mapping_n(brush,MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,MYPAINT_BRUSH_INPUT_PRESSURE,0);
+        // Size belongs to the diameter and pressure controls. Imported speed,
+        // stroke-length and random mappings must not turn a mouse line into a taper.
+        for(int input=0;input<MYPAINT_BRUSH_INPUTS_COUNT;++input){
+            mypaint_brush_set_mapping_n(brush,MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,MyPaintBrushInput(input),0);
+            mypaint_brush_set_mapping_n(brush,MYPAINT_BRUSH_SETTING_RADIUS_BY_RANDOM,MyPaintBrushInput(input),0);
+            // Speed-dependent softness can also make a stationary tip look wider.
+            if(input!=MYPAINT_BRUSH_INPUT_PRESSURE)mypaint_brush_set_mapping_n(brush,MYPAINT_BRUSH_SETTING_HARDNESS,MyPaintBrushInput(input),0);
+        }
+        set(MYPAINT_BRUSH_SETTING_RADIUS_BY_RANDOM,0);
+        set(MYPAINT_BRUSH_SETTING_PRESSURE_GAIN_LOG,0);
         if(profile.pressureSize){mypaint_brush_set_mapping_n(brush,MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,MYPAINT_BRUSH_INPUT_PRESSURE,64);for(int i=0;i<64;++i)mypaint_brush_set_mapping_point(brush,MYPAINT_BRUSH_SETTING_RADIUS_LOGARITHMIC,MYPAINT_BRUSH_INPUT_PRESSURE,i,i/63.f,float(std::log(std::max(profile.minSize,std::pow(i/63.,profile.pressureGamma)))));}
         // Spacing is a fraction of the current diameter, independent of event rate.
         set(MYPAINT_BRUSH_SETTING_DABS_PER_ACTUAL_RADIUS,1/(2*profile.spacing));
@@ -104,7 +113,7 @@ QRect ArtisticStroke::append(TiledImage &target,QPointF point,double pressure,do
     mypaint_brush_set_base_value(s.brush,MYPAINT_BRUSH_SETTING_SLOW_TRACKING_PER_DAB,float(s.finishing?0:s.dabTracking/follow));
     s.inputPoint=point;s.inputTilt=tilt;
     const float spray=mypaint_brush_get_base_value(s.brush,MYPAINT_BRUSH_SETTING_DABS_PER_SECOND);
-    if(first){mypaint_brush_reset(s.brush);mypaint_brush_stroke_to(s.brush,&s.surface.api,float(point.x()),float(point.y()),0,0,0,1);s.started=true;
+    if(first){mypaint_brush_reset(s.brush);mypaint_brush_stroke_to(s.brush,&s.surface.api,float(point.x()),float(point.y()),float(s.pressure),float(std::clamp(tilt.x(),-1.,1.)),float(std::clamp(tilt.y(),-1.,1.)),1);s.started=true;
         // Emit one initial native dab without moving the document coordinate.
         mypaint_brush_set_base_value(s.brush,MYPAINT_BRUSH_SETTING_DABS_PER_SECOND,float(1.0001/dt));}
 

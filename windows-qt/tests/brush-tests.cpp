@@ -24,6 +24,18 @@ class BrushTests:public QObject {
     }
     static void capture(QWidget &widget,const QString &name){const auto path=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");if(path.isEmpty())return;QDir().mkpath(path);QVERIFY(widget.grab().save(path+QLatin1Char('/')+name+s(".png")));}
 private slots:
+    void strokeStartWidth_data(){
+        QTest::addColumn<QString>("id");for(const auto &id:{s("round-hard"),s("pen"),s("pointy_ink"),s("slow_ink")})QTest::newRow(qPrintable(id))<<id;
+    }
+    void strokeStartWidth(){
+        QFETCH(QString,id);const auto presets=builtinBrushes();auto profile=*std::find_if(presets.begin(),presets.end(),[&](const auto &p){return p.id==id;});profile.pressureSize=true;
+        const auto draw=[&](bool pen,double pressure,bool click){TiledImage pixels(1100,180,std::make_shared<PagePool>());BrushSettings settings;settings.profile=profile;settings.diameter=24;settings.hardness=profile.hardness;settings.color=Qt::black;BrushStroke brush(pixels,settings);brush.append(pixels,{100,90},pressure,.004,{},pen);if(!click)for(int i=1;i<=80;++i)brush.append(pixels,{100+i*10.,90},pressure,i<40?.04:.004,{},pen);brush.finish(pixels,click?QPointF(100,90):QPointF(900,90),pressure,pen);return pixels.region(QRect(0,0,1100,180));};
+        const auto width=[](const QImage &image,int x){int count=0;for(int y=0;y<image.height();++y)if(image.pixelColor(x,y).alpha()>32)++count;return count;};
+        const auto mouse=draw(false,.2,false);const int head=width(mouse,100),slow=width(mouse,350),fast=width(mouse,750);qInfo()<<id<<"mouse head/slow/fast widths"<<head<<slow<<fast;QVERIFY(head>0);QCOMPARE(head,slow);QCOMPARE(slow,fast);QCOMPARE(draw(false,.9,false),mouse);
+        const auto dot=draw(false,.2,true);QVERIFY(width(dot,100)>0);QCOMPARE(width(dot,100),slow);QVERIFY(dot.pixelColor(200,90).alpha()==0);
+        const auto light=draw(true,.25,false),heavy=draw(true,.8,false);QVERIFY(width(light,350)<width(heavy,350));for(const auto &ink:{light,heavy}){QVERIFY(std::abs(width(ink,100)-width(ink,350))<=2);QVERIFY(std::abs(width(ink,350)-width(ink,750))<=2);}QVERIFY(width(draw(true,.25,true),100)<width(draw(true,.8,true),100));
+        const auto evidence=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");if(!evidence.isEmpty()){const auto save=[&](const QImage &ink,const QString &name){QImage paper(ink.size(),QImage::Format_ARGB32_Premultiplied);paper.fill(Qt::white);{QPainter painter(&paper);painter.drawImage(0,0,ink);}paper.save(evidence+QLatin1Char('/')+name+QLatin1Char('-')+id+s(".png"));};save(mouse,s("start"));save(dot,s("dot"));}
+    }
     void partialBrushPresentation(){
         auto pool=std::make_shared<PagePool>();auto snapshot=blankDocument({2401,1603},pool);QImage pattern(1200,900,QImage::Format_RGBA8888);for(int y=0;y<pattern.height();++y)for(int x=0;x<pattern.width();++x)pattern.setPixelColor(x,y,QColor(x%256,y%256,80,180));snapshot.layers[0].pixels=TiledImage::fromImage(pattern,pool);snapshot.layers[0].properties[s("x")]=31.25;snapshot.layers[0].properties[s("y")]=45.75;snapshot.layers[0].properties[s("rotation")]=7;snapshot.layers[0].properties[s("scale")]=1.17;
         const auto baseline=renderPresentationSource(snapshot,pool);auto next=snapshot;QImage patch(12,12,QImage::Format_RGBA8888);patch.fill(Qt::red);next.layers[0].pixels.replaceRegion({508,508},patch);SourcePresentationStats stats;const auto partial=renderPresentationSource(next,pool,{},&stats,&snapshot,&baseline);QVERIFY(stats.incremental);QVERIFY(stats.damage.width()*stats.damage.height()<next.size().width()*next.size().height());const auto full=renderPresentationSource(next,pool);QCOMPARE(partial.pixelHash(),full.pixelHash());
