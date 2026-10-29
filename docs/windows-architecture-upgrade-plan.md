@@ -1,7 +1,7 @@
 # Compositor Windows 架构升级规划
 
 > 日期：2026-10-23（Asia/Shanghai）  
-> 状态（更新至2026-10-24）：实施阶段 **P0基线与诊断、P1契约与会话、P2编辑事务已完成；P3渲染一致性、P4任务/资源及流式输出、P5分块源与分页的本机主线验收已完成**。真实96MP高熵PNG、独立源极限及实际多层工程保存重开的增补见[容量验收](windows-raster-capacity-validation.md)。v15单层编码上限、96MP性能、既有颜色小差异及未覆盖硬件仍保留，P6未实施。P0为重构后基线，不能回填升级前性能；详见[P0报告](windows-p0-completion.md)、[问题账本](windows-p0-known-issues.md)及[实施记录](windows-architecture-upgrade-progress.md)。后文目标架构不代表全部已实现。  
+> 状态（更新至2026-10-24）：实施阶段 **P0基线与诊断、P1契约与会话、P2编辑事务已完成；P3渲染一致性、P4任务/资源及流式输出、P5分块源与分页的本机主线验收已完成**。真实96MP高熵PNG、独立源极限及实际多层工程保存重开的增补见[容量验收](windows-raster-capacity-validation.md)。**P6存储与恢复、迁移兼容和双宿主发行已落地**，见[P6执行记录](windows-p6-execution.md)。新`.ccompx`/v16通过96MP高熵项目保存重开；v15旧版导出工作区、96MP性能、既有颜色小差异及未覆盖硬件仍保留。正式安装需用户明确指定，本轮不安装。P0为重构后基线，不能回填升级前性能；详见[P0报告](windows-p0-completion.md)、[问题账本](windows-p0-known-issues.md)及[实施记录](windows-architecture-upgrade-progress.md)。后文目标架构不代表全部已实现。
 > 适用范围：Windows 中文版，共享前端、WebView2 轻量宿主和 Electron 开发兼容宿主。  
 > 基线：应用 0.10.0、Windows `.ccomp` v15、分支 `codex/windows-advanced`、HEAD `10fe160`，另有 40 个已跟踪文件修改及 54 个未跟踪文件。HEAD 单独不能代表当前已交付版本。
 
@@ -388,4 +388,4 @@ GPU、JS 堆和原生进程内存无法保证精确统一统计，因此同时�
 
 大文档升级另外要求分块源、蒙版、滤镜、历史、导出及可选新存储通过端到端验收。支持更大画布必须作为独立能力声明，附输入尺寸、硬件与操作范围。
 
-本规划最初编写时仅新增文档；后续已获准执行，实际改动和验证以 `windows-architecture-upgrade-progress.md` 为准。实施阶段 P1、P2 的完成与边界见独立验收记录；P0固定基线已补齐；P3–P5最新实现与未完成边界见 `windows-p3-p5-execution.md`，磁盘分页已实现，P3–P5本机软件出口及最终累计复验通过；高熵大源/多层本机容量增补见windows-raster-capacity-validation.md；P6、编码/性能边界及其他硬件验收仍保留。
+本规划最初编写时仅新增文档；后续已获准执行，实际改动和验证以 `windows-architecture-upgrade-progress.md` 为准。实施阶段 P1、P2 的完成与边界见独立验收记录；P0固定基线已补齐；P3–P5最新实现与未完成边界见 `windows-p3-p5-execution.md`，磁盘分页已实现，P3–P5本机软件出口及最终累计复验通过；高熵大源/多层本机容量增补见windows-raster-capacity-validation.md；P6软件实现、兼容/恢复/容量验收与打包见windows-p6-execution.md；旧版编码/性能边界及其他硬件验收仍保留。

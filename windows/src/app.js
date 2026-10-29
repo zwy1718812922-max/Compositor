@@ -8,7 +8,9 @@ import {createPixelCanvas,clonePixelCanvas,bindRasterOwner,releaseRasterOwner,re
 import {importRasterPixels} from './raster-import.js';
 import {drawRaster} from './raster-access.js';
 import {serializeForSave} from './editor.js';
+import {writeProjectContainer} from './persistence/project-transfer.js';
 import {setupRecoveryUI} from './app/recovery-ui.js';
+import {setupCheckpointRecovery} from './app/checkpoint-recovery.js';
 import {documentSessionSnapshot} from './app/document-session.mjs';
 import {setupGradientTool} from './gradient-tool.js';
 import {createDocumentState} from './app/document-state.mjs';
@@ -71,7 +73,7 @@ let recoveryUI;
 const transactions=createTransactionCoordinator({onRecovery:entry=>recoveryUI?.offer(entry)});
 let zoom = 1, pan = { x: 0, y: 0 }, toastTimer;
 let selection = null, cropRect = null, sizeMode = 'image', adjustment = null, adjustmentFrame = null;
-let history = new History(),workspace,path=null,sourcePath=null;
+let history = new History(),workspace,checkpointRecovery,path=null,sourcePath=null;
 let editTarget = 'image'; const selectedIds = new Set();
 let propertiesUI,shapes,imageCorners,artboardUI,imageSize,pen,eyedropper,gradientUI,colorTransaction=null;
 let savedColors = null, selectionAnchor=null,viewMotion,layerMenu,panels,toolGroups,preferencesUI;
@@ -112,7 +114,7 @@ function toast(message) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 5500);
   $('status').textContent = message;
 }
-function syncDocumentStatus(){if(project){project._revision=documentState.revision;project._documentId=documentState.id;document.body.dataset.sourceBackend=project.layers.some(l=>isPagedCanvas(l.canvas)||isPagedCanvas(l.mask?.canvas))?'paged':'canvas';}updateTitle();api.setDirty(workspace?workspace.hasDirty():documentState.dirty);}
+function syncDocumentStatus(){if(project){project._revision=documentState.revision;project._documentId=documentState.id;document.body.dataset.sourceBackend=project.layers.some(l=>isPagedCanvas(l.canvas)||isPagedCanvas(l.mask?.canvas))?'paged':'canvas';}updateTitle();api.setDirty(workspace?workspace.hasDirty():documentState.dirty);checkpointRecovery?.changed(documentState);}
 function setDirty(value) { documentState.setDirty(value);syncDocumentStatus(); }
 function updateTitle() {
   $('document-name').textContent = name; $('tab-name').textContent = name;
@@ -167,7 +169,7 @@ function newProject(width, height, background, title, resolution = 72, register=
   const layer=artboard?{...groupLayer('画板 1'),artboard:{width,height,background}}:register?{...baseLayer('纯色背景','fill'),width,height,fill:{kind:'solid',color:background==='transparent'?'#ffffff':background,color2:'#ffffff',angle:0,scale:100,pattern:'checker',alpha:background==='transparent'?0:1},fillOpacity:1}:rasterLayer('背景',width,height,background);
   project = { width, height, resolution, colorSpace: 'sRGB',colorMode,...(profile?{colorProfile:profile}:{}), layers: [layer], activeId: layer.id };
   selection = cropRect = null; selectedIds.clear(); selectedIds.add(layer.id); setTarget('image');
-  name = title || '未命名'; history=new History();path=sourcePath=null;transformSelected=true;api.commitDocument({kind:'activate',path:null});
+  name = title || '未命名'; history=new History();path=sourcePath=null;transformSelected=true;api.commitDocument({documentId:documentState.id,kind:'activate',path:null});
   resizeCanvas(); setDirty(false); fit(); refresh();
   if(register)workspace?.add();
 }
@@ -343,10 +345,12 @@ async function result(promise) { const response = await promise; if (!response.o
 async function save(saveAs = false) {
   const savedState=documentState,token=savedState.beginSave();
   try {
-  const output = await result(api.saveProject(await serializeForSave(project), saveAs));
+  let output;
+  if(api.capabilities.beginProjectSave){const session=await result(api.beginProjectSave({saveAs,documentId:savedState.id}));if(!session)return false;output=session.legacy?await result(api.saveProject(await serializeForSave(project),saveAs)):await writeProjectContainer(api,project,{session,valid:()=>documentState===savedState&&savedState.revision===token.revision,progress:value=>{$('status').textContent='正在保存项目 '+Math.round(value)+'%';}});}
+  else output=await result(api.saveProject(await serializeForSave(project),saveAs));
   if (!output) return false;
   if(savedState!==documentState||!savedState.completeSave(token))return false;
-  name = output.name;path=output.path;updateTitle();api.setDirty(workspace?workspace.hasDirty():documentState.dirty);workspace?.remember(path);toast('项目已保存：' + output.path); return true;
+  name = output.name;path=output.path;let recoveryError;try{await checkpointRecovery?.saved(savedState);}catch(error){recoveryError=error;}updateTitle();api.setDirty(workspace?workspace.hasDirty():documentState.dirty);workspace?.remember(path);toast(recoveryError?'项目已保存，恢复副本清理未完成：'+recoveryError.message:'项目已保存：'+output.path); return true;
   } finally { savedState.cancelSave(token); }
 }
 async function mayReplace() {
@@ -479,10 +483,9 @@ async function command(action,file=null) {
         const dialog = $('psd-warning-dialog'); $('psd-warning-text').textContent = opened.warnings.join('\n'); dialog.querySelector('[data-psd-choice="flatten"]').disabled = !opened.preview; dialog.returnValue = 'cancel'; dialog.showModal();
         const choice = await new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true })); if (choice === 'cancel') return; if (choice === 'flatten') opened.project = opened.preview;
       }
-      if(opened.project.colorMode==='CMYK')await initColorProfile(opened.project.colorProfile.data,opened.project);
-      const loaded = await deserialize(opened.project);workspace.beginNew();documentState=createDocumentState(opened.source==='psd');documentOpen=true;document.body.classList.remove('no-document');project = loaded; name = opened.name; selection = cropRect = null;path=opened.source==='psd'?null:opened.path;sourcePath=opened.path;history=new History();transformSelected=true;
+      let loaded;try{if(opened.project.colorMode==='CMYK')await initColorProfile(opened.project.colorProfile.data,opened.project);loaded=await deserialize(opened.project);}catch(error){if(opened.storage)await api.releaseProjectSource(opened.storage.id);throw error;}workspace.beginNew();documentState=createDocumentState(opened.source==='psd');documentState.storage=opened.storage||null;documentOpen=true;document.body.classList.remove('no-document');project = loaded; name = opened.name; selection = cropRect = null;path=opened.source==='psd'?null:opened.path;sourcePath=opened.path;history=new History();transformSelected=true;
       selectedIds.clear(); selectedIds.add(project.activeId); setTarget('image');
-      api.commitDocument({kind:'activate',path});resizeCanvas();fit();refresh();workspace.add();setDirty(documentState.dirty);await viewMotion.prepare(project);viewMotion.draw();workspace.remember(opened.path);$('canvas-tip').hidden = true;toast(opened.source === 'psd' ? 'PSD 已打开' + (opened.warnings.length ? '：' + opened.warnings.join('；') : '') : '项目已打开');
+      api.commitDocument({documentId:documentState.id,kind:'activate',path});resizeCanvas();fit();refresh();workspace.add();setDirty(documentState.dirty);await viewMotion.prepare(project);viewMotion.draw();workspace.remember(opened.path);$('canvas-tip').hidden = true;toast(opened.source === 'psd' ? 'PSD 已打开' + (opened.warnings.length ? '：' + opened.warnings.join('；') : '') : '项目已打开');
     } else if (action === 'save' || action === 'saveAs') await save(action === 'saveAs');
     else if (action === 'import') await importImages(await result(api.importImages()));
     else if (action === 'export') {const boards=project.layers.filter(l=>l.artboard);$('export-scope-label').hidden=!boards.length;$('export-artboard').replaceChildren(...boards.map(l=>new Option(l.name,l.id)));const owner=active().artboard?active():ancestors(project,active()).find(l=>l.artboard);if(owner)$('export-artboard').value=owner.id;$('export-dialog').showModal();}
@@ -522,8 +525,8 @@ async function command(action,file=null) {
     } else if (action === 'undo' || action === 'redo') await travel(action === 'undo');
     else if (action === 'fit') fit(true);
     else if (action === 'actual') setZoom(1);
-    else if (action === 'closeDocument') { if(await mayReplace()){documentState.setDirty(false);workspace.remove();setDirty(documentOpen?documentState.dirty:false);} }
-    else if (action === 'close') {const original=workspace.current();for(const doc of [...workspace.documents]){workspace.activate(doc.id,true);if(!await mayReplace()){if(original)workspace.activate(original,true);return;}documentState.setDirty(false);workspace.capture();}api.setDirty(false);api.close();}
+    else if (action === 'closeDocument') { if(await mayReplace()){await checkpointRecovery?.closed(documentState);documentState.setDirty(false);workspace.remove();setDirty(documentOpen?documentState.dirty:false);} }
+    else if (action === 'close') {const original=workspace.current();for(const doc of [...workspace.documents]){workspace.activate(doc.id,true);if(!await mayReplace()){if(original)workspace.activate(original,true);return;}await checkpointRecovery?.closed(documentState);documentState.setDirty(false);workspace.capture();}api.setDirty(false);api.close();}
     else if (action === 'addLayer') {
       capacity(project.width, project.height); checkpoint();
       const layer = applyDefaults(rasterLayer('图层 ' + (project.layers.length + 1), project.width, project.height));
@@ -876,11 +879,18 @@ setupColorPicker({project:()=>project,api,toast,
 recoveryUI=setupRecoveryUI({valid:owner=>owner===documentState,refresh:()=>{syncDocumentStatus();render();refresh();},toast});
 workspace=setupWorkspace({api,capture:()=>{bindRasterOwner(documentState,project,[selection?.canvas]);return documentSessionSnapshot({documentState,project,name,dirty:documentState.dirty,path,sourcePath,history,zoom,pan:{...pan},selection,cropRect,editTarget,selected:[...selectedIds],transformSelected,tool,savedColors,transactions});},
   canSwitch:()=>transactions.canLeave()&&!busy&&!gesture&&!eyedropper?.sampling&&!gradientUI?.dragging&&!pen?.drawing&&!pen?.dragging&&!document.querySelector('dialog[open]')&&!typeEditor.editing,
-  restore:doc=>{setTarget('image');({documentState,project,name,path,sourcePath,history,zoom,pan,selection,cropRect,transformSelected}=doc);documentOpen=true;document.body.classList.remove('no-document');selectedIds.clear();doc.selected.forEach(id=>selectedIds.add(id));savedColors=doc.savedColors||null;if(doc.editTarget==='mask'){ $('color').value='#000000';$('gradient-color').value='#ffffff'; }setTarget(doc.editTarget);setTool(doc.tool||'move');api.commitDocument({kind:'activate',path});resizeCanvas();applyView();render();refresh();updateTitle();api.setDirty(workspace.hasDirty());},
-  empty:()=>{documentState=createDocumentState();documentOpen=false;selection=cropRect=null;history=new History();const placeholder=rasterLayer('',1,1);project={width:1,height:1,resolution:72,colorMode:'RGB',layers:[placeholder],activeId:placeholder.id};viewMotion.cancel();for(const target of [display,overlay])target.width=target.height=1;selectedIds.clear();api.commitDocument({kind:'activate',path:null});document.body.classList.add('no-document');$('layer-list').replaceChildren();$('layer-count').textContent='0 个图层';$('dimensions').textContent='';snapping.clear();brushCursor.update();},
+  restore:doc=>{setTarget('image');({documentState,project,name,path,sourcePath,history,zoom,pan,selection,cropRect,transformSelected}=doc);documentOpen=true;document.body.classList.remove('no-document');selectedIds.clear();doc.selected.forEach(id=>selectedIds.add(id));savedColors=doc.savedColors||null;if(doc.editTarget==='mask'){ $('color').value='#000000';$('gradient-color').value='#ffffff'; }setTarget(doc.editTarget);setTool(doc.tool||'move');api.commitDocument({documentId:documentState.id,kind:'activate',path});resizeCanvas();applyView();render();refresh();updateTitle();api.setDirty(workspace.hasDirty());},
+  empty:()=>{documentState=createDocumentState();documentOpen=false;selection=cropRect=null;history=new History();const placeholder=rasterLayer('',1,1);project={width:1,height:1,resolution:72,colorMode:'RGB',layers:[placeholder],activeId:placeholder.id};viewMotion.cancel();for(const target of [display,overlay])target.width=target.height=1;selectedIds.clear();api.commitDocument({documentId:documentState.id,kind:'activate',path:null});document.body.classList.add('no-document');$('layer-list').replaceChildren();$('layer-count').textContent='0 个图层';$('dimensions').textContent='';snapping.clear();brushCursor.update();},
   close:id=>{if(workspace.activate(id))command('closeDocument');},open:file=>command('open',file),
-  thumbnail:p=>viewMotion.thumbnail(p),release:(p,h)=>{viewMotion.release(p);h?.dispose(true);},releaseSession:releaseRasterOwner
+  thumbnail:p=>viewMotion.thumbnail(p),release:(p,h)=>{viewMotion.release(p);h?.dispose(true);},releaseSession:owner=>{releaseRasterOwner(owner);if(owner.storage)api.releaseProjectSource(owner.storage.id);}
 });
+checkpointRecovery=setupCheckpointRecovery({api,toast,
+  idle:()=>!busy&&!gesture&&!numericTransaction&&!colorTransaction&&transactions.canLeave()&&!eyedropper?.sampling&&!gradientUI?.dragging&&!pen?.drawing&&!pen?.dragging&&!typeEditor.editing&&!document.querySelector('dialog[open]'),
+  capture:owner=>{workspace.capture();return workspace.documents.find(doc=>doc.documentState===owner);},
+  async restore(candidate){let opened,adopted=false;setBusy(true);try{opened=await result(api.openRecovery({id:candidate.id}));if(opened.project.colorMode==='CMYK')await initColorProfile(opened.project.colorProfile.data,opened.project);const restored=await deserialize(opened.project);workspace.beginNew();documentState=createDocumentState(true);documentState.storage=opened.storage;documentState.recoveryOrigin={id:opened.recoveryId,claim:opened.recoveryClaim};documentState.recoverySourcePath=opened.sourcePath;project=restored;name=String(opened.name||'恢复副本').slice(0,190)+'（已恢复）';path=sourcePath=null;history=new History();selection=cropRect=null;documentOpen=true;transformSelected=true;document.body.classList.remove('no-document');selectedIds.clear();selectedIds.add(project.activeId);setTarget('image');api.commitDocument({documentId:documentState.id,kind:'activate',path:null});resizeCanvas();fit();refresh();workspace.add();adopted=true;setDirty(true);$('canvas-tip').hidden=true;toast(opened.recoveryFallback?'已恢复上一份完整副本，请检查最近修改并另存。':'已恢复为未保存副本，请另存项目。');}catch(error){if(opened&&!adopted){if(opened.storage)await api.releaseProjectSource(opened.storage.id);await api.releaseRecoveryClaim({id:opened.recoveryId,claim:opened.recoveryClaim});}throw error;}finally{setBusy(false);}}
+});
+checkpointRecovery.refresh().catch(error=>toast('无法读取恢复副本：'+error.message));
+window.addEventListener('pagehide',()=>checkpointRecovery.dispose(),{once:true});
 preferencesUI=setupPreferences({refreshRecents:()=>workspace.drawRecents(),trimHistory:()=>{history.trim();for(const doc of workspace.documents)doc.history?.trim();},toast});
 setupPropertyDefaults();
 const persistMoveOptions=setupMoveOptions();

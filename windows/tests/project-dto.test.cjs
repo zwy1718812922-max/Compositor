@@ -1,8 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {migrateProjectDTO,persistentMetadata}=require('../src/persistence/project-dto.mjs');
 const fixture=version=>({format:'com.compositor.windows',version,resolution:72,colorSpace:'sRGB',...(version>=6?{colorMode:'RGB'}:{}),width:640,height:480,activeId:'text',layers:[{id:'text',name:'Text',type:'text',text:'Legacy',font:'Arial',fontSize:48,color:'#abcdef',bold:false,x:12,y:34,scale:1,rotation:0,visible:true,locked:false,opacity:1,blend:'source-over'}]});
-test('v1 through v15 migrate without mutating input and round trip as v15',()=>{
- for(let version=1;version<=15;version++){const input=fixture(version),original=structuredClone(input),output=migrateProjectDTO(input);assert.deepEqual(input,original);assert.equal(output.version,15);assert.deepEqual(output.layers,input.layers);assert.equal(output.resolution,72);assert.deepEqual(migrateProjectDTO(JSON.parse(JSON.stringify(output))),output);}
+test('v1 through v15 migrate to v16 without mutation and preserve v15 content',()=>{
+ for(let version=1;version<=15;version++){const input=fixture(version),original=structuredClone(input),output=migrateProjectDTO(input);assert.deepEqual(input,original);assert.equal(output.version,16);assert.deepEqual(output.layers,input.layers);require('../src/persistence/project-schema.mjs').validateProject({...output,version:15});assert.equal(output.resolution,72);assert.deepEqual(migrateProjectDTO(JSON.parse(JSON.stringify(output))),output);}
 });
 test('migration validates feature versions before promotion and persistence strips runtime state',()=>{
  const input=fixture(1);input.layers[0].parentId='bogus';assert.throws(()=>migrateProjectDTO(input));
