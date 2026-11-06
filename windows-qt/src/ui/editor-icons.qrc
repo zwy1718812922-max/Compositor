@@ -56,4 +56,7 @@
 <file alias="triangle.svg">icons/triangle.svg</file>
 <file alias="typography.svg">icons/typography.svg</file>
 <file alias="zoom.svg">icons/zoom.svg</file>
+<file alias="clone-stamp.svg">icons/clone-stamp.svg</file>
+<file alias="heal.svg">icons/heal.svg</file>
+<file alias="spot-heal.svg">icons/spot-heal.svg</file>
 </qresource></RCC>

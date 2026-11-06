@@ -9,10 +9,11 @@ TiledImage scaleSelectionAlpha(const QByteArray &alpha,QSize source,QSize target
     if(source.isEmpty()||qint64(source.width())*source.height()!=alpha.size())throw std::runtime_error("Selection alpha size is invalid");TiledImage mask(target.width(),target.height(),std::move(pool));
     for(int y=0;y<target.height();y+=512)for(int x=0;x<target.width();x+=512){if(cancelled&&cancelled())throw std::runtime_error("Selection cancelled");const auto part=QRect(x,y,512,512).intersected(QRect({},target));QImage tile(part.size(),QImage::Format_RGBA8888);tile.fill(Qt::transparent);for(int yy=0;yy<part.height();++yy){auto *row=tile.scanLine(yy);const int sy=int(((qint64(y+yy)*2+1)*source.height()-1)/(qint64(target.height())*2));for(int xx=0;xx<part.width();++xx){const int sx=int(((qint64(x+xx)*2+1)*source.width()-1)/(qint64(target.width())*2));const auto value=uchar(alpha[sy*source.width()+sx]);row[xx*4]=row[xx*4+1]=row[xx*4+2]=value?255:0;row[xx*4+3]=value;}}mask.replaceRegion(part.topLeft(),tile);}return mask;
 }
+Selection Selection::fromPath(const QPainterPath &path){Selection result;result.vector_=path;result.bounds_=path.boundingRect().toAlignedRect();return result;}
 Selection::Selection(QRect rectangle){if(rectangle.width()>0&&rectangle.height()>0){bounds_=rectangle;vector_.addRect(bounds_);}}
 Selection Selection::fromAlpha(TiledImage pixels,QPoint origin){
     if(pixels.isNull())return {};QRect tight;
-    for(int y=0;y<pixels.height();y+=512)for(int x=0;x<pixels.width();x+=512){const auto part=QRect(x,y,512,512).intersected(QRect({},pixels.size()));const auto tile=pixels.region(part);for(int yy=0;yy<tile.height();++yy){const auto *row=tile.constScanLine(yy);for(int xx=0;xx<tile.width();++xx)if(row[xx*4+3]>=128)tight=tight.united(QRect(x+xx,y+yy,1,1));}}
+    for(int y=0;y<pixels.height();y+=512)for(int x=0;x<pixels.width();x+=512){const auto part=QRect(x,y,512,512).intersected(QRect({},pixels.size()));const auto tile=pixels.region(part);for(int yy=0;yy<tile.height();++yy){const auto *row=tile.constScanLine(yy);for(int xx=0;xx<tile.width();++xx)if(row[xx*4+3]>0)tight=tight.united(QRect(x+xx,y+yy,1,1));}}
     if(tight.isEmpty())return {};Selection result;result.bounds_=tight.translated(origin);result.pixels_=TiledImage(tight.width(),tight.height(),pixels.pool());
     for(int y=0;y<tight.height();y+=512)for(int x=0;x<tight.width();x+=512){const auto part=QRect(x,y,512,512).intersected(QRect({},tight.size()));auto image=pixels.region(part.translated(tight.topLeft()));for(int yy=0;yy<image.height();++yy){auto *row=image.scanLine(yy);for(int xx=0;xx<image.width();++xx){auto *p=row+xx*4;p[0]=p[1]=p[2]=p[3]?255:0;}}result.pixels_.replaceRegion(part.topLeft(),image);}return result;
 }
@@ -20,7 +21,7 @@ QImage Selection::region(QRect documentRect)const{
     if(documentRect.isEmpty())return {};if(qint64(documentRect.width())*documentRect.height()>16LL*1024*1024)throw std::runtime_error("Selection workspace exceeds its tile budget");
     QImage image(documentRect.size(),QImage::Format_RGBA8888);image.fill(Qt::transparent);if(isEmpty())return image;
     if(!pixels_.isNull())return pixels_.region(documentRect.translated(-bounds_.topLeft()));
-    QPainter painter(&image);painter.translate(-documentRect.x(),-documentRect.y());painter.fillPath(vector_,Qt::white);return image;
+    QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing);painter.translate(-documentRect.x(),-documentRect.y());painter.fillPath(vector_,Qt::white);return image;
 }
 QPainterPath Selection::path(QRect documentRect)const{
     if(pixels_.isNull())return vector_;if(documentRect.isEmpty())documentRect=bounds_;documentRect=documentRect.intersected(bounds_);QPainterPath result;if(documentRect.isEmpty())return result;

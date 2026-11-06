@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.18.6 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.18.7 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -20,6 +20,7 @@ add_library(compositor_core
     src/raster/artistic-stroke.cpp
     src/raster/brush-profile.cpp
     src/brushes/brushes.qrc
+    src/raster/deformation.cpp
     src/raster/selection.cpp
     src/raster/paint-result.cpp
     src/raster/resample.cpp
@@ -109,6 +110,9 @@ add_library(compositor_ui STATIC
     src/ui/canvas-view.cpp
     src/ui/color-sampling.cpp
     src/ui/artboard-view.cpp
+    src/ui/retouch-view.cpp
+    src/ui/selection-view.cpp
+    src/ui/deformation-view.cpp
     src/ui/transform-view.cpp
     src/ui/shape-view.cpp
     src/ui/adjustment-panel.cpp

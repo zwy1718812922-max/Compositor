@@ -3,7 +3,11 @@
 #include "domain/layer-commands.h"
 #include "domain/affine.h"
 #include "render/text-layout.h"
+#include "raster/deformation.h"
+#include "persistence/project-store.h"
 #include <QPainter>
+#include <QContextMenuEvent>
+#include <QMenu>
 #include <QComboBox>
 #include <QAction>
 #include <QColorDialog>
@@ -30,6 +34,40 @@ class TextColorInteractionTests:public QObject {
     Q_OBJECT
 private slots:
     void initTestCase(){QFontDatabase::addApplicationFont(QDir(qEnvironmentVariable("WINDIR")).filePath(s("Fonts/arial.ttf")));}
+    void deformationCommitCancelAndReload(){
+        auto state=blankDocument({180,140},std::make_shared<PagePool>());QImage pixels(40,32,QImage::Format_RGBA8888);pixels.fill(Qt::red);state.layers[0].pixels=TiledImage::fromImage(pixels,std::make_shared<PagePool>());state.layers[0].properties[s("x")]=30;state.layers[0].properties[s("y")]=25;const auto id=state.activeId();auto document=std::make_shared<Document>(state);CanvasView view(document);view.resize(500,400);view.show();view.actualSize();
+        view.beginTransformSession();view.setTransformMode(s("perspective"));QCOMPARE(view.deformationControls_.size(),4);view.deformationControls_[0]+=QPointF(6,0);view.previewDeformation();QTest::keyClick(&view,Qt::Key_Escape);QCOMPARE(document->snapshot().find(id)->pixels.pixelHash(),state.layers[0].pixels.pixelHash());QVERIFY(!document->canUndo());
+        view.beginTransformSession();view.setTransformMode(s("warp"));QCOMPARE(view.deformationControls_.size(),9);const auto center=view.deformationControls_[4];QTest::mousePress(&view,Qt::LeftButton,Qt::NoModifier,screen(view,center));QTest::mouseMove(&view,screen(view,center+QPointF(6,-3)));QTest::mouseRelease(&view,Qt::LeftButton,Qt::NoModifier,screen(view,center+QPointF(6,-3)));QCOMPARE(view.deformationControls_[4],center+QPointF(6,-3));view.finishTransformSession();QVERIFY(!document->inTransaction());QVERIFY(document->canUndo());QTemporaryDir directory;const auto path=directory.filePath(s("deformed.comp"));ProjectStore::save(path,document->snapshot());const auto loaded=ProjectStore::load(path,std::make_shared<PagePool>());QCOMPARE(loaded.find(id)->pixels.pixelHash(),document->snapshot().find(id)->pixels.pixelHash());QVERIFY(document->undo());QCOMPARE(document->snapshot().find(id)->pixels.pixelHash(),state.layers[0].pixels.pixelHash());QVERIFY(!document->canUndo());
+        view.setSelection(Selection(35,30,20,16));const auto selected=view.selection.bounds();view.beginSelectionTransform();view.applyTransformValues(10,5,100,100,0);view.finishTransformSession();QCOMPARE(view.selection.bounds().topLeft(),selected.topLeft()+QPoint(10,5));QVERIFY(document->undo());QCOMPARE(view.selection.bounds(),selected);QCOMPARE(document->snapshot().find(id)->pixels.pixelHash(),state.layers[0].pixels.pixelHash());
+    }
+    void selectionHistoryAndQuickMask(){
+        auto document=std::make_shared<Document>(blankDocument({160,120},std::make_shared<PagePool>()));CanvasView view(document);view.resize(500,400);view.show();view.actualSize();view.setSelection(Selection(20,20,60,40));QVERIFY(!document->dirty());view.modifySelection(s("invert"));QVERIFY(document->undo());QCOMPARE(view.selection.bounds(),QRect(20,20,60,40));QVERIFY(document->redo());QCOMPARE(view.selection.region({40,40,1,1}).pixelColor(0,0).alpha(),0);QVERIFY(document->undo());view.toggleQuickMask();QVERIFY(view.quickMask);view.color=Qt::black;view.selectionHardness=1;QTest::mouseClick(&view,Qt::LeftButton,Qt::NoModifier,screen(view,{40,40}));QCOMPARE(view.selection.region({40,40,1,1}).pixelColor(0,0).alpha(),0);view.toggleQuickMask();QVERIFY(!view.quickMask);QVERIFY(document->undo());QVERIFY(view.selection.region({40,40,1,1}).pixelColor(0,0).alpha()>200);QVERIFY(!document->dirty());
+    }
+    void transformMenuCommitsAndCancels(){
+        auto source=textFixture();const auto id=source.layers.back().id();source.properties[s("activeId")]=id;source.selectedLayers={id};auto document=std::make_shared<Document>(source);CanvasView view(document);view.resize(850,600);view.show();view.actualSize();
+        auto rotate=[&]{bool opened=false;QTimer::singleShot(0,&view,[&]{auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());if(!menu)return;opened=true;for(auto *action:menu->actions())if(action->data()==s("cw")){menu->setActiveAction(action);QTest::keyClick(menu,Qt::Key_Return);return;}menu->close();});QContextMenuEvent event(QContextMenuEvent::Mouse,{300,250},view.mapToGlobal(QPoint(300,250)));QCoreApplication::sendEvent(&view,&event);QVERIFY(opened);};
+        view.beginTransformSession();QVERIFY(document->inTransaction());rotate();QVERIFY(document->inTransaction());QCOMPARE(document->snapshot().find(id)->properties.value(s("rotation")).toDouble(),110.);QTest::keyClick(&view,Qt::Key_Escape);QCOMPARE(document->snapshot().find(id)->properties,source.layers.back().properties);QVERIFY(!document->canUndo());
+        view.beginTransformSession();rotate();QTest::keyClick(&view,Qt::Key_Return);QVERIFY(!document->inTransaction());QVERIFY(document->undo());QCOMPARE(document->snapshot().find(id)->properties,source.layers.back().properties);
+    }
+    void manualSelectionToolsAndCancel(){
+        auto document=std::make_shared<Document>(blankDocument({240,180},std::make_shared<PagePool>()));CanvasView view(document);view.resize(600,400);view.show();view.actualSize();
+        view.changeTool(s("ellipseSelect"));QTest::mousePress(&view,Qt::LeftButton,Qt::NoModifier,screen(view,{20,20}));QTest::mouseMove(&view,screen(view,{100,80}));QTest::mouseRelease(&view,Qt::LeftButton,Qt::NoModifier,screen(view,{100,80}));
+        QVERIFY(!view.selection.isEmpty());QVERIFY(view.selection.region({50,40,1,1}).pixelColor(0,0).alpha()>200);QCOMPARE(view.selection.region({20,20,1,1}).pixelColor(0,0).alpha(),0);
+        const auto bounds=view.selection.bounds();QTest::mousePress(&view,Qt::LeftButton,Qt::NoModifier,screen(view,{130,100}));QTest::mouseMove(&view,screen(view,{160,140}));QTest::keyClick(&view,Qt::Key_Escape);QCOMPARE(view.selection.bounds(),bounds);
+        view.changeTool(s("polygonLasso"));for(QPointF p:{QPointF(20,20),QPointF(100,20),QPointF(60,90)})QTest::mouseClick(&view,Qt::LeftButton,Qt::NoModifier,screen(view,p));QTest::keyClick(&view,Qt::Key_Return);QVERIFY(!view.polygonSelecting_);QVERIFY(view.selection.region({60,40,1,1}).pixelColor(0,0).alpha()>200);
+        view.modifySelection(s("invert"));QCOMPARE(view.selection.region({60,40,1,1}).pixelColor(0,0).alpha(),0);
+    }
+    void clonePreservesSourceAndUndo(){
+        auto source=blankDocument({240,180},std::make_shared<PagePool>());QImage image(240,180,QImage::Format_RGBA8888);image.fill(Qt::white);QPainter painter(&image);painter.fillRect(20,20,40,40,Qt::red);painter.end();Layer layer{baseLayer(s("raster"),s("Source")),TiledImage::fromImage(image,std::make_shared<PagePool>()),{}};const auto id=layer.id();source.layers.push_back(layer);source.properties[s("activeId")]=id;source.selectedLayers={id};
+        auto document=std::make_shared<Document>(source);CanvasView view(document);view.resize(600,400);view.show();view.actualSize();view.changeTool(s("clone"));view.diameter=20;view.hardness=1;view.opacity=1;
+        QTest::mouseClick(&view,Qt::LeftButton,Qt::AltModifier,screen(view,{40,40}));QVERIFY(view.retouchSource_);QTest::mouseClick(&view,Qt::LeftButton,Qt::NoModifier,screen(view,{140,100}));
+        QVERIFY(!document->inTransaction());QCOMPARE(document->snapshot().layers.size(),source.layers.size()+1);const auto *result=document->snapshot().find(document->snapshot().activeId());QVERIFY(result);QCOMPARE(result->pixels.pixel(140,100),QColor(Qt::red));QCOMPARE(document->snapshot().find(id)->pixels.pixelHash(),layer.pixels.pixelHash());QVERIFY(document->undo());QCOMPARE(document->snapshot().layers.size(),source.layers.size());
+    }
+    void spotHealingAndSelectionBoundary(){
+        auto source=blankDocument({240,180},std::make_shared<PagePool>());QImage image(240,180,QImage::Format_RGBA8888);image.fill(QColor(180,180,180));QPainter painter(&image);painter.fillRect(98,88,4,4,Qt::black);painter.end();Layer layer{baseLayer(s("raster"),s("Dust")),TiledImage::fromImage(image,std::make_shared<PagePool>()),{}};const auto id=layer.id();source.layers.push_back(layer);source.properties[s("activeId")]=id;source.selectedLayers={id};
+        auto document=std::make_shared<Document>(source);CanvasView view(document);view.resize(600,400);view.show();view.actualSize();view.changeTool(s("spotHeal"));view.diameter=20;view.selection=Selection(100,80,20,20);
+        QTest::mouseClick(&view,Qt::LeftButton,Qt::NoModifier,screen(view,{100,90}));QVERIFY(!document->inTransaction());const auto *result=document->snapshot().find(document->snapshot().activeId());QVERIFY(result);QVERIFY(result->pixels.pixel(100,90).red()>150);QCOMPARE(result->pixels.pixel(99,90).alpha(),0);QCOMPARE(document->snapshot().find(id)->pixels.pixelHash(),layer.pixels.pixelHash());QVERIFY(document->undo());QCOMPARE(document->snapshot().layers.size(),source.layers.size());
+    }
     void textEditorDrawsOneCaret(){
         auto source=textFixture();auto &properties=source.layers.back().properties;
         properties[s("text")]=QStringLiteral("物、建筑\n节奏、红色\n。");properties[s("fontSize")]=32;properties[s("lineHeight")]=1.6;properties[s("color")]=s("#000000");

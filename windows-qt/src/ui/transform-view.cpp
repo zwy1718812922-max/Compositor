@@ -12,8 +12,10 @@ static QPolygonF handles(const TransformFrame &frame,double zoom,QPointF pan){
     for(QPointF p:{QPointF(0,0),QPointF(w/2,0),QPointF(w,0),QPointF(w,h/2),QPointF(w,h),QPointF(w/2,h),QPointF(0,h),QPointF(0,h/2)})points<<pan+frame.transform.map(p)*zoom;
     const auto center=(points[0]+points[4])/2;auto direction=points[1]-center;const auto length=std::hypot(direction.x(),direction.y());direction=length>0?direction/length:QPointF(0,-1);points<<points[1]+direction*30;return points;
 }
+void CanvasView::beginTransformSession(){finishText(true);cancelGesture();tool=QStringLiteral("move");showTransform=true;transformDismissed_=false;if(!visibleTransform())return;document_->begin(QStringLiteral("自由变换"));transformSession_=true;const auto frame=visibleTransform();if(frame)transformPivot_=frame->transform.map(QPointF(frame->size.width()/2,frame->size.height()/2));setFocus();notify();}
 bool CanvasView::transformControlsVisible()const{return showTransform&&(!transformDismissed_||hiddenTransformId_!=document_->snapshot().activeId()||hiddenTransformSelection_!=document_->selectionRevision());}
 std::optional<TransformFrame> CanvasView::visibleTransform()const{
+    if(!deformationControls_.isEmpty())return {};
     if(!transformControlsVisible()||textEditor_||(tool!=QStringLiteral("move")&&tool!=QStringLiteral("text")))return {};
     const auto *active=document_->snapshot().find(document_->snapshot().activeId());if(active&&active->properties.contains(QStringLiteral("artboard")))return {};
     auto frame=transformFrame(document_->snapshot(),maskTarget);if(frame)for(const auto &item:frame->items){const auto *layer=document_->snapshot().find(item.owner);if(!layer||layerLocked(document_->snapshot(),*layer))return {};}return frame;
@@ -23,9 +25,9 @@ QString CanvasView::transformHit(QPointF screen)const{
     for(const auto &item:frame->items){const auto *layer=document_->snapshot().find(item.owner);if(!layer||layerLocked(document_->snapshot(),*layer))return {};}
     const auto points=handles(*frame,zoom_,pan_);
     for(int i=0;i<8;++i)if(QLineF(points[i],screen).length()<=6)return QString::fromLatin1(keys[i]);
-    if(QLineF(points[8],screen).length()<=8)return QStringLiteral("rotate");
+    if(transformMode!=QStringLiteral("scale")&&QLineF(points[8],screen).length()<=8)return QStringLiteral("rotate");
     QPolygonF polygon;for(int i:{0,2,4,6})polygon<<points[i];
-    if(!polygon.containsPoint(screen,Qt::OddEvenFill))for(int i:{0,2,4,6})if(QLineF(points[i],screen).length()<=16)return QStringLiteral("rotate");
+    if(transformMode!=QStringLiteral("scale")&&!polygon.containsPoint(screen,Qt::OddEvenFill))for(int i:{0,2,4,6})if(QLineF(points[i],screen).length()<=16)return QStringLiteral("rotate");
     return {};
 }
 void CanvasView::updateTransformCursor(QPointF screen){

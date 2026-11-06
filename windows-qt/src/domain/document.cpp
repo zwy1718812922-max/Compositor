@@ -90,7 +90,7 @@ void Document::setHistoryLimit(int limit){require(limit>=1&&limit<=1000,"Invalid
 QString Document::displayName()const{if(!path_.isEmpty())return QFileInfo(path_).completeBaseName();return displayName_.isEmpty()?QStringLiteral("未命名"):displayName_;}
 void Document::begin(const QString &label) {
     require(!before_, "Transaction already active");
-    before_ = std::make_unique<Entry>(Entry{current_, content_, label});++transactionSerial_;label_ = label;changed_ = false;
+    before_ = std::make_unique<Entry>(Entry{current_, content_, label,sessionSelection});++transactionSerial_;label_ = label;changed_ = false;
 }
 void Document::preview(const std::function<void(Snapshot &)> &change) {
     require(bool(before_), "Transaction required");
@@ -117,21 +117,26 @@ bool Document::commit() {
 }
 void Document::cancel() {
     if (!before_) return;
-    current_ = before_->snapshot; content_ = before_->content; before_.reset(); changed_ = false;++visualRevision_;
+    sessionSelection=before_->pixels;current_ = before_->snapshot; content_ = before_->content; before_.reset(); changed_ = false;++visualRevision_;
 }
 bool Document::edit(const QString &label, const std::function<void(Snapshot &)> &change) {
     begin(label);
     try { preview(change); return commit(); } catch (...) { cancel(); throw; }
 }
+void Document::selectPixels(Selection next){
+    require(!inTransaction(),"Finish the current edit before changing selection");
+    if(next.isEmpty()&&sessionSelection.isEmpty())return;
+    undo_.push_back({current_,content_,QStringLiteral("选区"),sessionSelection});if(undo_.size()>historyLimit_)undo_.erase(undo_.begin());redo_.clear();sessionSelection=std::move(next);++revision_;++selectionRevision_;
+}
 bool Document::undo() {
     if (!canUndo()) return false;
-    auto entry = undo_.back(); undo_.pop_back(); redo_.push_back({current_, content_, entry.label});
-    current_ = std::move(entry.snapshot); content_ = entry.content; ++revision_;++visualRevision_; return true;
+    auto entry = undo_.back(); undo_.pop_back(); redo_.push_back({current_, content_, entry.label,sessionSelection});
+    sessionSelection=entry.pixels;current_ = std::move(entry.snapshot); content_ = entry.content; ++revision_;++visualRevision_; return true;
 }
 bool Document::redo() {
     if (!canRedo()) return false;
-    auto entry = redo_.back(); redo_.pop_back(); undo_.push_back({current_, content_, entry.label});
-    current_ = std::move(entry.snapshot); content_ = entry.content; ++revision_;++visualRevision_; return true;
+    auto entry = redo_.back(); redo_.pop_back(); undo_.push_back({current_, content_, entry.label,sessionSelection});
+    sessionSelection=entry.pixels;current_ = std::move(entry.snapshot); content_ = entry.content; ++revision_;++visualRevision_; return true;
 }
 Document::SaveToken Document::beginSave() {
     require(!inTransaction(), "Cannot save an unfinished transaction");

@@ -12,6 +12,7 @@ public:
     Selection()=default;
     Selection(QRect rectangle);
     Selection(int x,int y,int width,int height):Selection(QRect(x,y,width,height)){}
+    static Selection fromPath(const QPainterPath &path);
     static Selection fromAlpha(TiledImage pixels,QPoint origin={});
     bool isEmpty()const{return bounds_.isEmpty();}
     bool sampled()const{return !pixels_.isNull();}

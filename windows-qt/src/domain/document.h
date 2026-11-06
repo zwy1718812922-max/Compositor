@@ -1,5 +1,6 @@
 #pragma once
 #include "raster/tiled-image.h"
+#include "raster/selection.h"
 #include "color-profile.h"
 #include <QJsonObject>
 #include <QString>
@@ -55,6 +56,8 @@ public:
     bool commit();
     void cancel();
     bool edit(const QString &label, const std::function<void(Snapshot &)> &change);
+    Selection sessionSelection;
+    void selectPixels(Selection next);
     bool undo();
     bool redo();
     void selectLayer(const QString &id) { selectLayers({id},id); }
@@ -69,7 +72,7 @@ public:
     void setOpenedPath(const QString &path) { path_ = path; }
 private:
     quint64 selectionRevision_=0;
-    struct Entry { Snapshot snapshot; quint64 content; QString label; };
+    struct Entry { Snapshot snapshot; quint64 content; QString label; Selection pixels; };
     Snapshot current_;
     QString id_ = QUuid::createUuid().toString(QUuid::WithoutBraces), path_, label_,displayName_;
     quint64 content_ = 1, savedContent_ = 1, nextContent_ = 1, revision_ = 0,visualRevision_=0;
