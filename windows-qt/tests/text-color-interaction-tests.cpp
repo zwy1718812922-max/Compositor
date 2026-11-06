@@ -2,6 +2,8 @@
 #include "ui/fill-dialog.h"
 #include "domain/layer-commands.h"
 #include "domain/affine.h"
+#include "render/text-layout.h"
+#include <QPainter>
 #include <QComboBox>
 #include <QAction>
 #include <QColorDialog>
@@ -28,6 +30,23 @@ class TextColorInteractionTests:public QObject {
     Q_OBJECT
 private slots:
     void initTestCase(){QFontDatabase::addApplicationFont(QDir(qEnvironmentVariable("WINDIR")).filePath(s("Fonts/arial.ttf")));}
+    void textEditorDrawsOneCaret(){
+        auto source=textFixture();auto &properties=source.layers.back().properties;
+        properties[s("text")]=QStringLiteral("物、建筑\n节奏、红色\n。");properties[s("fontSize")]=32;properties[s("lineHeight")]=1.6;properties[s("color")]=s("#000000");
+        properties[s("rotation")]=0;properties[s("scale")]=1;properties[s("scaleY")]=1;
+        auto document=std::make_shared<Document>(source);CanvasView view(document);view.resize(850,600);view.show();view.actualSize();view.showTransform=false;
+        QTest::mouseDClick(&view,Qt::LeftButton,Qt::NoModifier,screen(view,layerTransform(properties).map(QPointF(30,30))));
+        auto *editor=view.textEditor();QVERIFY(editor);QTRY_VERIFY(editor->hasFocus());
+        for(int position:{1,7,12}){
+            auto cursor=editor->textCursor();cursor.setPosition(position);editor->setTextCursor(cursor);
+            const double scale=textFontScale(properties);auto caret=textCursorGeometry(properties).at(position);caret=QRectF(caret.topLeft()/scale,caret.size()/scale);caret.setWidth(1);const auto expected=caret.adjusted(-2,-2,2,2);
+            QImage image(editor->viewport()->size(),QImage::Format_ARGB32_Premultiplied);image.fill(Qt::white);QPainter painter(&image);editor->viewport()->render(&painter,QPoint(),QRegion(),QWidget::DrawChildren);painter.end();
+            int inside=0,outside=0;for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){if(qGray(image.pixel(x,y))<180){if(expected.contains(QPointF(x,y)))++inside;else ++outside;}}
+            const auto evidence=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");if(!evidence.isEmpty())image.save(QDir(evidence).filePath(s("caret-")+QString::number(position)+s(".png")));
+            QVERIFY(inside>5);QCOMPARE(outside,0);
+        }
+        view.finishText(false);
+    }
     void textFrameMoveDoubleClickAndCommit(){
         auto original=textFixture();const auto text=original.layers.back();const auto id=text.id();auto document=std::make_shared<Document>(original);CanvasView view(document);view.resize(850,600);view.show();view.actualSize();view.autoSelect=true;view.showTransform=false;view.snappingEnabled=false;QString movementError;view.error=[&](const QString &message){movementError=message;};
         const auto blank=screen(view,layerTransform(text.properties).map(QPointF(190,100)));

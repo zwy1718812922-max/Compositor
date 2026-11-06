@@ -58,7 +58,11 @@ class InlineTextEditor final:public QPlainTextEdit {
 public:
     QColor ink=Qt::white;
     void setProperties(const QJsonObject &properties){properties_=properties;viewport()->update();}
-    InlineTextEditor(){const int interval=QApplication::cursorFlashTime();if(interval>0){blink_.setInterval(std::max(1,interval/2));connect(&blink_,&QTimer::timeout,this,[this]{caret_=!caret_;viewport()->update();});blink_.start();}connect(this,&QPlainTextEdit::cursorPositionChanged,this,[this]{caret_=true;if(blink_.isActive())blink_.start();viewport()->update();});}
+    InlineTextEditor(){
+        // Only the compositor-aligned caret is visible; Qt still handles input
+        // and preedit text, whose native layout can differ after line wrapping.
+        setCursorWidth(0);
+        const int interval=QApplication::cursorFlashTime();if(interval>0){blink_.setInterval(std::max(1,interval/2));connect(&blink_,&QTimer::timeout,this,[this]{caret_=!caret_;viewport()->update();});blink_.start();}connect(this,&QPlainTextEdit::cursorPositionChanged,this,[this]{caret_=true;if(blink_.isActive())blink_.start();viewport()->update();});}
 protected:
     void paintEvent(QPaintEvent *event)override{QPlainTextEdit::paintEvent(event);QPainter painter(viewport());const auto cursor=textCursor();if(cursor.hasSelection()){const auto &geometry=cursors();for(int i=cursor.selectionStart();i<cursor.selectionEnd()&&i+1<geometry.size();++i){const auto a=geometry[i],b=geometry[i+1];if(a.isEmpty())continue;const double right=b.y()==a.y()?b.x():a.x()+QFontMetricsF(font()).horizontalAdvance(toPlainText().mid(i,1));painter.fillRect(QRectF(std::min(a.x(),right),a.y(),std::max(1.,std::abs(right-a.x())),a.height()),QColor(100,150,220,85));}}if(hasFocus()&&caret_){painter.setPen(QPen(ink,1));const auto area=caretRect();painter.drawLine(area.topLeft(),area.bottomLeft());}}
     void mousePressEvent(QMouseEvent *event)override{if(event->button()!=Qt::LeftButton){QPlainTextEdit::mousePressEvent(event);return;}setFocus(Qt::MouseFocusReason);const bool extend=event->modifiers().testFlag(Qt::ShiftModifier);selectAt(hit(event->position()),extend);anchor_=textCursor().anchor();selecting_=true;event->accept();}
