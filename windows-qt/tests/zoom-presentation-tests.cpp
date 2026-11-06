@@ -30,9 +30,9 @@ class ZoomPresentationTests:public QObject {
             const auto previous=v->grab().toImage();const auto previousZoom=v->zoom();
             QSemaphore entered,release;const auto block=v->scheduler->submit(s("zoom-check"),s("Hold render workers"),512LL*1024*1024,[&](const auto &)->QVariant{entered.release();release.acquire();return true;},[](const auto &){});auto unblock=qScopeGuard([&]{release.release();v->scheduler->cancel(block);});QVERIFY(entered.tryAcquire(1,10000));
             QElapsedTimer timer;timer.start();v->setZoom(scale,anchor);v->repaint();const auto immediate=v->grab().toImage();const double elapsed=timer.nsecsElapsed()/1e6;
-            // A camera request publishes geometry and pixels together. While
-            // workers are occupied, the last complete frame must remain visible.
-            if(v->property("cameraPending").toBool()){QCOMPARE(v->zoom(),previousZoom);QCOMPARE(immediate,previous);}
+            // Camera input reprojects cached pixels immediately; the original
+            // source-pixel checks below still apply once sharpening completes.
+            if(v->property("cameraPending").toBool()){QCOMPARE(v->zoom(),scale);QVERIFY(!immediate.isNull());if(scale!=previousZoom)QVERIFY(immediate!=previous);QVERIFY(QLineF(world,v->documentPoint(anchor)).length()<1e-6);}
             release.release();unblock.dismiss();v->scheduler->cancel(block);
             QTRY_VERIFY_WITH_TIMEOUT(std::abs(v->zoom()-scale)<1e-8&&v->effectsReady(),10000);v->repaint();const auto actual=v->grab().toImage();QVERIFY(QLineF(world,v->documentPoint(anchor)).length()<1e-6);
             const auto density=v->zoom()*v->devicePixelRatioF();QVERIFY(v->property("zoomSourceScale").toDouble()+.001>=std::min(1.,density));

@@ -15,6 +15,7 @@ public:
     static Selection fromPath(const QPainterPath &path);
     static Selection fromAlpha(TiledImage pixels,QPoint origin={});
     bool isEmpty()const{return bounds_.isEmpty();}
+    std::shared_ptr<const char> identity()const{return identity_;}
     bool sampled()const{return !pixels_.isNull();}
     QRect bounds()const{return bounds_;}
     QImage region(QRect documentRect)const;
@@ -23,6 +24,7 @@ public:
     QPainterPath outline(QRect documentRect={})const;
     Selection combined(const Selection &other,const QString &mode,QSize documentSize,std::shared_ptr<PagePool> pool)const;
 private:
+    std::shared_ptr<const char> identity_=std::make_shared<const char>(0);
     QRect bounds_;
     QPainterPath vector_;
     TiledImage pixels_;

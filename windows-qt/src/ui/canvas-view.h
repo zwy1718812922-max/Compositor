@@ -102,6 +102,15 @@ public:
     Selection transformSelectionBaseline_;
 
     bool transformSession_=false;
+    void pumpRetouch();
+    void finishRetouch();
+    struct RetouchEvent {int type;QPointF point;double pressure;Qt::KeyboardModifiers modifiers;};
+    QList<RetouchEvent> retouchDeferredEvents_;
+    bool retouchDeferred_=false;
+    void cancelRetouch();
+    quint64 retouchJob_=0,retouchSerial_=0,retouchHoverJob_=0,retouchHoverSerial_=0;
+    bool retouchFinish_=false;
+    QList<QPair<QPointF,double>> retouchQueue_;
     bool retouchTool()const;
     bool retouchPress(QPointF point,Qt::KeyboardModifiers modifiers);
     void retouchTo(QPointF point);
@@ -235,7 +244,11 @@ private:
     void requestSharpCamera(double zoom,QPointF pan);
     void translateCamera(QPointF delta);
     void cancelSharpCamera(bool applyTarget=false);
-    QImage sharpCameraPixels_;
+    std::shared_ptr<struct ViewportRenderCache> viewportRenderCache_;
+    QImage sharpCameraPixels_,cameraOverview_;
+    QRect cameraOverviewRectangle_;
+    std::optional<quint64> cameraOverviewVisual_;
+    bool cameraInteractive_=false;
     QRect sharpCameraRectangle_;
     double sharpCameraScale_=0;
     std::optional<quint64> sharpCameraVisual_;
@@ -247,6 +260,9 @@ private:
     std::optional<quint64> effectsVisual_,effectsRequested_;
     quint64 effectsJob_=0,effectsSerial_=0;
     QString effectsError_;
+    struct SelectionOverlay;
+    std::shared_ptr<SelectionOverlay> selectionOverlay_;
+    void paintSelectionOverlay(QPainter &painter);
     void paintOverlays(QPainter &painter);
     void paintRulers(QPainter &painter);
     QString guideAt(QPointF screen)const;
@@ -320,6 +336,8 @@ private:
     QRect cropBaseline_;
     std::vector<QPointF> selectionSeeds_;
     quint64 selectionJob_=0,selectionSerial_=0;
+    bool selectionCommitPending_=false;
+    void computeSelection(std::function<Selection(const std::function<bool()> &)> work,bool commit);
     void finishColorSelection();
     QPlainTextEdit *textEditor_ = nullptr;
     CanvasTextSurface *textSurface_ = nullptr;

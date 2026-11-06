@@ -33,7 +33,7 @@ int viewportHalo(const Snapshot &snapshot,double scale){
 }
 }
 
-QImage renderViewport(const Snapshot &snapshot,QRect rectangle,double scale,const std::function<bool()> &cancelled){
+QImage renderViewport(const Snapshot &snapshot,QRect rectangle,double scale,const std::function<bool()> &cancelled,ViewportRenderCache *cache){
     const RenderCancellationScope cancellation(cancelled);checkRenderCancellation();
     if(rectangle.isEmpty())return {};
     if(!std::isfinite(scale)||scale<=0)throw std::runtime_error("Invalid viewport scale");
@@ -64,7 +64,15 @@ QImage renderViewport(const Snapshot &snapshot,QRect rectangle,double scale,cons
             nativeFits=qint64(projected.width())*projected.height()<=16LL*1024*1024&&renderReservation(surface,bounds.size(),projected,true)+qint64(size.width())*size.height()*4<=WorkspaceBudget;
         }
         if(nativeFits&&!nativeLayerSurface(layer,scale).pixels.isNull())continue;
-        const auto pixels=renderTiled(snapshot,QRect({},snapshot.size()),std::make_shared<PagePool>(),true,cancelled);
+        // Reuse the expensive global composition for camera-only changes. Keep
+        // one paged source per view; closing the view releases its ownership.
+        ViewportRenderCache local;auto &cached=cache?*cache:local;
+        const auto key=presentationIdentity(snapshot);
+        if(cached.key!=key||cached.snapshot.colorProfile!=snapshot.colorProfile||cached.pixels.isNull()){
+            auto pixels=renderTiled(snapshot,QRect({},snapshot.size()),std::make_shared<PagePool>(),true,cancelled);
+            checkRenderCancellation();cached={key,snapshot,std::move(pixels)};
+        }
+        const auto pixels=cached.pixels;
         Snapshot display;display.properties=snapshot.properties;display.properties[s("colorMode")]=s("RGB");
         display.layers={Layer{baseLayer(s("raster"),s("Display")),pixels,{}}};
         return renderViewport(display,rectangle,scale,cancelled);
