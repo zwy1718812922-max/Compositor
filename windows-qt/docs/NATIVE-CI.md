@@ -2,7 +2,7 @@
 
 `.github/workflows/windows-native.yml` runs on changes to `windows-qt/**`, pull requests and manual dispatch. The older `windows.yml` workflow remains scoped to the older Windows implementation.
 
-The native job uses the Windows Server 2025 / Visual Studio 2026 runner and Python 3.14. It prepares Qt 6.11.3, Skia, LittleCMS and zlib from checked-in locks, builds every native target, then runs all 21 suites serially. Missing executables, incomplete runs, zero-test reports and nonzero exits fail verification. Optional external samples, AI models and child-only test entry points are reported explicitly as skips. AI models are never installed automatically.
+The native job uses the Windows Server 2025 / Visual Studio 2026 runner and Python 3.14. It prepares Qt 6.11.3, Skia, LittleCMS and zlib from checked-in locks, builds every native target, then runs all 22 suites serially. Missing executables, incomplete runs, zero-test reports and nonzero exits fail verification. Optional external samples, AI models and child-only test entry points are reported explicitly as skips. AI models are never installed automatically.
 
 The ephemeral runner provisions the Chinese font and desktop size required by the GUI fixtures. A pinned Mesa llvmpipe build supplies desktop OpenGL in virtual machines. It exercises the same OpenGL renderer and pixel assertions; its timing is not a hardware GPU performance claim. The DLL is passed by `QT_OPENGL_DLL` only and is never copied into release payloads.
 
@@ -25,3 +25,5 @@ The three additional suites are `project_stream_tests` (PNG formats, bounded dec
 Runner reference: https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-VS2026-Readme.md
 
 OpenGL loader reference: https://doc.qt.io/qt-6/windows-graphics.html
+
+`alpha_blur_tests` adds exact one-channel versus RGBA blur equivalence, including boundaries and cancellation. It is registered with both CTest and the native suite runner.

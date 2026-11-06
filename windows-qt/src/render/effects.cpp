@@ -51,21 +51,21 @@ std::vector<float> effectAlphaBlur(const std::vector<float> &alpha,int w,int h,d
     if(w<1||h<1||alpha.size()!=size_t(w)*h)throw std::runtime_error("Invalid effect alpha field");
     if(std::abs(dx-std::round(dx))<1e-7)dx=std::round(dx);if(std::abs(dy-std::round(dy))<1e-7)dy=std::round(dy);
     const double sigma=std::max(0.,size/2);const int pad=canvasBlurRadius(sigma)+int(std::ceil(std::max(std::abs(dx),std::abs(dy))))+2;
-    QImage shifted(w+2*pad,h+2*pad,QImage::Format_RGBA8888_Premultiplied);if(shifted.isNull())throw std::runtime_error("Effect alpha allocation failed");
+    QImage shifted(w+2*pad,h+2*pad,QImage::Format_Alpha8);if(shifted.isNull())throw std::runtime_error("Effect alpha allocation failed");
     // Canvas rasterizes the translated alpha image before applying its blur.
     // Preserve the baseline's four-bit bilinear weights and integer truncation.
     std::vector<int> bytes(alpha.size());for(size_t i=0;renderingContinues(i,alpha.size(),4096);++i)bytes[i]=byte(alpha[i]*255);
     for(int y=0;renderingContinues(y,shifted.height());++y){auto *row=shifted.scanLine(y);const double sy=y-pad-dy;const int iy=int(std::floor(sy)),fy=std::clamp(int((sy-iy)*16),0,15);
         for(int x=0;x<shifted.width();++x){const double sx=x-pad-dx;const int ix=int(std::floor(sx)),fx=std::clamp(int((sx-ix)*16),0,15);int sum=0;
             for(int yy=0;yy<2;++yy)for(int xx=0;xx<2;++xx){const int px=ix+xx,py=iy+yy;if(px>=0&&py>=0&&px<w&&py<h)sum+=bytes[size_t(py)*w+px]*(xx?fx:16-fx)*(yy?fy:16-fy);}
-            for(int channel=0;channel<4;++channel)row[x*4+channel]=uchar(sum/256);
+            row[x]=uchar(sum/256);
         }
     }
-    const auto blurred=canvasBlur(shifted,sigma);std::vector<float> result(alpha.size());for(int y=0;renderingContinues(y,h);++y)for(int x=0;x<w;++x){const double value=blurred.constScanLine(y+pad)[(x+pad)*4+3]/255.;result[size_t(y)*w+x]=float(inverse?1-value:value);}return result;
+    const auto blurred=canvasBlurAlpha(shifted,sigma);std::vector<float> result(alpha.size());for(int y=0;renderingContinues(y,h);++y)for(int x=0;x<w;++x){const double value=blurred.constScanLine(y+pad)[x+pad]/255.;result[size_t(y)*w+x]=float(inverse?1-value:value);}return result;
 }
 static QImage applyEffectsWorkspace(const QImage &raw,const QJsonObject &layer,double scale,QPointF origin,QRectF fullInk={},const QMap<QString,QByteArray> &assets={}){const auto styles=layer.value(s("stylesEnabled")).toBool(true)?layer.value(s("styles")).toObject():QJsonObject();const bool enabled=effectsEnabled(layer);const double fill=layer.value(s("fillOpacity")).toDouble(1);if(!enabled&&fill==1)return raw;
     const auto image=raw.convertToFormat(QImage::Format_RGBA8888);int left=image.width(),top=image.height(),right=-1,bottom=-1;
-    for(int y=0;renderingContinues(y,image.height());++y){const auto *row=image.constScanLine(y);for(int x=0;x<image.width();++x)if(row[x*4+3]){left=std::min(left,x);top=std::min(top,y);right=std::max(right,x);bottom=std::max(bottom,y);}}
+    for(int y=0;renderingContinues(y,image.height());++y){const auto *row=image.constScanLine(y);int first=0;while(first<image.width()&&!row[first*4+3])++first;if(first==image.width())continue;int last=image.width()-1;while(last>first&&!row[last*4+3])--last;left=std::min(left,first);right=std::max(right,last);top=std::min(top,y);bottom=y;}
     if(right<0)return raw;const QRect ink(QPoint(left,top),QPoint(right,bottom));
     const auto gradientInk=fullInk.isNull()?QRectF(ink):fullInk;
     const int pad=int(std::ceil(effectPadding(layer)*scale));const auto bounds=ink.adjusted(-pad,-pad,pad,pad).intersected(image.rect());const auto source=image.copy(bounds);const int w=source.width(),h=source.height();if(qint64(w)*h>16LL*1024*1024)throw std::runtime_error("Layer effect workspace exceeds budget");
@@ -79,7 +79,11 @@ static QImage applyEffectsWorkspace(const QImage &raw,const QJsonObject &layer,d
         const double noise=param(e,"noise")/100;if(noise>0){quint32 seed=quint32(std::floor((x+bounds.x()+origin.x())/scale))*0x9e3779b1U^quint32(std::floor((y+bounds.y()+origin.y())/scale))*0x85ebca6bU;seed^=seed>>16;seed*=0x7feb352dU;seed^=seed>>15;value*=1-noise+noise*(seed&65535)/65535.;}return clamp(value);
     };
     auto paint=[&](const std::vector<float> &field,QColor color,double opacity,const QString &mode,const QJsonObject &e=QJsonObject(),const std::function<QColor(double,double)> &colorAt={}){QImage surface(w,h,QImage::Format_RGBA8888);for(int y=0;renderingContinues(y,h);++y){auto *row=surface.scanLine(y);for(int x=0;x<w;++x){auto *pixel=row+x*4;const auto c=colorAt?colorAt(x+bounds.x(),y+bounds.y()):color;pixel[0]=uchar(c.red());pixel[1]=uchar(c.green());pixel[2]=uchar(c.blue());pixel[3]=uchar(byte(clamp(response(field[size_t(y)*w+x],e,x,y)*opacity*c.alphaF())*255));}}compositeEffectSurface(result,surface,mode);};
-    for(auto key:{"dropShadow","outerGlow"})for(const auto &entry:effects(key)){const auto e=entry.toObject();distances();const double spread=param(e,"size")*param(e,"spread")/100;std::vector<float> grown(alpha.size());for(size_t i=0;renderingContinues(i,alpha.size(),4096);++i)grown[i]=float(std::max(double(alpha[i]),clamp(spread+.5-outer[i])));const double angle=param(e,"angle")*std::numbers::pi/180;const bool shadow=s(key)==s("dropShadow");paint(effectAlphaBlur(grown,w,h,param(e,"size")-spread,shadow?-std::cos(angle)*param(e,"distance"):0,shadow?std::sin(angle)*param(e,"distance"):0),QColor(e.value(s("color")).toString()),param(e,"opacity"),e.value(s("blend")).toString(),e);}
+    for(auto key:{"dropShadow","outerGlow"})for(const auto &entry:effects(key)){const auto e=entry.toObject();const double spread=param(e,"size")*param(e,"spread")/100;std::vector<float> grown;const auto *field=&alpha;
+        // With zero spread, the old distance expression is exactly alpha:
+        // foreground alpha is >= .5, and every other pixel is >= 1 pixel away.
+        if(spread!=0){distances();grown.resize(alpha.size());for(size_t i=0;renderingContinues(i,alpha.size(),4096);++i)grown[i]=float(std::max(double(alpha[i]),clamp(spread+.5-outer[i])));field=&grown;}
+        const double angle=param(e,"angle")*std::numbers::pi/180;const bool shadow=s(key)==s("dropShadow");paint(effectAlphaBlur(*field,w,h,param(e,"size")-spread,shadow?-std::cos(angle)*param(e,"distance"):0,shadow?std::sin(angle)*param(e,"distance"):0),QColor(e.value(s("color")).toString()),param(e,"opacity"),e.value(s("blend")).toString(),e);}
     auto inside=source.copy();for(int y=0;renderingContinues(y,h);++y){auto *row=inside.scanLine(y);for(int x=0;x<w;++x)row[x*4+3]=uchar(byte(row[x*4+3]*fill));}
     auto overlay=[&](const QJsonObject &e,const auto &colorAt,const auto &strength){
         const double opacity=param(e,"opacity");const auto mode=e.value(s("blend")).toString();

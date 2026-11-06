@@ -16,6 +16,7 @@ parser.add_argument('--ai-root', type=Path, help='Use already installed local AI
 parser.add_argument('--psd', type=Path, help='Optional PSD fixture for the real-file benchmarks')
 args = parser.parse_args()
 expected_suites = {
+    'alpha_blur_tests',
     'adjustment_panel_tests', 'advanced_psd_tests', 'ai_gui_tests', 'brush_tests',
     'core_tests', 'curve_properties_tests', 'diagnostics_gui_tests', 'diagnostics_tests',
     'gpu_gui_tests', 'gui_tests', 'home_performance_tests', 'lifecycle_gui_tests',

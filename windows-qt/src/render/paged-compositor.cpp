@@ -21,6 +21,8 @@
 namespace compositor {
 static QString s(const char *value){return QString::fromLatin1(value);}
 static thread_local bool presentationCacheActive=false;
+struct SourceSurfaceCapture {const Snapshot *owner=nullptr;SourcePresentationStats *stats=nullptr;qint64 bytes=0;};
+static thread_local SourceSurfaceCapture *sourceSurfaceCapture=nullptr;
 static bool hasEffects(const Layer &layer){return effectsEnabled(layer.properties);}
 bool layerIsRendered(const Snapshot &snapshot,const Layer &layer){
     const Layer *current=&layer;QSet<QString> seen;
@@ -95,8 +97,19 @@ public:
         Snapshot result{snapshot_.properties,{},snapshot_.colorProfile,snapshot_.selectedLayers};result.layers.reserve(nodes_.size());for(size_t i=0;i<nodes_.size();++i)if(keep[i])result.layers.push_back(snapshot_.layers[i]);return result;
     }
 };
+template<class Compose> static void composeSourcePages(TiledImage &output,bool parallel,const std::function<bool()> &cancelled,Compose compose){
+    QMutex cancelMutex;const auto stopped=[&]{QMutexLocker guard(&cancelMutex);return cancelled&&cancelled();};const RenderCancellationScope joinedScope(stopped);
+    const auto work=[&](QRect part){const RenderCancellationScope workerScope(stopped);const PixelReadScope reads(true);checkRenderCancellation();return compose(part);};
+    struct Pending {QRect part;std::future<QImage> image;};std::deque<Pending> pending;
+    const auto publish=[&]{auto next=std::move(pending.front());pending.pop_front();const auto image=next.image.get();checkRenderCancellation();output.replaceRegion(next.part.topLeft(),image,stopped);};
+    for(int y=0;y<output.height();y+=512)for(int x=0;x<output.width();x+=512){checkRenderCancellation();const QRect part(x,y,std::min(512,output.width()-x),std::min(512,output.height()-y));
+        if(parallel){pending.push_back({part,std::async(std::launch::async,work,part)});if(pending.size()==2)publish();}
+        else output.replaceRegion(part.topLeft(),work(part),stopped);
+    }
+    while(!pending.empty())publish();
+}
 TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled,SourcePresentationStats *stats,const Snapshot *previous,const TiledImage *previousPixels){
-    const QScopedValueRollback<bool> cacheScope(presentationCacheActive,true);const RenderCancellationScope scope(cancelled);checkRenderCancellation();SourcePresentationStats measured;
+    const QScopedValueRollback<bool> cacheScope(presentationCacheActive,true);const RenderCancellationScope scope(cancelled);checkRenderCancellation();SourcePresentationStats measured;SourceSurfaceCapture capture{&snapshot,&measured,0};const QScopedValueRollback<SourceSurfaceCapture *> surfaceScope(sourceSurfaceCapture,&capture);
     // An unchanged, full-canvas raster already is the exact composited source.
     // Share its immutable pages instead of duplicating a 16K image for display.
     if(snapshot.layers.size()==1&&!snapshot.colorProfile&&snapshot.properties.value(s("colorMode")).toString(s("RGB"))==s("RGB")){
@@ -119,7 +132,7 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
     // Prepare each native surface once, then reuse it for the sharp source and
     // subsequent gestures. Complex or oversized documents keep the paged path.
     QHash<QString,NativeLayerSurface> preparedSurfaces;
-    const auto warm=[&]{QElapsedTimer timer;timer.start();const PixelReadScope reads(true);qint64 held=0;for(const auto &layer:snapshot.layers)if(layerIsRendered(snapshot,layer)){checkRenderCancellation();const auto surface=nativeLayerSurface(layer,1);if(reusable&&held+surface.pixels.sizeInBytes()<=192LL*1024*1024){preparedSurfaces.insert(layer.id(),surface);held+=surface.pixels.sizeInBytes();}}measured.warmMs=timer.nsecsElapsed()/1e6;};
+    const auto warm=[&]{QElapsedTimer timer;timer.start();const PixelReadScope reads(true);qint64 held=0;for(const auto &layer:snapshot.layers)if(layerIsRendered(snapshot,layer)){checkRenderCancellation();if(measured.layerSurfaces.contains(layer.id()))continue;const auto surface=nativeLayerSurface(layer,1);if(reusable&&held+surface.pixels.sizeInBytes()<=192LL*1024*1024){preparedSurfaces.insert(layer.id(),surface);held+=surface.pixels.sizeInBytes();}}measured.warmMs=timer.nsecsElapsed()/1e6;};
     TiledImage output;QElapsedTimer timer;if(reusable){
         warm();timer.start();output=TiledImage(snapshot.size().width(),snapshot.size().height(),pool);const int halo=maskHalo(snapshot);const PresentationPlan plan(snapshot);
         // Preparation and mip construction are sequential phases of the same
@@ -128,21 +141,15 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
         const QSize expanded(512+2*halo,512+2*halo);
         const auto tileReservation=renderReservation(snapshot,expanded,expanded);
         const bool parallel=2*tileReservation+8LL*1024*1024<=renderReservation(snapshot)+mipAllowance;
-        QMutex cancelMutex;const auto stopped=[&]{QMutexLocker guard(&cancelMutex);return cancelled&&cancelled();};const RenderCancellationScope joinedScope(stopped);
-        const auto compose=[&](QRect part){const RenderCancellationScope workerScope(stopped);const PixelReadScope reads(true);checkRenderCancellation();const auto region=part.adjusted(-halo,-halo,halo,halo);return render(plan.tile(region),region,1,true,false,true,{},true,&preparedSurfaces).copy(halo,halo,part.width(),part.height());};
-        struct Pending {QRect part;std::future<QImage> image;};std::deque<Pending> pending;
-        const auto publish=[&]{auto next=std::move(pending.front());pending.pop_front();const auto image=next.image.get();checkRenderCancellation();output.replaceRegion(next.part.topLeft(),image,stopped);};
-        for(int y=0;y<snapshot.size().height();y+=512)for(int x=0;x<snapshot.size().width();x+=512){checkRenderCancellation();const QRect part(x,y,std::min(512,snapshot.size().width()-x),std::min(512,snapshot.size().height()-y));
-            if(parallel){pending.push_back({part,std::async(std::launch::async,compose,part)});if(pending.size()==2)publish();}
-            else output.replaceRegion(part.topLeft(),compose(part),stopped);
-        }
-        while(!pending.empty())publish();measured.reused=true;measured.composeMs=timer.nsecsElapsed()/1e6;
+        composeSourcePages(output,parallel,cancelled,[&](QRect part){const auto region=part.adjusted(-halo,-halo,halo,halo);return render(plan.tile(region),region,1,true,false,true,{},true,&preparedSurfaces).copy(halo,halo,part.width(),part.height());});
+        measured.reused=true;measured.composeMs=timer.nsecsElapsed()/1e6;
     }
     else{timer.start();output=renderTiled(snapshot,QRect({},snapshot.size()),pool,true,cancelled);measured.composeMs=timer.nsecsElapsed()/1e6;warm();}checkRenderCancellation();if(stats)*stats=measured;return output;
 }
 TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof,const std::function<bool()> &cancelled,bool whiteBackground){
     const RenderCancellationScope cancellation(cancelled);const auto check=[]{checkRenderCancellation();};check();
     const FilterRenderSession filterSession;
+    const PixelReadScope reads(presentationCacheActive);
     if(rectangle.isEmpty())throw std::runtime_error("Empty composition rectangle");
     auto prepared=snapshot;std::vector<std::pair<int,QString>> styled;
     for(const auto &layer:snapshot.layers)if(hasEffects(layer)&&layerIsRendered(snapshot,layer)){
@@ -168,13 +175,27 @@ TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<
         effected=applyEffectsTiled(pixels,owner.properties,pool,bounds.topLeft(),cancelled,owner.attachments);
         const qint64 cost=qint64(effected.width())*effected.height()*4;if(presentationCacheActive&&cost<=96LL*1024*1024){QMutexLocker guard(&effectMutex);effectCache.insert(effectKey,new TiledImage(effected),int(cost));}
         }
+        // Reuse the exact already-rendered effect pages for the first move;
+        // do not recompute the same shadow in the final native warm-up pass.
+        if(sourceSurfaceCapture&&sourceSurfaceCapture->owner==&snapshot&&owner.type()!=s("group")&&owner.type()!=s("adjustment")){
+            const qint64 cost=qint64(effected.width())*effected.height()*4;
+            if(cost<=16LL*1024*1024*4&&sourceSurfaceCapture->bytes+cost<=64LL*1024*1024){sourceSurfaceCapture->stats->layerSurfaces.insert(id,{effected,bounds});sourceSurfaceCapture->bytes+=cost;}
+        }
         Layer replacement{baseLayer(s("raster"),owner.properties.value(s("name")).toString()),std::move(effected),{}};
         for(const auto *key:{"id","parentId","opacity","blend","visible","locked","clipping"})if(owner.properties.contains(s(key)))replacement.properties[s(key)]=owner.properties.value(s(key));
         replacement.properties[s("x")]=bounds.x();replacement.properties[s("y")]=bounds.y();
         std::erase_if(prepared.layers,[&](const Layer &layer){return layer.id()!=id&&members.contains(layer.id());});*prepared.find(id)=std::move(replacement);
     }
     const int halo=maskHalo(prepared);const auto plan=presentationCacheActive?std::make_unique<PresentationPlan>(prepared):nullptr;TiledImage output(rectangle.width(),rectangle.height(),pool);
+    if(presentationCacheActive){
+        // Styled layers are already flattened above. Their former workspace can
+        // now cover a second exact tile, using the original source-job allowance.
+        const QSize expanded(512+2*halo,512+2*halo);const qint64 allowance=renderReservation(snapshot)+std::min(qint64(snapshot.size().width())*snapshot.size().height(),24LL*1024*1024)*6;
+        const bool parallel=snapshot.properties.value(s("colorMode")).toString(s("RGB"))==s("RGB")&&2*renderReservation(prepared,expanded,expanded)+8LL*1024*1024<=allowance;
+        composeSourcePages(output,parallel,cancelled,[&](QRect part){const auto region=part.translated(rectangle.topLeft()).adjusted(-halo,-halo,halo,halo);return render(plan->tile(region),region,1,proof,whiteBackground).copy(halo,halo,part.width(),part.height());});
+    }else{
     for(int y=0;y<rectangle.height();y+=512)for(int x=0;x<rectangle.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},rectangle.size()));const auto region=part.translated(rectangle.topLeft()).adjusted(-halo,-halo,halo,halo);output.replaceRegion(part.topLeft(),render(plan?plan->tile(region):prepared,region,1,proof,whiteBackground).copy(halo,halo,part.width(),part.height()));}
+    }
     check();return output;
 }
 }

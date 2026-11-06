@@ -252,6 +252,7 @@ private:
     struct SourceHistory {QByteArray key;Snapshot snapshot;TiledImage pixels;};
     std::vector<SourceHistory> sourceHistory_;
     std::optional<Snapshot> effectsSnapshot_;
+    QHash<QString,QPair<TiledImage,QRect>> sourceLayerSurfaces_;
     TiledImage effectsCache_;
     QRect effectsRegion_,effectsRequestedRegion_;
     std::optional<quint64> effectsVisual_,effectsRequested_;
