@@ -29,19 +29,37 @@
 #include <algorithm>
 #include <QStatusBar>
 #include <QToolBar>
+#include <QStyle>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidgetItemIterator>
 #include <QWindow>
 
 namespace compositor {
 static QString s(const char *value){return QString::fromLatin1(value);}
+static void schedulePaletteSizing(QToolBar *bar){
+    if(bar->property("paletteSizingQueued").toBool())return;bar->setProperty("paletteSizingQueued",true);
+    QTimer::singleShot(0,bar,[bar]{
+        bar->setProperty("paletteSizingQueued",false);if(!bar->isVisible()||bar->orientation()!=Qt::Vertical)return;
+        const auto margins=bar->layout()?bar->layout()->contentsMargins():bar->contentsMargins();int reserved=margins.top()+margins.bottom(),items=0;QList<QToolButton *> buttons;
+        // Overflow hides action widgets, not the actions themselves. Count all
+        // requested items so the color control can return from the overflow.
+        for(auto *entry:bar->actions())if(entry->isVisible())if(auto *widget=bar->widgetForAction(entry)){
+            ++items;if(auto *button=qobject_cast<QToolButton *>(widget);button&&!entry->isSeparator()&&button->objectName()!=s("qt_toolbar_ext_button"))buttons.append(button);
+            else reserved+=widget->minimumHeight()==widget->maximumHeight()?widget->minimumHeight():std::max(widget->minimumHeight(),std::max(0,widget->sizeHint().height()));
+        }
+        if(buttons.isEmpty())return;int spacing=bar->layout()?bar->layout()->spacing():-1;if(spacing<0)spacing=bar->style()->pixelMetric(QStyle::PM_ToolBarItemSpacing,nullptr,bar);reserved+=std::max(0,items-1)*std::max(0,spacing);
+        const int height=std::clamp((bar->height()-reserved)/int(buttons.size()),26,34),icon=std::min(24,height-6);const QSize extent(42,height),iconSize(icon,icon);
+        for(auto *button:buttons){if(button->minimumSize()!=extent||button->maximumSize()!=extent)button->setFixedSize(extent);if(button->iconSize()!=iconSize)button->setIconSize(iconSize);}
+    });
+}
 static void labelOption(QToolBar *bar,QWidget *field,const QString &caption,int width,const QString &help){
     if(!field)return;QAction *original=nullptr;for(auto *entry:bar->actions())if(bar->widgetForAction(entry)==field){original=entry;break;}if(!original)return;
     auto *group=new QWidget(bar);group->setObjectName(field->objectName()+s("-group"));group->setProperty("optionField",field->objectName());group->setProperty("toolOptionGroup",true);auto *row=new QHBoxLayout(group);row->setContentsMargins(4,0,7,0);row->setSpacing(6);if(!caption.isEmpty())row->addWidget(new QLabel(caption,group));field->setFixedHeight(26);field->setFixedWidth(width);field->setToolTip(help);field->setAccessibleName(caption.isEmpty()?help:caption);group->setToolTip(help);if(auto *spin=qobject_cast<QDoubleSpinBox *>(field))spin->setPrefix({});if(auto *spin=qobject_cast<QSpinBox *>(field))spin->setPrefix({});bar->insertWidget(original,group);bar->removeAction(original);row->addWidget(field);field->show();
 }
 void MainWindow::setupReferenceWorkspace(){
     menuBar()->setFixedHeight(32);setMinimumSize(1000,680);setAnimated(false);
-    auto *tools=findChild<QToolBar *>(s("tools"));tools->setFixedWidth(52);tools->setIconSize({24,24});for(auto *button:tools->findChildren<QToolButton *>()){button->setFixedSize(42,34);button->setIconSize({24,24});}
+    auto *tools=findChild<QToolBar *>(s("tools"));tools->setFixedWidth(52);tools->setIconSize({24,24});for(auto *entry:tools->actions())if(auto *button=qobject_cast<QToolButton *>(tools->widgetForAction(entry))){button->setFixedSize(42,34);button->setIconSize({24,24});}schedulePaletteSizing(tools);
     auto *row=findChild<QToolBar *>(s("workspace-options-row"));row->setFixedHeight(46);auto *scroll=findChild<QScrollArea *>(s("context-options-scroll"));scroll->setFixedHeight(44);scroll->setMinimumWidth(0);scroll->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);scroll->widget()->setObjectName(s("context-options-body"));scroll->widget()->layout()->setContentsMargins(0,0,0,0);
     auto *home=new QToolButton(row);home->setObjectName(s("workspace-home"));home->setIcon(editorIcon(s("home")));home->setIconSize({24,24});home->setFixedSize(48,38);home->setToolTip(QStringLiteral("主页：新建、打开与最近项目；当前文档保持打开"));row->insertWidget(row->actions().front(),home);connect(home,&QToolButton::clicked,this,[this]{setHomeVisible(true);});
     auto *options=findChild<QToolBar *>(s("tool-options"));if(auto *name=findChild<QLabel *>(s("current-tool-name"))){name->hide();for(auto *entry:options->actions())if(options->widgetForAction(entry)==name)entry->setVisible(false);}
@@ -108,7 +126,9 @@ void MainWindow::refreshViewportStatus(){
     auto *view=canvas();if(auto *zoom=findChild<QLineEdit *>(s("workspace-zoom"))){const QSignalBlocker guard(zoom);zoom->setEnabled(view);if(view&&!zoom->hasFocus())zoom->setText(QString::number(view->zoom()*100,'f',2)+s("%"));}
     if(view){const auto &snapshot=view->document()->snapshot();documentStatus_->setText(QStringLiteral("%1 × %2 像素  ·  %3 ppi  ·  %4").arg(snapshot.size().width()).arg(snapshot.size().height()).arg(snapshot.properties.value(s("resolution")).toDouble(300)).arg(snapshot.properties.value(s("colorMode")).toString(s("RGB"))));}
 }
-bool MainWindow::eventFilter(QObject *object,QEvent *event){if(scrubNumericLineEdit(object,event))return true;if(event->type()==QEvent::KeyPress||event->type()==QEvent::KeyRelease){auto *key=static_cast<QKeyEvent *>(event);if(key->key()==Qt::Key_Alt)if(auto *body=findChild<QWidget *>(s("zoom-step-body")))body->setVisible(event->type()==QEvent::KeyPress);}return QMainWindow::eventFilter(object,event);}
+bool MainWindow::eventFilter(QObject *object,QEvent *event){
+    if(event->type()==QEvent::Resize||event->type()==QEvent::Show||event->type()==QEvent::LayoutRequest)if(auto *bar=qobject_cast<QToolBar *>(object);bar&&bar->parentWidget()==this&&bar->objectName()==s("tools"))schedulePaletteSizing(bar);
+    if(scrubNumericLineEdit(object,event))return true;if(event->type()==QEvent::KeyPress||event->type()==QEvent::KeyRelease){auto *key=static_cast<QKeyEvent *>(event);if(key->key()==Qt::Key_Alt)if(auto *body=findChild<QWidget *>(s("zoom-step-body")))body->setVisible(event->type()==QEvent::KeyPress);}return QMainWindow::eventFilter(object,event);}
 void MainWindow::constrainWorkspace(){
     if(isMaximized()||isMinimized()||isFullScreen())return;auto *display=screen();if(!display)return;const auto available=display->availableGeometry().adjusted(6,6,-6,-6);const auto margins=windowHandle()?windowHandle()->frameMargins():QMargins();const QSize limit(available.width()-margins.left()-margins.right(),available.height()-margins.top()-margins.bottom());setMinimumSize(std::min(1000,limit.width()),std::min(680,limit.height()));resize(size().boundedTo(limit));const auto frame=frameGeometry();move(pos()+QPoint(std::clamp(frame.left(),available.left(),std::max(available.left(),available.right()-frame.width()+1))-frame.left(),std::clamp(frame.top(),available.top(),std::max(available.top(),available.bottom()-frame.height()+1))-frame.top()));
 }
