@@ -7,6 +7,18 @@
 #include <limits>
 namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
+static Snapshot retouchSourceSnapshot(Snapshot snapshot,const QString &scope){
+    if(scope!=s("current")&&scope!=s("below"))return snapshot;
+    const auto *active=snapshot.find(snapshot.activeId());if(!active)return snapshot;
+    QSet<QString> ancestors;auto parent=active->properties.value(s("parentId")).toString();
+    while(!parent.isEmpty()){ancestors.insert(parent);const auto *group=snapshot.find(parent);if(!group)break;parent=group->properties.value(s("parentId")).toString();}
+    bool above=false;for(auto &layer:snapshot.layers){
+        const bool selected=layer.id()==snapshot.activeId();
+        if(!ancestors.contains(layer.id())&&(scope==s("current")?!selected:above))layer.properties[s("visible")]=false;
+        if(selected)above=true;
+    }
+    return snapshot;
+}
 bool CanvasView::retouchTool()const{return tool==s("clone")||tool==s("heal")||tool==s("spotHeal");}
 bool CanvasView::retouchPress(QPointF point,Qt::KeyboardModifiers modifiers){
     if(!retouchTool())return false;
@@ -14,9 +26,7 @@ bool CanvasView::retouchPress(QPointF point,Qt::KeyboardModifiers modifiers){
     if(tool!=s("spotHeal")&&!retouchSource_){if(error)error(QStringLiteral("请按住 Alt 单击设置取样点"));return true;}
     const auto *active=document_->snapshot().find(document_->snapshot().activeId());
     if(!active||layerLocked(document_->snapshot(),*active)||maskTarget){if(error)error(QStringLiteral("请选择未锁定的图层进行修复"));return true;}
-    retouchBaseline_=document_->snapshot();retouchSampleCache_=QImage();retouchPreview_=QImage();
-    if(retouchScope==s("current")){const auto id=active->id();QSet<QString> keep{id};auto *parent=active;while(parent&&!parent->properties.value(s("parentId")).toString().isEmpty()){const auto parentId=parent->properties.value(s("parentId")).toString();keep.insert(parentId);parent=retouchBaseline_->find(parentId);}for(auto &layer:retouchBaseline_->layers)if(!keep.contains(layer.id()))layer.properties[s("visible")]=false;}
-    else if(retouchScope==s("below")){bool above=false;for(auto &layer:retouchBaseline_->layers){if(above)layer.properties[s("visible")]=false;if(layer.id()==active->id())above=true;}}
+    retouchBaseline_=retouchSourceSnapshot(document_->snapshot(),retouchScope);retouchSampleCache_=QImage();retouchPreview_=QImage();
     document_->begin(tool==s("clone")?QStringLiteral("仿制图章"):QStringLiteral("修复"));
     if(retouchNewLayer&&(active->id()!=retouchLayer_||active->type()!=s("raster"))){const auto id=active->id();const auto parent=active->properties.value(s("parentId"));document_->preview([&](Snapshot &state){Layer layer{baseLayer(s("raster"),QStringLiteral("修复图层")),TiledImage(state.size().width(),state.size().height(),std::make_shared<PagePool>()),{}};if(!parent.isUndefined())layer.properties[s("parentId")]=parent;retouchLayer_=layer.id();auto it=std::find_if(state.layers.begin(),state.layers.end(),[&](const Layer &v){return v.id()==id;});state.layers.insert(it+1,std::move(layer));state.properties[s("activeId")]=retouchLayer_;state.selectedLayers={retouchLayer_};});}
     else{if(active->type()!=s("raster")){document_->cancel();retouchBaseline_.reset();if(error)error(QStringLiteral("请启用新建修复图层，或选择像素图层"));return true;}retouchLayer_=active->id();}
@@ -25,7 +35,7 @@ bool CanvasView::retouchPress(QPointF point,Qt::KeyboardModifiers modifiers){
 }
 QImage CanvasView::sampleRetouch(QRect bounds){if(!retouchBaseline_)return {};if(retouchSampleCache_.isNull()||!retouchSampleBounds_.contains(bounds)){retouchSampleBounds_=bounds.adjusted(-64,-64,64,64);retouchSampleCache_=compositor::render(*retouchBaseline_,retouchSampleBounds_,1,false);}return retouchSampleCache_.copy(bounds.translated(-retouchSampleBounds_.topLeft()));}
 void CanvasView::updateRetouchPreview(QPointF point){
-    if(!retouchTool()||tool==s("spotHeal")||!retouchSource_||dragging_){retouchPreview_=QImage();return;}if(retouchPreviewClock_.isValid()&&retouchPreviewClock_.elapsed()<60)return;retouchPreviewClock_.restart();auto state=document_->snapshot();if(retouchScope==s("current")){const auto *active=state.find(state.activeId());if(!active)return;auto layer=*active;layer.properties[s("parentId")]=QJsonValue();state.layers={layer};}else if(retouchScope==s("below")){bool above=false;for(auto &layer:state.layers){if(above)layer.properties[s("visible")]=false;if(layer.id()==state.activeId())above=true;}}const auto source=retouchAligned&&retouchOffset_?point+*retouchOffset_:*retouchSource_;const double size=std::clamp(diameter,1.,1000.);const QRect area=QRectF(source-QPointF(size/2,size/2),QSizeF(size,size)).toAlignedRect();retouchPreview_=compositor::render(state,area,std::min(1.,256./size),false);
+    if(!retouchTool()||tool==s("spotHeal")||!retouchSource_||dragging_){retouchPreview_=QImage();return;}if(retouchPreviewClock_.isValid()&&retouchPreviewClock_.elapsed()<60)return;retouchPreviewClock_.restart();const auto state=retouchSourceSnapshot(document_->snapshot(),retouchScope);const auto source=retouchAligned&&retouchOffset_?point+*retouchOffset_:*retouchSource_;const double size=std::clamp(diameter,1.,1000.);const QRect area=QRectF(source-QPointF(size/2,size/2),QSizeF(size,size)).toAlignedRect();retouchPreview_=compositor::render(state,area,std::min(1.,256./size),false);
 }
 void CanvasView::retouchTo(QPointF point){
     if(!retouchBaseline_)return;if(point==retouchLast_&&!property("retouchFirst").toBool())return;setProperty("retouchFirst",false);

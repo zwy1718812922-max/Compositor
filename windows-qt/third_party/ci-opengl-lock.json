@@ -1,0 +1,6 @@
+{
+  "name": "Mesa llvmpipe 26.2.6 x64 (build-mesa)",
+  "url": "https://github.com/mmozeiko/build-mesa/releases/download/26.2.6/mesa-llvmpipe-x64-26.2.6.7z",
+  "sha256": "1910245962e3d854589ed11a9a488e84841a01559142fba8b81395271981700b",
+  "scope": "CI-only OpenGL correctness; never deployed with the application"
+}

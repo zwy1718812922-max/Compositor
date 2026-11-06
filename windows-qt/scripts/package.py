@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import zipfile
+from native_runtime import stage_runtime
 
 root=Path(__file__).resolve().parents[1]
 workspace=root.parent
@@ -41,25 +42,7 @@ def nsis(value):
 exe=root/'build/Release/Release/PrismPhotoStudio.exe'
 if not exe.is_file():raise RuntimeError('Build Release before packaging')
 (run/'source-manifest.json').write_text(json.dumps(record_files(root/'src'),indent=2),encoding='utf-8')
-shutil.copy2(exe,payload/exe.name)
-skia=json.loads((root/'third_party/skia-native-lock.json').read_text(encoding='utf-8'))
-skia_dll=exe.parent/'libSkiaSharp.dll'
-if digest(skia_dll)!=skia['runtimeSHA256']:raise RuntimeError('Built native Skia runtime checksum mismatch')
-shutil.copy2(skia_dll,payload/skia_dll.name)
-command('windeployqt',[root/'.tools/bin/windeployqt.exe','--release','--no-translations','--no-compiler-runtime','--no-opengl-sw','--dir',payload,payload/exe.name])
-(payload/'qt.conf').write_text('[Paths]\nPrefix=.\nPlugins=.\nTranslations=translations\n',encoding='utf-8')
-(payload/'translations').mkdir(exist_ok=True)
-shutil.copy2(root/'.tools/translations/qtbase_zh_CN.qm',payload/'translations/qtbase_zh_CN.qm')
-
-vswhere=Path(os.environ.get('ProgramFiles(x86)','C:/Program Files (x86)'))/'Microsoft Visual Studio/Installer/vswhere.exe'
-vs=Path(command('vswhere',[vswhere,'-latest','-products','*','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath']).decode('utf-8-sig').strip())
-crt_versions=sorted((vs/'VC/Redist/MSVC').glob('[0-9]*/x64/Microsoft.VC145.CRT'),key=lambda p:tuple(map(int,p.parts[-3].split('.'))))
-if not crt_versions:raise RuntimeError('Release CRT distribution directory is missing')
-crt=crt_versions[-1]
-crt_records=[]
-for f in sorted(crt.glob('*.dll')):
-    shutil.copy2(f,payload/f.name)
-    crt_records.append({'name':f.name,'source':str(f),'sha256':digest(f)})
+crt_records=stage_runtime(exe,payload,root,run)
 
 copy_tree(root/'licenses',payload/'licenses')
 shutil.copy2(root/'licenses/Compositor-MIT.txt',payload/'LICENSE.txt')

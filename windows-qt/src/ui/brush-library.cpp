@@ -27,6 +27,7 @@
 #include <QMessageBox>
 #include <QUuid>
 #include <QTimer>
+#include <QScopedValueRollback>
 
 namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
@@ -58,11 +59,12 @@ BrushLibrary::BrushLibrary(QSettings *settings,QWidget *parent):QWidget(parent),
 BrushProfile BrushLibrary::current()const{for(const auto &p:profiles_)if(p.id==currentId_)return p;return profiles_.front();}
 void BrushLibrary::initialize(CanvasView *view){const QPointer<BrushLibrary> self(this);view->calibratedBrush=[self](const BrushProfile &profile,const QPointingDevice *device){if(!self)return profile;return self->devices_.apply(profile,self->devices_.observe(device));};view->brushProfile=current();view->diameter=view->brushProfile.diameter;view->hardness=view->brushProfile.hardness;view->opacity=view->brushProfile.opacity;}
 void BrushLibrary::sync(CanvasView *view){
+    if(applying_)return;
     const auto nextMode=view&&view->tool==s("eraser")?s("eraser"):s("brush");const bool switched=canvas_!=view||mode_!=nextMode;canvas_=view;feedback_->watch(view);if(!view)return;
     if(switched){mode_=nextMode;currentId_=settings_->value(s("brushLibrary/")+mode_,s("round-hard")).toString();currentId_=current().id;apply();rebuild();return;}
     auto p=current();if(p.diameter!=view->diameter||p.hardness!=view->hardness||p.opacity!=view->opacity){p.diameter=view->diameter;p.hardness=view->hardness;p.opacity=view->opacity;storeCurrent(p);}
 }
-void BrushLibrary::apply(){feedback_->reset();if(canvas_){canvas_->cancelGesture();canvas_->brushProfile=current();canvas_->diameter=current().diameter;canvas_->hardness=current().hardness;canvas_->opacity=current().opacity;canvas_->update();}}
+void BrushLibrary::apply(){const QScopedValueRollback<bool> applying(applying_,true);feedback_->reset();if(canvas_){canvas_->cancelGesture();canvas_->brushProfile=current();canvas_->diameter=current().diameter;canvas_->hardness=current().hardness;canvas_->opacity=current().opacity;canvas_->update();}}
 void BrushLibrary::selectBrush(const QString &id){
     if(std::none_of(profiles_.begin(),profiles_.end(),[&](const auto &p){return p.id==id;}))return;currentId_=id;recent_.removeAll(id);recent_.prepend(id);while(recent_.size()>12)recent_.removeLast();settings_->setValue(s("brushLibrary/")+mode_,id);persist();apply();if(canvas_&&canvas_->tool!=s("brush")&&canvas_->tool!=s("eraser"))canvas_->changeTool(s("brush"));if(changed)changed();
 }

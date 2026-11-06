@@ -1,5 +1,6 @@
 #include "scheduler.h"
 #include "platform/runtime-diagnostics.h"
+#include <QScopedValueRollback>
 #include <QThread>
 #include <QtConcurrent>
 #include <algorithm>
@@ -23,9 +24,14 @@ void Scheduler::deliver(const std::shared_ptr<Job> &job,const Result &result){
     try{if(completion)completion(result);}catch(const std::exception &error){RuntimeDiagnostics::record("error","task.completion_failed",QString::fromUtf8(error.what()),{{QStringLiteral("operation"),job->label}});if(completionError)completionError(QString::fromUtf8(error.what()));}catch(...){RuntimeDiagnostics::record("error","task.completion_failed",QStringLiteral("Unknown completion failure"),{{QStringLiteral("operation"),job->label}});if(completionError)completionError(QStringLiteral("Task completion failed"));}
 }
 void Scheduler::pump(){
-    if(closing_)return;
-    for(auto it=queue_.begin();it!=queue_.end();){if((*it)->cancel->load()){auto job=*it;it=queue_.erase(it);deliver(job,{{},QString(),true});}else ++it;}
-    while(active_.size()<size_t(concurrency_)&&!queue_.empty()){
+    if(closing_||pumping_)return;
+    const QScopedValueRollback<bool> pumping(pumping_,true);
+    for(;;){
+        // Completion callbacks may submit or cancel more work. Do not retain
+        // a queue iterator across delivery, and let this pump handle reentry.
+        const auto cancelled=std::find_if(queue_.begin(),queue_.end(),[](const auto &job){return job->cancel->load();});
+        if(cancelled!=queue_.end()){auto job=*cancelled;queue_.erase(cancelled);deliver(job,{{},QString(),true});continue;}
+        if(active_.size()>=size_t(concurrency_)||queue_.empty())break;
         auto it=queue_.end();for(auto candidate=queue_.begin();candidate!=queue_.end();++candidate){const auto &job=*candidate;if(job->reservation>budget_-reserved_)continue;if(it==queue_.end()||job->priority>(*it)->priority||(job->priority==(*it)->priority&&(*it)->owner==lastOwner_&&job->owner!=lastOwner_))it=candidate;}
         if(it==queue_.end())break;auto job=*it;queue_.erase(it);lastOwner_=job->owner;reserved_+=job->reservation;
         auto *watcher=new QFutureWatcher<Result>(this);active_[job->id]={job,watcher};

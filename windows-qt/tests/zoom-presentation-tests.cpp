@@ -19,13 +19,22 @@ using namespace compositor;
 static QString s(const char *v){return QString::fromLatin1(v);}
 class ZoomPresentationTests:public QObject {
     Q_OBJECT
+    QTemporaryDir temporaryEvidence;
     QString output=qEnvironmentVariable("COMPOSITOR_ZOOM_EVIDENCE");
     void exercise(MainWindow &window,const QString &name){
-        auto *v=window.canvas();QVERIFY(v);v->showTransform=false;v->tool=s("hand");window.refresh();QTRY_VERIFY_WITH_TIMEOUT(v->property("zoomPresentationReady").toBool(),120000);QTRY_COMPARE_WITH_TIMEOUT(v->scheduler->pending(),0,120000);
+        auto *v=window.canvas();QVERIFY(v);v->showTransform=false;v->tool=s("hand");window.refresh();QTRY_VERIFY_WITH_TIMEOUT(v->effectsReady(),120000);QTRY_COMPARE_WITH_TIMEOUT(v->scheduler->pending(),0,120000);
         const auto metadata=ProjectStore::metadata(v->document()->snapshot());const auto full=QRect({},v->document()->snapshot().size());const auto source=renderTiled(v->document()->snapshot(),full,std::make_shared<PagePool>()).region(full);QVERIFY(!source.isNull());const auto startZoom=v->zoom();const QPointF anchor(v->width()*.43,v->height()*.56),world=v->documentPoint(anchor);
-        QSemaphore entered,release;const auto block=v->scheduler->submit(s("zoom-check"),s("Hold render workers"),512LL*1024*1024,[&](const auto &)->QVariant{entered.release();release.acquire();return true;},[](const auto &){});QVERIFY(entered.tryAcquire(1,10000));auto unblock=qScopeGuard([&]{release.release();v->scheduler->cancel(block);});QJsonArray rows;QImage last;
+        QJsonArray rows;QImage last;
         for(double scale:{1.,1.6,.8,.25,.6,.15,1.2,.4,startZoom}){
-            QElapsedTimer timer;timer.start();v->setZoom(scale,anchor);v->repaint();const auto actual=v->grab().toImage();const double elapsed=timer.nsecsElapsed()/1e6;QVERIFY(QLineF(world,v->documentPoint(anchor)).length()<1e-6);QCOMPARE(v->scheduler->pending(),1);
+            QTRY_COMPARE_WITH_TIMEOUT(v->scheduler->pending(),0,10000);
+            const auto previous=v->grab().toImage();const auto previousZoom=v->zoom();
+            QSemaphore entered,release;const auto block=v->scheduler->submit(s("zoom-check"),s("Hold render workers"),512LL*1024*1024,[&](const auto &)->QVariant{entered.release();release.acquire();return true;},[](const auto &){});auto unblock=qScopeGuard([&]{release.release();v->scheduler->cancel(block);});QVERIFY(entered.tryAcquire(1,10000));
+            QElapsedTimer timer;timer.start();v->setZoom(scale,anchor);v->repaint();const auto immediate=v->grab().toImage();const double elapsed=timer.nsecsElapsed()/1e6;
+            // A camera request publishes geometry and pixels together. While
+            // workers are occupied, the last complete frame must remain visible.
+            if(v->property("cameraPending").toBool()){QCOMPARE(v->zoom(),previousZoom);QCOMPARE(immediate,previous);}
+            release.release();unblock.dismiss();v->scheduler->cancel(block);
+            QTRY_VERIFY_WITH_TIMEOUT(std::abs(v->zoom()-scale)<1e-8&&v->effectsReady(),10000);v->repaint();const auto actual=v->grab().toImage();QVERIFY(QLineF(world,v->documentPoint(anchor)).length()<1e-6);
             const auto density=v->zoom()*v->devicePixelRatioF();QVERIFY(v->property("zoomSourceScale").toDouble()+.001>=std::min(1.,density));
             const QPointF pan=-v->documentPoint({})*v->zoom();const QRect inside=QRectF(pan,QSizeF(full.size())*v->zoom()).toAlignedRect().adjusted(5,5,-5,-5).intersected(QRect(30,30,v->width()-40,v->height()-40));QVERIFY(!inside.isEmpty());
             QImage expected(v->size()*v->devicePixelRatioF(),QImage::Format_ARGB32_Premultiplied);expected.setDevicePixelRatio(v->devicePixelRatioF());expected.fill(Qt::transparent);{QPainter p(&expected);p.setRenderHint(QPainter::SmoothPixmapTransform);p.drawImage(QRectF(pan,QSizeF(full.size())*v->zoom()),source);}
@@ -33,7 +42,7 @@ class ZoomPresentationTests:public QObject {
             rows.append(QJsonObject{{s("zoom"),scale},{s("eventAndGrabMs"),elapsed},{s("missingSamples"),missing},{s("nativeMeanError"),samples?sum/samples:0},{s("nativeMaxError"),maximum}});QCOMPARE(missing,0);if(scale>=1){QVERIFY2(maximum<=2,qPrintable(QString::number(maximum)));}
             if(!output.isEmpty())actual.save(output+s("/")+name+s("-")+QString::number(scale,'f',3)+s(".png"));last=actual;
         }
-        release.release();unblock.dismiss();v->scheduler->cancel(block);QTRY_COMPARE_WITH_TIMEOUT(v->scheduler->pending(),0,10000);QTest::qWait(300);QCOMPARE(v->grab().toImage(),last);QCOMPARE(ProjectStore::metadata(v->document()->snapshot()),metadata);
+        QTRY_COMPARE_WITH_TIMEOUT(v->scheduler->pending(),0,10000);QTRY_VERIFY_WITH_TIMEOUT(!v->interacting(),5000);QCOMPARE(v->grab().toImage(),last);QCOMPARE(ProjectStore::metadata(v->document()->snapshot()),metadata);
         if(!output.isEmpty()){window.grab().save(output+s("/")+name+s("-workspace.png"));QFile file(output+s("/")+name+s(".json"));QVERIFY(file.open(QIODevice::WriteOnly));file.write(QJsonDocument(rows).toJson());}
     }
     void dragThenZoom(MainWindow &window,const QString &name){
@@ -48,6 +57,7 @@ class ZoomPresentationTests:public QObject {
         release.release();unblock.dismiss();v->scheduler->cancel(block);QTRY_VERIFY_WITH_TIMEOUT(v->property("zoomPresentationRevision").toULongLong()==v->document()->visualRevision(),120000);QVERIFY(v->document()->undo());QCOMPARE(ProjectStore::metadata(v->document()->snapshot()),before);
     }
 private slots:
+    void initTestCase(){QVERIFY(temporaryEvidence.isValid());if(output.isEmpty())output=temporaryEvidence.path();QVERIFY(QDir().mkpath(output));}
     void spacePan(){
         QDir().mkpath(output);QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1600,900);window.show();
         const auto path=qEnvironmentVariable("COMPOSITOR_ZOOM_PSD");if(!path.isEmpty()){window.openPath(path);QTRY_VERIFY_WITH_TIMEOUT(window.canvas(),120000);QTRY_COMPARE_WITH_TIMEOUT(window.canvas()->scheduler->pending(),0,120000);}

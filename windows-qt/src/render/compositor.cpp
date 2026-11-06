@@ -83,7 +83,10 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
             else for(int y=stableTiles?source.top()/512*512:source.top();y<=source.bottom();y+=512)for(int x=stableTiles?source.left()/512*512:source.left();x<=source.right();x+=512){
                 const auto samplingBounds=stableTiles?QRect({},layer.pixels.size()):source;
                 const auto part=QRect(x,y,512,512).intersected(samplingBounds),padded=part.adjusted(-halo,-halo,halo,halo).intersected(samplingBounds);
-                painter.save();const bool antialias=painter.testRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::Antialiasing,false);auto clip=QRectF(part);if(part.left()==source.left())clip.setLeft(clip.left()-halo);if(part.top()==source.top())clip.setTop(clip.top()-halo);if(part.right()==source.right())clip.setRight(clip.right()+halo);if(part.bottom()==source.bottom())clip.setBottom(clip.bottom()+halo);painter.setClipRect(clip,Qt::IntersectClip);painter.setRenderHint(QPainter::Antialiasing,antialias);const auto pixels=layer.pixels.region(padded);const double reduction=std::max(std::abs(device.m11()),std::abs(device.m22()));if(reduction>0&&reduction<.5){const QSize projected(std::max(1,int(std::ceil(padded.width()*reduction))),std::max(1,int(std::ceil(padded.height()*reduction))));painter.drawImage(QRectF(padded),pixels.scaled(projected,Qt::IgnoreAspectRatio,Qt::SmoothTransformation));}else painter.drawImage(padded.topLeft(),pixels);painter.restore();
+                painter.save();const bool antialias=painter.testRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::Antialiasing,false);auto clip=QRectF(part);if(part.left()==source.left())clip.setLeft(clip.left()-halo);if(part.top()==source.top())clip.setTop(clip.top()-halo);if(part.right()==source.right())clip.setRight(clip.right()+halo);if(part.bottom()==source.bottom())clip.setBottom(clip.bottom()+halo);painter.setClipRect(clip,Qt::IntersectClip);painter.setRenderHint(QPainter::Antialiasing,antialias);
+                // Sample once in document coordinates. Independently rounding
+                // a prescaled tile changes its filter and phase as the crop moves.
+                painter.drawImage(padded.topLeft(),layer.pixels.region(padded));painter.restore();
             }
         }
     } else if (type == s("shape")) {

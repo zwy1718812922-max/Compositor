@@ -18,6 +18,7 @@ public:
     bool sampled()const{return !pixels_.isNull();}
     QRect bounds()const{return bounds_;}
     QImage region(QRect documentRect)const;
+    QImage localRegion(QRect rectangle,const QTransform &localToDocument)const;
     QPainterPath path(QRect documentRect={})const;
     QPainterPath outline(QRect documentRect={})const;
     Selection combined(const Selection &other,const QString &mode,QSize documentSize,std::shared_ptr<PagePool> pool)const;

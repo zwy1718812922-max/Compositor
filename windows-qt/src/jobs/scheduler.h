@@ -38,7 +38,7 @@ private:
     int concurrency_;
     qint64 budget_, reserved_ = 0;
     QString lastOwner_;
-    bool closing_ = false;
+    bool closing_ = false, pumping_ = false;
     void pump();
     void deliver(const std::shared_ptr<Job> &job,const Result &result);
 };

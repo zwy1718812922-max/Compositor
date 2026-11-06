@@ -41,6 +41,7 @@ private:
     PressureFeedback *feedback_;
     QHash<QString,QImage> previews_;
     bool rebuilding_=false;
+    bool applying_=false;
     void rebuild();
     void queuePreviews();
     void apply();

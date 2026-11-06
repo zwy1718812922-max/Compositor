@@ -1,5 +1,6 @@
 #include "selection.h"
 #include <QPainter>
+#include <QCache>
 #include <cmath>
 #include <stdexcept>
 
@@ -22,6 +23,21 @@ QImage Selection::region(QRect documentRect)const{
     QImage image(documentRect.size(),QImage::Format_RGBA8888);image.fill(Qt::transparent);if(isEmpty())return image;
     if(!pixels_.isNull())return pixels_.region(documentRect.translated(-bounds_.topLeft()));
     QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing);painter.translate(-documentRect.x(),-documentRect.y());painter.fillPath(vector_,Qt::white);return image;
+}
+QImage Selection::localRegion(QRect rectangle,const QTransform &localToDocument)const{
+    if(rectangle.isEmpty())return {};
+    if(qint64(rectangle.width())*rectangle.height()>16LL*1024*1024)throw std::runtime_error("Selection workspace exceeds its tile budget");
+    if(localToDocument.m11()==1&&localToDocument.m22()==1&&localToDocument.m12()==0&&localToDocument.m21()==0&&localToDocument.dx()==std::floor(localToDocument.dx())&&localToDocument.dy()==std::floor(localToDocument.dy()))return region(rectangle.translated(int(localToDocument.dx()),int(localToDocument.dy())));
+    bool valid=false;const auto inverse=localToDocument.inverted(&valid);if(!valid)throw std::runtime_error("Selection transform is not invertible");
+    QImage output(rectangle.size(),QImage::Format_RGBA8888);output.fill(Qt::transparent);
+    if(pixels_.isNull()){QPainter painter(&output);painter.translate(-rectangle.x(),-rectangle.y());painter.setTransform(inverse,true);painter.setRenderHint(QPainter::Antialiasing);painter.fillPath(vector_,Qt::white);return output;}
+    // Sample alpha on the document's pixel-center grid, never on a cropped
+    // tile's painter grid. Sixteen source pages bound the additional workspace.
+    QCache<int,QImage> tiles(16);const int columns=(pixels_.width()+511)/512;int lastKey=-1;const QImage *last=nullptr;
+    const auto alpha=[&](int x,int y){if(x<0||y<0||x>=pixels_.width()||y>=pixels_.height())return 0;const int tx=x/512,ty=y/512,key=ty*columns+tx;if(key!=lastKey){last=tiles.object(key);if(!last){auto *tile=new QImage(pixels_.region(QRect(tx*512,ty*512,512,512).intersected(QRect({},pixels_.size()))));tiles.insert(key,tile);last=tile;}lastKey=key;}return int(last->constScanLine(y%512)[(x%512)*4+3]);};
+    for(int y=0;y<output.height();++y){auto *row=output.scanLine(y);for(int x=0;x<output.width();++x){const auto sample=localToDocument.map(QPointF(rectangle.x()+x+.5,rectangle.y()+y+.5))-QPointF(bounds_.topLeft())-QPointF(.5,.5);if(!std::isfinite(sample.x())||!std::isfinite(sample.y())||sample.x()<=-1||sample.y()<=-1||sample.x()>=pixels_.width()||sample.y()>=pixels_.height())continue;
+        const int left=int(std::floor(sample.x())),top=int(std::floor(sample.y()));const double fx=sample.x()-left,fy=sample.y()-top;const double upper=alpha(left,top)*(1-fx)+alpha(left+1,top)*fx,lower=alpha(left,top+1)*(1-fx)+alpha(left+1,top+1)*fx;const int value=qRound(upper*(1-fy)+lower*fy);row[x*4]=row[x*4+1]=row[x*4+2]=value?255:0;row[x*4+3]=uchar(value);
+    }}return output;
 }
 QPainterPath Selection::path(QRect documentRect)const{
     if(pixels_.isNull())return vector_;if(documentRect.isEmpty())documentRect=bounds_;documentRect=documentRect.intersected(bounds_);QPainterPath result;if(documentRect.isEmpty())return result;
