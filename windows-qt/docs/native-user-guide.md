@@ -32,7 +32,17 @@ MCP默认关闭。需要时按compositor-mcp-ai-guide.md显式运行包内compan
 
 ## 日志与开发入口
 
-保留报错原文、项目副本、操作步骤和当前版本。开发构建与验证入口在README.md及scripts目录；所有容量/崩溃测试只对自造文件和独立profile运行。不要对真实项目或恢复资料运行清理脚本。
+从 0.18.4 开始，运行日志与崩溃诊断自动保存在本机。选择“帮助 → 打开诊断文件夹…”，按日期找到对应的 session 文件夹。默认位置是 `%LOCALAPPDATA%/Compositor/CompositorNative/Diagnostics`；使用 `--profile` 时位于指定配置目录的 Diagnostics 中。`--diagnostics` 输出的 diagnosticsDirectory 指向本次记录。
+
+- `run.jsonl`：启动环境、正常退出、主要文件菜单命令、Qt 警告，以及 UI / 后台任务 / 自动恢复错误。每行一条 JSON，包含时间和线程；不统计操作耗时，不逐笔记录鼠标/压感输入，也不主动保存作品图像、文件内容或完整命令行。第三方错误原文可能包含文件路径。
+- `crash.txt`：Windows 未处理异常的版本、异常代码、地址和线程，以及转储是否成功。`crash.dmp` 是用于定位调用栈和模块的小型转储；也处理 std::terminate 和 Qt 致命错误。分析时需配套同一构建的 EXE 和 PDB，PDB 只在开发端留存。
+- 下次启动检查未完成的 session：有崩溃报告时标记 crashed，否则仅标记 unfinished，不把强制结束或断电误判为已捕获的崩溃。正常退出删除 running 标记。原 Recovery 作品恢复机制保持独立。
+
+每次运行的文本日志最多 3 个文件，每个 2 MiB；启动时保留最近 20 次已结束/当前运行的记录，其他仍运行的实例不会被清理。崩溃转储大小取决于线程和模块，不使用完整内存转储。诊断不联网、不自动上传；转储中的栈或模块信息仍可能包含路径或内存片段，分享前请自行检查。
+
+崩溃转储尽力生成，强制结束、系统断电、进程严重损坏等情况可能没有转储；进程内独立诊断线程最多等待 8 秒，不保证捕获所有系统终止方式。日志目录不可写时不阻止编辑，帮助菜单会提示检查权限/磁盘空间。提交问题时附对应 session、复现步骤和版本即可，无需先发送作品。
+
+开发构建与验证入口在 README.md 及 scripts 目录；所有崩溃测试只对自造文件和独立 profile 运行，不要对真实项目或恢复资料运行清理脚本。Windows 转储线程设计参考 [Microsoft MiniDumpWriteDump 文档](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/nf-minidumpapiset-minidumpwritedump)。
 
 ## 颜色与吸管
 

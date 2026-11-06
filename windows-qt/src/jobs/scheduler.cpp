@@ -1,4 +1,5 @@
 #include "scheduler.h"
+#include "platform/runtime-diagnostics.h"
 #include <QThread>
 #include <QtConcurrent>
 #include <algorithm>
@@ -15,10 +16,11 @@ quint64 Scheduler::submit(const QString &owner,const QString &label,qint64 reser
 void Scheduler::cancel(quint64 id){for(auto &job:queue_)if(job->id==id)job->cancel->store(true);if(active_.contains(id))active_[id].job->cancel->store(true);pump();}
 void Scheduler::cancelOwner(const QString &owner){for(auto &job:queue_)if(job->owner==owner)job->cancel->store(true);for(auto &[id,active]:active_){Q_UNUSED(id);if(active.job->owner==owner)active.job->cancel->store(true);}pump();}
 void Scheduler::deliver(const std::shared_ptr<Job> &job,const Result &result){
+    if(!result.error.isEmpty())RuntimeDiagnostics::record(result.cancelled?"info":"error",result.cancelled?"task.cancelled":"task.failed",result.error,{{QStringLiteral("operation"),job->label},{QStringLiteral("job"),double(job->id)}});
     // Finished watchers are deleted on a later event turn. Release captured
     // snapshots and candidate pages before reporting this task as idle.
     auto completion=std::move(job->completion);job->work={};
-    try{if(completion)completion(result);}catch(const std::exception &error){if(completionError)completionError(QString::fromUtf8(error.what()));}catch(...){if(completionError)completionError(QStringLiteral("Task completion failed"));}
+    try{if(completion)completion(result);}catch(const std::exception &error){RuntimeDiagnostics::record("error","task.completion_failed",QString::fromUtf8(error.what()),{{QStringLiteral("operation"),job->label}});if(completionError)completionError(QString::fromUtf8(error.what()));}catch(...){RuntimeDiagnostics::record("error","task.completion_failed",QStringLiteral("Unknown completion failure"),{{QStringLiteral("operation"),job->label}});if(completionError)completionError(QStringLiteral("Task completion failed"));}
 }
 void Scheduler::pump(){
     if(closing_)return;

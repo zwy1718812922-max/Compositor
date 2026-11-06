@@ -6,6 +6,7 @@
 #include "interop/psd-store.h"
 #include "render/compositor.h"
 #include "platform/translations.h"
+#include "platform/runtime-diagnostics.h"
 #include "interop/image-export.h"
 #include <QApplication>
 #include <QCommandLineParser>
@@ -36,9 +37,13 @@ int main(int argc, char *argv[]) {
     parser.addOption({QStringLiteral("benchmark-plan"),QStringLiteral("运行隔离的本地 UI 测量计划"),QStringLiteral("json")});
     parser.addPositionalArgument(QStringLiteral("files"),QStringLiteral("要打开的项目或图片"),QStringLiteral("[files...]"));
     parser.process(application);
+    std::unique_ptr<compositor::RuntimeDiagnostics> diagnostics;
     try {
         if(parser.isSet(QStringLiteral("benchmark-plan")))return compositor::runUiBenchmark(application,parser.value(QStringLiteral("benchmark-plan")));
-        if(parser.isSet(QStringLiteral("diagnostics"))){const auto result=QJsonDocument(QJsonObject{{QStringLiteral("name"),application.applicationDisplayName()},{QStringLiteral("version"),application.applicationVersion()},{QStringLiteral("qt"),QString::fromLatin1(qVersion())},{QStringLiteral("platform"),QGuiApplication::platformName()},{QStringLiteral("architecture"),QSysInfo::currentCpuArchitecture()},{QStringLiteral("chineseQtTranslations"),bool(translator)},{QStringLiteral("defaultProfile"),QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)}}).toJson(QJsonDocument::Compact);std::printf("%s\n",result.constData());return 0;}
+        const auto profileDirectory=parser.isSet(QStringLiteral("profile"))?parser.value(QStringLiteral("profile")):QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        diagnostics=std::make_unique<compositor::RuntimeDiagnostics>(profileDirectory);
+        if(!diagnostics->available())std::fputs("Runtime diagnostics could not be initialized\n",stderr);
+        if(parser.isSet(QStringLiteral("diagnostics"))){const auto result=QJsonDocument(QJsonObject{{QStringLiteral("name"),application.applicationDisplayName()},{QStringLiteral("version"),application.applicationVersion()},{QStringLiteral("qt"),QString::fromLatin1(qVersion())},{QStringLiteral("platform"),QGuiApplication::platformName()},{QStringLiteral("architecture"),QSysInfo::currentCpuArchitecture()},{QStringLiteral("chineseQtTranslations"),bool(translator)},{QStringLiteral("diagnosticsDirectory"),diagnostics->available()?diagnostics->directory():QString()},{QStringLiteral("defaultProfile"),QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)}}).toJson(QJsonDocument::Compact);std::printf("%s\n",result.constData());return 0;}
         if (parser.isSet(QStringLiteral("import-psd"))) {
             QByteArray profile;if(parser.isSet(QStringLiteral("cmyk-profile"))){QFile file(parser.value(QStringLiteral("cmyk-profile")));if(!file.open(QIODevice::ReadOnly))throw std::runtime_error("Cannot read source CMYK profile");profile=file.readAll();}
             const auto result=compositor::PsdStore::load(parser.value(QStringLiteral("import-psd")),std::make_shared<compositor::PagePool>(),profile);
@@ -54,7 +59,7 @@ int main(int argc, char *argv[]) {
             else{QSaveFile file(output);if(!file.open(QIODevice::WriteOnly))throw std::runtime_error("Cannot open rendered image output");compositor::writeRenderedImage(file,snapshot,QStringLiteral("png"),92,!parser.isSet(QStringLiteral("no-proof")));if(!file.commit())throw std::runtime_error("Cannot commit rendered image output");}
             return 0;
         }
-        const auto profile=parser.isSet(QStringLiteral("profile"))?parser.value(QStringLiteral("profile")):QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-        compositor::MainWindow window(nullptr,profile); window.show();const auto files=parser.positionalArguments();if(!files.isEmpty())QTimer::singleShot(0,&window,[&window,files]{for(const auto &path:files)window.run([&]{window.openPath(path);});}); return application.exec();
-    } catch (const std::exception &error) { std::fprintf(stderr,"%s\n",error.what()); return 1; }
+        compositor::RuntimeDiagnostics::record("info","ui.start",QGuiApplication::platformName());
+        compositor::MainWindow window(nullptr,profileDirectory); window.show();const auto files=parser.positionalArguments();if(!files.isEmpty())QTimer::singleShot(0,&window,[&window,files]{for(const auto &path:files)window.run([&]{window.openPath(path);});}); return application.exec();
+    } catch (const std::exception &error) { compositor::RuntimeDiagnostics::record("error","application.failed",QString::fromUtf8(error.what()));std::fprintf(stderr,"%s\n",error.what()); return 1; }
 }

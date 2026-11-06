@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.18.3 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.18.4 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -47,6 +47,7 @@ add_library(compositor_core
     src/jobs/scheduler.cpp
     src/platform/ai-process.cpp
     src/platform/ai-installation.cpp
+    src/platform/runtime-diagnostics.cpp
     src/automation/service.cpp
     src/automation/pipe.cpp
     src/render/compositor.cpp
@@ -145,8 +146,21 @@ target_include_directories(compositor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gener
 if(WIN32)
     target_sources(compositor PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/version.rc")
 endif()
+if(MSVC)
+    # Keep matching symbols locally for crash analysis, including Release builds.
+    target_compile_options(compositor_core PRIVATE /Zi)
+    target_compile_options(compositor_ui PRIVATE /Zi)
+    target_compile_options(compositor PRIVATE /Zi)
+    target_link_options(compositor PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF)
+endif()
 set_target_properties(compositor PROPERTIES OUTPUT_NAME "PrismPhotoStudio")
 enable_testing()
+qt_add_executable(diagnostics_tests tests/diagnostics-tests.cpp)
+target_link_libraries(diagnostics_tests PRIVATE compositor_core Qt6::Test)
+add_test(NAME diagnostics COMMAND diagnostics_tests)
+qt_add_executable(diagnostics_gui_tests tests/diagnostics-gui-tests.cpp)
+target_link_libraries(diagnostics_gui_tests PRIVATE compositor_ui Qt6::Test)
+add_test(NAME diagnostics_gui COMMAND diagnostics_gui_tests -platform offscreen)
 qt_add_executable(core_tests tests/core-tests.cpp)
 target_link_libraries(core_tests PRIVATE compositor_core Qt6::Test)
 target_compile_definitions(core_tests PRIVATE COMPOSITOR_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
