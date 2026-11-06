@@ -72,8 +72,27 @@ static QRect presentationDamage(const Snapshot &before,const Snapshot &after){
     if(!dirty.isEmpty())for(const auto *scene:{&before,&after})for(const auto &layer:scene->layers)if(layerIsRendered(*scene,layer)&&(layer.type()==s("adjustment")||layer.type()==s("fill")||layer.properties.value(s("clipping")).toBool()))return full;
     return dirty.intersected(full);
 }
+// A transparent, ordinary source-over layer outside this tile cannot affect
+// its pixels. Keep clipping bases, adjustments and artboards conservative.
+static std::vector<QRect> presentationBounds(const Snapshot &snapshot){std::vector<QRect> bounds;bounds.reserve(snapshot.layers.size());for(const auto &layer:snapshot.layers){checkRenderCancellation();bounds.push_back(surfaceBounds(snapshot,layer));}return bounds;}
+static Snapshot presentationTile(const Snapshot &snapshot,const std::vector<QRect> &bounds,QRect region){
+    auto tile=snapshot;tile.layers.clear();QHash<QString,QString> bases;QSet<QString> protectedBases;
+    for(const auto &layer:snapshot.layers){const auto parent=layer.properties.value(s("parentId")).toString();if(layer.properties.value(s("clipping")).toBool())protectedBases.insert(bases.value(parent));else bases[parent]=layer.id();}
+    for(size_t i=0;i<snapshot.layers.size();++i){const auto &layer=snapshot.layers[i];const auto blend=layer.properties.value(s("blend")).toString(s("source-over"));const bool clipped=layer.properties.value(s("clipping")).toBool()||protectedBases.contains(layer.id());
+        if(layer.type()!=s("group")&&layer.type()!=s("adjustment")&&layer.type()!=s("fill")&&!clipped&&blend==s("source-over")&&!bounds[i].intersects(region))continue;tile.layers.push_back(layer);
+    }
+    bool changed;do{changed=false;QSet<QString> parents;for(const auto &layer:tile.layers)parents.insert(layer.properties.value(s("parentId")).toString());
+        std::erase_if(tile.layers,[&](const Layer &layer){const auto blend=layer.properties.value(s("blend")).toString(s("source-over"));const bool remove=layer.type()==s("group")&&!protectedBases.contains(layer.id())&&!parents.contains(layer.id())&&!layer.properties.contains(s("artboard"))&&!layer.properties.value(s("clipping")).toBool()&&!hasEffects(layer)&&(blend==s("source-over")||blend==s("pass-through"));changed|=remove;return remove;});
+    }while(changed);return tile;
+}
 TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled,SourcePresentationStats *stats,const Snapshot *previous,const TiledImage *previousPixels){
     const QScopedValueRollback<bool> cacheScope(presentationCacheActive,true);const RenderCancellationScope scope(cancelled);checkRenderCancellation();SourcePresentationStats measured;
+    // An unchanged, full-canvas raster already is the exact composited source.
+    // Share its immutable pages instead of duplicating a 16K image for display.
+    if(snapshot.layers.size()==1&&!snapshot.colorProfile&&snapshot.properties.value(s("colorMode")).toString(s("RGB"))==s("RGB")){
+        const auto &layer=snapshot.layers.front();const auto p=layer.properties;
+        if(layer.type()==s("raster")&&layer.pixels.size()==snapshot.size()&&layer.mask.isNull()&&layerIsRendered(snapshot,layer)&&layerTransform(p).isIdentity()&&p.value(s("parentId")).toString().isEmpty()&&p.value(s("opacity")).toDouble(1)==1&&p.value(s("fillOpacity")).toDouble(1)==1&&p.value(s("blend")).toString(s("source-over"))==s("source-over")&&!p.value(s("clipping")).toBool()&&!hasEffects(layer)&&p.value(s("filters")).toArray().isEmpty()&&!p.contains(s("smartObject"))&&!p.contains(s("cornerRadii"))&&p.value(s("cornerRadius")).toDouble()==0){measured.reused=true;if(stats)*stats=measured;return layer.pixels;}
+    }
     if(previous&&previousPixels&&!previousPixels->isNull()&&previousPixels->size()==snapshot.size()){
         auto dirty=presentationDamage(*previous,snapshot);const QRect full({},snapshot.size());
         if(dirty!=full){QElapsedTimer elapsed;elapsed.start();auto output=*previousPixels;
@@ -90,7 +109,7 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
     // Prepare each native surface once, then reuse it for the sharp source and
     // subsequent gestures. Complex or oversized documents keep the paged path.
     const auto warm=[&]{QElapsedTimer timer;timer.start();for(const auto &layer:snapshot.layers)if(layerIsRendered(snapshot,layer)){checkRenderCancellation();(void)nativeLayerSurface(layer,1);}measured.warmMs=timer.nsecsElapsed()/1e6;};
-    TiledImage output;QElapsedTimer timer;if(reusable){warm();timer.start();output=TiledImage(snapshot.size().width(),snapshot.size().height(),pool);const int halo=maskHalo(snapshot);for(int y=0;y<snapshot.size().height();y+=512)for(int x=0;x<snapshot.size().width();x+=512){checkRenderCancellation();const QRect part(x,y,std::min(512,snapshot.size().width()-x),std::min(512,snapshot.size().height()-y));const auto region=part.adjusted(-halo,-halo,halo,halo);output.replaceRegion(part.topLeft(),render(snapshot,region,1,true,false,true).copy(halo,halo,part.width(),part.height()),cancelled);}measured.reused=true;measured.composeMs=timer.nsecsElapsed()/1e6;}
+    TiledImage output;QElapsedTimer timer;if(reusable){warm();timer.start();output=TiledImage(snapshot.size().width(),snapshot.size().height(),pool);const int halo=maskHalo(snapshot);const auto bounds=presentationBounds(snapshot);for(int y=0;y<snapshot.size().height();y+=512)for(int x=0;x<snapshot.size().width();x+=512){checkRenderCancellation();const QRect part(x,y,std::min(512,snapshot.size().width()-x),std::min(512,snapshot.size().height()-y));const auto region=part.adjusted(-halo,-halo,halo,halo);output.replaceRegion(part.topLeft(),render(presentationTile(snapshot,bounds,region),region,1,true,false,true).copy(halo,halo,part.width(),part.height()),cancelled);}measured.reused=true;measured.composeMs=timer.nsecsElapsed()/1e6;}
     else{timer.start();output=renderTiled(snapshot,QRect({},snapshot.size()),pool,true,cancelled);measured.composeMs=timer.nsecsElapsed()/1e6;warm();}checkRenderCancellation();if(stats)*stats=measured;return output;
 }
 TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof,const std::function<bool()> &cancelled,bool whiteBackground){
@@ -126,8 +145,8 @@ TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<
         replacement.properties[s("x")]=bounds.x();replacement.properties[s("y")]=bounds.y();
         std::erase_if(prepared.layers,[&](const Layer &layer){return layer.id()!=id&&members.contains(layer.id());});*prepared.find(id)=std::move(replacement);
     }
-    const int halo=maskHalo(prepared);TiledImage output(rectangle.width(),rectangle.height(),pool);
-    for(int y=0;y<rectangle.height();y+=512)for(int x=0;x<rectangle.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},rectangle.size()));const auto region=part.translated(rectangle.topLeft()).adjusted(-halo,-halo,halo,halo);output.replaceRegion(part.topLeft(),render(prepared,region,1,proof,whiteBackground).copy(halo,halo,part.width(),part.height()));}
+    const int halo=maskHalo(prepared);const auto bounds=presentationCacheActive?presentationBounds(prepared):std::vector<QRect>{};TiledImage output(rectangle.width(),rectangle.height(),pool);
+    for(int y=0;y<rectangle.height();y+=512)for(int x=0;x<rectangle.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},rectangle.size()));const auto region=part.translated(rectangle.topLeft()).adjusted(-halo,-halo,halo,halo);output.replaceRegion(part.topLeft(),render(presentationCacheActive?presentationTile(prepared,bounds,region):prepared,region,1,proof,whiteBackground).copy(halo,halo,part.width(),part.height()));}
     check();return output;
 }
 }

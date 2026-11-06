@@ -245,10 +245,7 @@ private:
     void translateCamera(QPointF delta);
     void cancelSharpCamera(bool applyTarget=false);
     std::shared_ptr<struct ViewportRenderCache> viewportRenderCache_;
-    QImage sharpCameraPixels_,cameraOverview_;
-    QRect cameraOverviewRectangle_;
-    std::optional<quint64> cameraOverviewVisual_;
-    bool cameraInteractive_=false;
+    QImage sharpCameraPixels_;
     QRect sharpCameraRectangle_;
     double sharpCameraScale_=0;
     std::optional<quint64> sharpCameraVisual_;

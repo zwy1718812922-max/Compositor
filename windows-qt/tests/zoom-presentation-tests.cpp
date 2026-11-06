@@ -30,11 +30,12 @@ class ZoomPresentationTests:public QObject {
             const auto previous=v->grab().toImage();const auto previousZoom=v->zoom();
             QSemaphore entered,release;const auto block=v->scheduler->submit(s("zoom-check"),s("Hold render workers"),512LL*1024*1024,[&](const auto &)->QVariant{entered.release();release.acquire();return true;},[](const auto &){});auto unblock=qScopeGuard([&]{release.release();v->scheduler->cancel(block);});QVERIFY(entered.tryAcquire(1,10000));
             QElapsedTimer timer;timer.start();v->setZoom(scale,anchor);v->repaint();const auto immediate=v->grab().toImage();const double elapsed=timer.nsecsElapsed()/1e6;
-            // Camera input reprojects cached pixels immediately; the original
-            // source-pixel checks below still apply once sharpening completes.
-            if(v->property("cameraPending").toBool()){QCOMPARE(v->zoom(),scale);QVERIFY(!immediate.isNull());if(scale!=previousZoom)QVERIFY(immediate!=previous);QVERIFY(QLineF(world,v->documentPoint(anchor)).length()<1e-6);}
+            // A camera gesture must already have correctly resolved pixels,
+            // even while unrelated workers are held. Settling cannot sharpen it.
+            QCOMPARE(v->zoom(),scale);QVERIFY(!v->property("cameraPending").toBool());QVERIFY(v->effectsReady());
+            QVERIFY(v->property("zoomSourceScale").toDouble()+.001>=std::min(1.,scale*v->devicePixelRatioF()));
             release.release();unblock.dismiss();v->scheduler->cancel(block);
-            QTRY_VERIFY_WITH_TIMEOUT(std::abs(v->zoom()-scale)<1e-8&&v->effectsReady(),10000);v->repaint();const auto actual=v->grab().toImage();QVERIFY(QLineF(world,v->documentPoint(anchor)).length()<1e-6);
+            QTRY_VERIFY_WITH_TIMEOUT(std::abs(v->zoom()-scale)<1e-8&&v->effectsReady(),10000);v->repaint();const auto actual=v->grab().toImage();QVERIFY(QLineF(world,v->documentPoint(anchor)).length()<1e-6);QCOMPARE(immediate,actual);
             const auto density=v->zoom()*v->devicePixelRatioF();QVERIFY(v->property("zoomSourceScale").toDouble()+.001>=std::min(1.,density));
             const QPointF pan=-v->documentPoint({})*v->zoom();const QRect inside=QRectF(pan,QSizeF(full.size())*v->zoom()).toAlignedRect().adjusted(5,5,-5,-5).intersected(QRect(30,30,v->width()-40,v->height()-40));QVERIFY(!inside.isEmpty());
             QImage expected(v->size()*v->devicePixelRatioF(),QImage::Format_ARGB32_Premultiplied);expected.setDevicePixelRatio(v->devicePixelRatioF());expected.fill(Qt::transparent);{QPainter p(&expected);p.setRenderHint(QPainter::SmoothPixmapTransform);p.drawImage(QRectF(pan,QSizeF(full.size())*v->zoom()),source);}
@@ -99,6 +100,11 @@ private slots:
     }
     void dragThenZoomReal(){
         const auto path=qEnvironmentVariable("COMPOSITOR_ZOOM_PSD");if(path.isEmpty())QSKIP("Set PSD");QDir().mkpath(output);QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1600,900);window.show();window.openPath(path);QTRY_VERIFY_WITH_TIMEOUT(window.canvas(),120000);dragThenZoom(window,s("drag-real"));
+    }
+    void largeSourceStaysSharpDuringEveryGesture(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();auto pool=std::make_shared<PagePool>();auto state=blankDocument({5200,5000},pool);QImage image(state.size(),QImage::Format_ARGB32_Premultiplied);
+        for(int y=0;y<image.height();++y){auto *row=reinterpret_cast<QRgb *>(image.scanLine(y));for(int x=0;x<image.width();++x)row[x]=qRgb(30+(x/3%2)*190,20+(y/5%2)*180,40+(x/17%2)*160);}
+        state.layers[0].pixels=TiledImage::fromImage(image,pool);window.addDocument(state,false);exercise(window,s("large-sharp"));
     }
     void sourcePixelsAndToolbar(){
         if(!output.isEmpty())QDir().mkpath(output);QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1600,900);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));auto pool=std::make_shared<PagePool>();auto doc=blankDocument({2400,1800},pool);QImage pixels(2400,1800,QImage::Format_RGBA8888);for(int y=0;y<pixels.height();++y)for(int x=0;x<pixels.width();++x)pixels.setPixelColor(x,y,QColor(20+(x/7%2)*160,30+(y/11%2)*150,60+(x/127%2)*100));doc.layers[0].pixels=TiledImage::fromImage(pixels,pool);window.addDocument(doc,false);QTest::qWait(180);

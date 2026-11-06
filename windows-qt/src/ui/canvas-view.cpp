@@ -267,7 +267,7 @@ struct CanvasView::FramePreview {
 // Requested camera changes are rendered off the GUI thread. Publish pixels and
 // their camera together; pointer gestures always hit the view actually shown.
 void CanvasView::cancelSharpCamera(bool applyTarget){
-    const auto pending=applyTarget?pendingMove_:std::nullopt;setProperty("cameraPending",false);pendingMove_.reset();++cameraSerial_;const auto job=cameraJob_;cameraJob_=0;if(applyTarget&&cameraTarget_){zoom_=cameraTarget_->zoom;pan_=cameraTarget_->pan;syncTextEditor();}cameraTarget_.reset();cameraInteractive_=false;if(job)cameraJobs_.cancel(job);if(pending){pendingMove_=pending;QTimer::singleShot(0,this,[this]{replayPendingMove();});}
+    const auto pending=applyTarget?pendingMove_:std::nullopt;setProperty("cameraPending",false);pendingMove_.reset();++cameraSerial_;const auto job=cameraJob_;cameraJob_=0;if(applyTarget&&cameraTarget_){zoom_=cameraTarget_->zoom;pan_=cameraTarget_->pan;syncTextEditor();}cameraTarget_.reset();if(job)cameraJobs_.cancel(job);if(pending){pendingMove_=pending;QTimer::singleShot(0,this,[this]{replayPendingMove();});}
 }
 void CanvasView::translateCamera(QPointF delta){
     const auto base=cameraTarget_.value_or(CameraTarget{zoom_,pan_});const auto next=base.pan+delta;
@@ -285,27 +285,12 @@ void CanvasView::requestSharpCamera(double zoom,QPointF pan){
 
     const auto desiredRegion=QRectF(-pan/zoom,(QPointF(width(),height())-pan)/zoom).toAlignedRect().intersected(QRect({},document_->snapshot().size()));
     if(sharpCameraVisual_&&*sharpCameraVisual_==document_->visualRevision()&&sharpCameraRectangle_.contains(desiredRegion)&&sharpCameraScale_+1e-6>=std::min(1.,zoom*devicePixelRatioF())){const auto pending=pendingMove_;cancelSharpCamera();zoom_=zoom;pan_=pan;syncTextEditor();if(viewportChanged)viewportChanged();update();if(pending){pendingMove_=pending;QTimer::singleShot(0,this,[this]{replayPendingMove();});}return;}
-    // Keep the displayed camera responsive while a sharper replacement is computed.
-    // The full-document overview also covers newly exposed pixels during a pan.
-    if(cameraOverviewVisual_&&*cameraOverviewVisual_==document_->visualRevision()&&!cameraOverview_.isNull()){
-        cameraInteractive_=true;zoom_=zoom;pan_=pan;syncTextEditor();if(viewportChanged)viewportChanged();update();
-    }
     setProperty("sourcePresentationError",QString());setProperty("cameraFailedVisual",QVariant());setProperty("cameraPending",true);cameraTarget_=CameraTarget{zoom,pan};if(cameraJob_)return;const auto target=*cameraTarget_;const auto visual=document_->visualRevision();const auto serial=++cameraSerial_;const auto snapshot=document_->snapshot();const int margin=qCeil(256./(zoom*devicePixelRatioF()));const auto rectangle=QRectF(-pan/zoom,(QPointF(width(),height())-pan)/zoom).toAlignedRect().adjusted(-margin,-margin,margin,margin).intersected(QRect({},snapshot.size()));const double requestedDensity=std::min(1.,zoom*devicePixelRatioF());const double density=std::max(requestedDensity,std::min({1.,requestedDensity*1.5,std::sqrt(8.*1024*1024/std::max(qint64(1),qint64(rectangle.width())*rectangle.height()))}));
     struct Output{QImage pixels;double ms=0;};auto result=std::make_shared<Output>();QPointer<CanvasView> owner(this);const QSize projected(std::max(1,qRound(rectangle.width()*density)),std::max(1,qRound(rectangle.height()*density)));
     try{cameraJob_=cameraJobs_.submit(document_->id(),QStringLiteral("清晰视口"),512LL*1024*1024,[snapshot,rectangle,density,projected,result,cache=viewportRenderCache_](const Scheduler::Cancellation &cancel)->QVariant{QElapsedTimer elapsed;elapsed.start();const auto reservation=renderReservation(snapshot,rectangle.size(),projected);const RenderCancellationScope scope([cancel]{return cancel->load();});if(!rectangle.isEmpty()){if(reservation<=512LL*1024*1024&&!hasLayerEffects(snapshot))result->pixels=compositor::render(snapshot,rectangle,density,true,false,true);else result->pixels=renderViewport(snapshot,rectangle,density,[cancel]{return cancel->load();},cache.get());}result->ms=elapsed.nsecsElapsed()/1e6;return true;},[owner,target,visual,serial,rectangle,density,result](const Scheduler::Result &outcome){
         if(!owner||owner->cameraSerial_!=serial)return;owner->cameraJob_=0;
         if(!outcome.error.isEmpty()){owner->setProperty("cameraPending",false);owner->setProperty("sourcePresentationError",outcome.error);owner->setProperty("cameraFailedVisual",qulonglong(visual));owner->setProperty("cameraFailedZoom",target.zoom);owner->setProperty("cameraFailedPan",target.pan);owner->cameraTarget_.reset();owner->pendingMove_.reset();owner->update();if(owner->error)owner->error(outcome.error);return;}
         if(outcome.cancelled||owner->document_->visualRevision()!=visual||(owner->dragging_&&!owner->panning_)){owner->setProperty("cameraPending",false);owner->cameraTarget_.reset();owner->pendingMove_.reset();owner->update();return;}
-        if(rectangle.contains(QRect({},owner->document_->snapshot().size()))){owner->cameraOverview_=result->pixels;owner->cameraOverviewRectangle_=rectangle;owner->cameraOverviewVisual_=visual;}
-        if(owner->cameraInteractive_&&owner->cameraTarget_){
-            const auto desired=*owner->cameraTarget_;
-            owner->sharpCameraPixels_=result->pixels;owner->sharpCameraVisual_=visual;owner->sharpCameraRectangle_=rectangle;owner->sharpCameraScale_=density;
-            owner->setProperty("sharpCameraWorkMs",result->ms);owner->setProperty("sharpCameraRevision",qulonglong(visual));owner->setProperty("zoomPresentationReady",true);
-            const auto region=owner->visibleDocumentRegion();const bool ready=rectangle.contains(region)&&density+1e-6>=std::min(1.,desired.zoom*owner->devicePixelRatioF());
-            if(ready){owner->cameraTarget_.reset();owner->cameraInteractive_=false;owner->setProperty("cameraPending",false);if(owner->pendingMove_)QTimer::singleShot(0,owner,[owner]{if(owner)owner->replayPendingMove();});}
-            else QTimer::singleShot(0,owner,[owner]{if(owner&&owner->cameraTarget_)owner->requestSharpCamera(owner->cameraTarget_->zoom,owner->cameraTarget_->pan);});
-            owner->update();return;
-        }
         const auto desired=owner->cameraTarget_;const bool reversed=desired&&(target.zoom-owner->zoom_)*(desired->zoom-owner->zoom_)<0;
         auto published=target;bool stalePan=false;if(desired&&std::min(1.,desired->zoom*owner->devicePixelRatioF())<=density+1e-6){const auto region=QRectF(-desired->pan/desired->zoom,(QPointF(owner->width(),owner->height())-desired->pan)/desired->zoom).toAlignedRect().intersected(QRect({},owner->document_->snapshot().size()));stalePan=!region.isEmpty()&&!rectangle.contains(region);if(!stalePan)published=*desired;}
         if(!reversed&&!stalePan){owner->sharpCameraPixels_=result->pixels;owner->sharpCameraVisual_=visual;owner->sharpCameraRectangle_=rectangle;owner->sharpCameraScale_=density;owner->zoom_=published.zoom;owner->pan_=published.pan;owner->syncTextEditor();owner->setProperty("sharpCameraWorkMs",result->ms);owner->setProperty("sharpCameraRevision",qulonglong(visual));owner->setProperty("zoomPresentationReady",true);owner->setProperty("previewSerial",owner->property("previewSerial").toULongLong()+1);if(owner->viewportChanged)owner->viewportChanged();}
@@ -314,16 +299,13 @@ void CanvasView::requestSharpCamera(double zoom,QPointF pan){
     });}catch(const std::exception &error){cameraJob_=0;cameraTarget_.reset();pendingMove_.reset();setProperty("cameraPending",false);setProperty("sourcePresentationError",QString::fromUtf8(error.what()));setProperty("cameraFailedVisual",qulonglong(visual));setProperty("cameraFailedZoom",zoom);setProperty("cameraFailedPan",pan);}
 }
 void CanvasView::paintSharpCamera(QPainter &painter){
+    if(property("sourcePresentationPending").toBool()){if(zoomPresentation_)paintZoomPresentation(painter);return;}
     const auto rectangle=visibleDocumentRegion();const auto density=std::min(1.,zoom_*painter.device()->devicePixelRatioF());const auto visual=document_->visualRevision();
     if((!sharpCameraVisual_||*sharpCameraVisual_!=visual||(!rectangle.isEmpty()&&!sharpCameraRectangle_.contains(rectangle))||sharpCameraScale_+1e-6<density)&&!cameraTarget_)requestSharpCamera(zoom_,pan_);
     const auto &frame=framePreviews_[0];
     painter.save();painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    if(cameraOverviewVisual_&&*cameraOverviewVisual_==visual&&!cameraOverview_.isNull()){
-        painter.drawImage(QRectF(pan_+QPointF(cameraOverviewRectangle_.topLeft())*zoom_,QSizeF(cameraOverviewRectangle_.size())*zoom_),cameraOverview_);
-        setProperty("displayedContentVisual",qulonglong(visual));
-    }
     if(frame&&!frame->pixels.isNull()&&frame->rectangle.contains(rectangle)&&frame->scale+.000001>=density&&frame->visual&&(!sharpCameraVisual_||*frame->visual>*sharpCameraVisual_)){setProperty("displayedContentVisual",qulonglong(frame->visual.value_or(0)));painter.drawImage(QRectF(pan_+QPointF(frame->rectangle.topLeft())*zoom_,QSizeF(frame->rectangle.size())*zoom_),frame->pixels);}
-    else if(!sharpCameraPixels_.isNull()&&sharpCameraVisual_&&*sharpCameraVisual_==visual){setProperty("displayedContentVisual",qulonglong(sharpCameraVisual_.value_or(0)));painter.drawImage(QRectF(pan_+QPointF(sharpCameraRectangle_.topLeft())*zoom_,QSizeF(sharpCameraRectangle_.size())*zoom_),sharpCameraPixels_);}
+    else if(!sharpCameraPixels_.isNull()&&sharpCameraRectangle_.contains(rectangle)&&sharpCameraScale_+.000001>=density){setProperty("displayedContentVisual",qulonglong(sharpCameraVisual_.value_or(0)));painter.drawImage(QRectF(pan_+QPointF(sharpCameraRectangle_.topLeft())*zoom_,QSizeF(sharpCameraRectangle_.size())*zoom_),sharpCameraPixels_);}
     else if(zoomPresentation_)paintZoomPresentation(painter);
     painter.restore();setProperty("zoomSourceScale",density);
 }
@@ -348,10 +330,9 @@ QRect CanvasView::requiredEffectsRegion(QRect rectangle,double scale)const{
     const QRect canvas({},document_->snapshot().size());if(rectangle.isNull())rectangle=QRectF(documentPoint({}),documentPoint({double(width()),double(height())})).toAlignedRect();rectangle=rectangle.intersected(canvas);if(rectangle.isEmpty())return {};const int halo=int(std::min(16384.,std::ceil(1/std::max(.000001,scale>0?scale:zoom_))+3));return rectangle.adjusted(-halo,-halo,halo,halo).intersected(canvas);
 }
 bool CanvasView::effectsRegionReady(QRect rectangle,double scale)const{if(!managedPreviewNeeded())return true;const auto required=requiredEffectsRegion(rectangle,scale);return required.isEmpty()||(effectsVisual_&&*effectsVisual_==document_->visualRevision()&&effectsRegion_.contains(required));}
-bool CanvasView::effectsReady()const{if(cameraTarget_||pendingMove_)return false;if(sharpCameraVisual_&&*sharpCameraVisual_==document_->visualRevision()&&!sharpCameraPixels_.isNull()&&(visibleDocumentRegion().isEmpty()||sharpCameraRectangle_.contains(visibleDocumentRegion()))&&sharpCameraScale_+1e-6>=std::min(1.,zoom_*devicePixelRatioF()))return true;if(qint64(document_->snapshot().size().width())*document_->snapshot().size().height()>24LL*1024*1024)return sharpCameraVisual_&&*sharpCameraVisual_==document_->visualRevision()&&(visibleDocumentRegion().isEmpty()||sharpCameraRectangle_.contains(visibleDocumentRegion()))&&sharpCameraScale_+1e-6>=std::min(1.,zoom_*devicePixelRatioF());if(effectsVisual_&&*effectsVisual_==document_->visualRevision()&&zoomPresentation_)return true;if(interacting()&&managedPreviewNeeded())return framePreviewReady(0,visibleDocumentRegion(),zoom_);if(managedPreviewNeeded()&&!hasLayerEffects(document_->snapshot()))return framePreviewReady(0,visibleDocumentRegion(),zoom_);return effectsRegionReady({})&&(!scheduler||!hasLayerEffects(document_->snapshot())||framePreviewReady(0,visibleDocumentRegion(),zoom_));}
+bool CanvasView::effectsReady()const{if(cameraTarget_||pendingMove_)return false;if(sharpCameraVisual_&&*sharpCameraVisual_==document_->visualRevision()&&!sharpCameraPixels_.isNull()&&(visibleDocumentRegion().isEmpty()||sharpCameraRectangle_.contains(visibleDocumentRegion()))&&sharpCameraScale_+1e-6>=std::min(1.,zoom_*devicePixelRatioF()))return true;if(effectsVisual_&&*effectsVisual_==document_->visualRevision()&&zoomPresentation_)return true;if(interacting()&&managedPreviewNeeded())return framePreviewReady(0,visibleDocumentRegion(),zoom_);if(managedPreviewNeeded()&&!hasLayerEffects(document_->snapshot()))return framePreviewReady(0,visibleDocumentRegion(),zoom_);return effectsRegionReady({})&&(!scheduler||!hasLayerEffects(document_->snapshot())||framePreviewReady(0,visibleDocumentRegion(),zoom_));}
 void CanvasView::requestEffects(QRect rectangle,double scale){
     if(property("initializingPreview").toBool())return;
-    if(scheduler&&(qint64(document_->snapshot().size().width())*document_->snapshot().size().height()>24LL*1024*1024||(managedPreviewNeeded()&&tool!=s("brush")&&tool!=s("eraser")&&!zoomPresentation_))){cancelEffects();if(dragging_||document_->inTransaction()){if(!moveSceneValid())requestFramePreview(0,visibleDocumentRegion(),zoom_);}else if(!effectsReady()&&!cameraTarget_&&!pendingMove_)requestSharpCamera(zoom_,pan_);return;}
     const bool sourcePresentation=scheduler&&managedPreviewNeeded();
     // Brush edits keep the same native source and mip sampling as the resting
     // canvas. Switching to a viewport-sized render shifts untouched details.
@@ -607,7 +588,7 @@ void CanvasView::mousePressEvent(QMouseEvent *event) {
     if(!brushTabletDispatch_&&(tool==s("brush")||tool==s("eraser")||retouchTool())){if(brushPenDown_||event->source()!=Qt::MouseEventNotSynthesized){event->accept();return;}brushInputPen_=false;brushPressure_=1;brushTilt_={};}
     brushHover_=event->position();brushHoverVisible_=true;
     if(event->button()==Qt::MiddleButton||(event->button()==Qt::LeftButton&&(tool==s("hand")||spacePanning_))){pendingMove_.reset();cancelMoveScene();setFocus();panning_=true;last_=event->position();setCursor(Qt::ClosedHandCursor);return;}
-    if(tool==s("move")&&event->button()==Qt::LeftButton&&cameraTarget_&&!cameraInteractive_&&!dragging_){pendingMove_=PendingMove{event->position(),event->position(),event->modifiers(),false};return;}
+    if(tool==s("move")&&event->button()==Qt::LeftButton&&cameraTarget_&&!dragging_){pendingMove_=PendingMove{event->position(),event->position(),event->modifiers(),false};return;}
     cancelMoveScene();cancelSharpCamera();
     setFocus(); const auto point = documentPoint(event->position()); start_ = last_ = point;
     if(event->button()==Qt::RightButton&&curveDraft_){try{finishCurve();}catch(const std::exception &e){if(error)error(QString::fromUtf8(e.what()));}return;}
@@ -754,7 +735,7 @@ void CanvasView::wheelEvent(QWheelEvent *event) {
 }
 void CanvasView::setZoom(double scale,QPointF anchor){
     sourceSettleTimer_.start();interactionSettleTimer_.start();const auto base=cameraTarget_.value_or(CameraTarget{zoom_,pan_});const auto point=(anchor-base.pan)/base.zoom;scale=std::clamp(scale,.01,32.);const auto pan=anchor-point*scale;
-    if(qint64(document_->snapshot().size().width())*document_->snapshot().size().height()>24LL*1024*1024||(scheduler&&managedPreviewNeeded()&&!zoomPresentation_)||(zoomPresentation_&&(!effectsVisual_||*effectsVisual_!=document_->visualRevision()))){requestSharpCamera(scale,pan);update();return;}
+    if((scheduler&&managedPreviewNeeded()&&!zoomPresentation_)||(zoomPresentation_&&(!effectsVisual_||*effectsVisual_!=document_->visualRevision()))){requestSharpCamera(scale,pan);update();return;}
     cancelSharpCamera();zoom_=scale;pan_=pan;syncTextEditor();refreshPreview();if(viewportChanged)viewportChanged();
 }
 

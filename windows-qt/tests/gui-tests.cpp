@@ -185,7 +185,7 @@ private slots:
         EditorTestWindow window(nullptr,directory.filePath(QStringLiteral("profile")));window.resize(1280,800);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));const auto original=window.canvas()->document();
         window.openPath(path);QPointer<QDialog> cancelled=window.findChild<QDialog *>(QStringLiteral("file-open-progress"));QVERIFY(cancelled);cancelled->reject();QTRY_VERIFY(window.canvas()->scheduler->pending()==0);QCOMPARE(window.canvas()->document(),original);
         window.openPath(path);QTRY_VERIFY_WITH_TIMEOUT(window.canvas()->document()!=original,10000);QPointer<CanvasView> first(window.canvas());
-        window.openPath(path);QTRY_VERIFY_WITH_TIMEOUT(first->property("firstFrameVisual").isValid(),10000);QVERIFY(first->property("sharpCameraRevision").isValid());QVERIFY(!first->property("sourcePresentationPending").toBool());
+        window.openPath(path);QTRY_VERIFY_WITH_TIMEOUT(first->property("firstFrameVisual").isValid(),10000);QCOMPARE(first->property("zoomPresentationRevision").toULongLong(),first->document()->visualRevision());QVERIFY(!first->property("sourcePresentationPending").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(window.canvas()!=first,10000);QTRY_VERIFY_WITH_TIMEOUT(window.canvas()->property("firstFrameVisual").isValid(),10000);
         QTRY_VERIFY(([&]{for(auto *dialog:window.findChildren<QDialog *>())if(dialog->objectName()==QStringLiteral("file-open-progress")&&dialog->isVisible())return false;return true;})());
     }
