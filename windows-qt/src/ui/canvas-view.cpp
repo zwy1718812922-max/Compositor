@@ -8,6 +8,7 @@
 #include "render/text-layout.h"
 #include "render/effects.h"
 #include "render/gpu-compositor.h"
+#include "raster/pixel-read-scope.h"
 #include "domain/layer-commands.h"
 #include "domain/guides.h"
 #include "domain/artboards.h"
@@ -204,7 +205,7 @@ struct CanvasView::ZoomPresentation {
             if(damage.isEmpty())return previous;
             result->levels.push_back(previous->levels.front());QPainter patch(&result->levels.front());patch.setCompositionMode(QPainter::CompositionMode_Source);patch.drawImage(damage.topLeft(),pixels.region(damage).convertToFormat(QImage::Format_ARGB32_Premultiplied));
         }else if(result->baseScale==1)result->levels.push_back(pixels.region(QRect({},size)).convertToFormat(QImage::Format_ARGB32_Premultiplied));
-        else{Snapshot flat;flat.properties=blankDocument(size,std::make_shared<PagePool>()).properties;flat.layers={Layer{baseLayer(s("raster"),s("Display")),pixels,{}}};result->levels.push_back(compositor::render(flat,QRect({},size),result->baseScale,false));}
+        else{const PixelReadScope readScope(true);Snapshot flat;flat.properties=blankDocument(size,std::make_shared<PagePool>()).properties;flat.layers={Layer{baseLayer(s("raster"),s("Display")),pixels,{}}};result->levels.push_back(compositor::render(flat,QRect({},size),result->baseScale,false));}
         while(std::max(result->levels.back().width(),result->levels.back().height())>512){if(cancelled&&cancelled())throw std::runtime_error("Preview cancelled");const auto &level=result->levels.back();result->levels.push_back(level.scaled(std::max(1,level.width()/2),std::max(1,level.height()/2),Qt::IgnoreAspectRatio,Qt::SmoothTransformation));}
         return result;
     }
