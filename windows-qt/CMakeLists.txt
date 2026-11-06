@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.18.4 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.18.5 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -250,3 +250,7 @@ target_link_libraries(brush_tests PRIVATE compositor_ui Qt6::Test)
 
 qt_add_executable(adjustment_panel_tests tests/adjustment-panel-tests.cpp)
 target_link_libraries(adjustment_panel_tests PRIVATE compositor_ui Qt6::Test)
+
+qt_add_executable(text_color_interaction_tests tests/text-color-interaction-tests.cpp)
+target_link_libraries(text_color_interaction_tests PRIVATE compositor_ui Qt6::Test)
+add_test(NAME text_color_interaction COMMAND text_color_interaction_tests -platform offscreen)

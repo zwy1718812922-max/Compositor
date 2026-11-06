@@ -15,6 +15,7 @@
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QToolBar>
@@ -28,11 +29,27 @@ namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
 class ToolColors final:public QWidget {
 public:
-    explicit ToolColors(QWidget *parent):QWidget(parent){setFixedSize(44,48);setToolTip(QStringLiteral("前景色 / 背景色；X 交换，D 恢复黑白"));setAccessibleName(QStringLiteral("前景色与背景色"));}
+    explicit ToolColors(QWidget *parent):QWidget(parent){
+        setFixedSize(44,48);setMouseTracking(true);setAccessibleName(QStringLiteral("前景色与背景色"));
+        for(const bool defaults:{false,true}){
+            auto *button=new QToolButton(this);button->setObjectName(defaults?s("tool-colors-default"):s("tool-colors-swap"));
+            button->setGeometry(defaults?QRect(0,32,16,16):QRect(28,0,16,16));button->setFocusPolicy(Qt::NoFocus);
+            button->setToolTip(defaults?QStringLiteral("恢复默认前景色和背景色 (D)"):QStringLiteral("交换前景色与背景色 (X)"));button->setAccessibleName(button->toolTip());
+            button->setStyleSheet(s("QToolButton{padding:0;border:0;background:transparent;}QToolButton:hover{background:#686868;}"));
+            QPixmap pixmap(32,32);pixmap.setDevicePixelRatio(2);pixmap.fill(Qt::transparent);QPainter painter(&pixmap);painter.setRenderHint(QPainter::Antialiasing);
+            if(defaults){painter.setPen(QColor(30,30,30));painter.setBrush(Qt::white);painter.drawRect(QRectF(6,6,8,8));painter.setPen(Qt::white);painter.setBrush(Qt::black);painter.drawRect(QRectF(2,2,8,8));}
+            else{painter.setPen(QPen(QColor(220,220,220),1.2));painter.drawPolyline(QPolygonF{QPointF(3,6),QPointF(3,3),QPointF(12,3),QPointF(12,10)});painter.drawPolyline(QPolygonF{QPointF(9,7),QPointF(12,10),QPointF(15,7)});painter.drawPolyline(QPolygonF{QPointF(0,6),QPointF(3,3),QPointF(6,6)});}
+            painter.end();button->setIcon(QIcon(pixmap));button->setIconSize({16,16});
+            connect(button,&QToolButton::clicked,this,[this,defaults]{if(defaults){if(reset)reset();}else if(swap)swap();});
+        }
+    }
     std::function<void(bool)> choose;
+    std::function<void()> swap,reset;
 protected:
-    void paintEvent(QPaintEvent *)override{QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setPen(QColor(25,25,25));p.setBrush(property("backgroundColor").value<QColor>());p.drawRoundedRect(QRectF(16,20,22,22),3,3);p.setBrush(property("foregroundColor").value<QColor>());p.drawRoundedRect(QRectF(5,8,24,24),3,3);}
-    void mousePressEvent(QMouseEvent *event)override{if(event->button()==Qt::LeftButton&&choose)choose(!QRect(2,7,19,19).contains(event->position().toPoint()));}
+    static QPainterPath swatch(bool background){QPainterPath path;path.addRoundedRect(background?QRectF(16,19,24,24):QRectF(4,6,24,24),2,2);return path;}
+    void paintEvent(QPaintEvent *)override{QPainter painter(this);painter.setRenderHint(QPainter::Antialiasing);painter.setPen(QColor(25,25,25));painter.setBrush(property("backgroundColor").value<QColor>());painter.drawPath(swatch(true));painter.setBrush(property("foregroundColor").value<QColor>());painter.drawPath(swatch(false));}
+    void mousePressEvent(QMouseEvent *event)override{if(event->button()!=Qt::LeftButton||!choose)return;const auto point=event->position();if(swatch(false).contains(point))choose(false);else if(swatch(true).contains(point))choose(true);}
+    void mouseMoveEvent(QMouseEvent *event)override{const auto point=event->position();setToolTip(swatch(false).contains(point)?QStringLiteral("设置前景色"):swatch(true).contains(point)?QStringLiteral("设置背景色"):QString());}
 };
 void MainWindow::restoreFamiliarWorkspace(){
     // Preserve the established menu routes and shared native actions.
@@ -53,7 +70,7 @@ void MainWindow::restoreFamiliarWorkspace(){
     auto *toolBar=findChild<QToolBar *>(s("tools"));toolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);toolBar->setIconSize({18,18});toolBar->setFixedWidth(36);for(auto *button:toolBar->findChildren<QToolButton *>()){button->setToolButtonStyle(Qt::ToolButtonIconOnly);button->setFixedSize(28,26);}
     // Put the eyedropper back beside crop/brush and text before the shape tools.
     toolBar->removeAction(existing("tool-eyedropper"));toolBar->insertAction(existing("tool-brush"),existing("tool-eyedropper"));toolBar->removeAction(existing("tool-text"));QAction *shapeButton=nullptr;for(auto *entry:toolBar->actions())if(auto *widget=toolBar->widgetForAction(entry);widget&&widget->objectName()==s("tool-group-rect")){shapeButton=entry;break;}if(shapeButton)toolBar->insertAction(shapeButton,existing("tool-text"));else toolBar->addAction(existing("tool-text"));toolBar->addSeparator();existing("actual")->setIcon(editorIcon(s("zoom")));toolBar->addAction(existing("actual"));
-    auto *colors=new ToolColors(toolBar);colors->setObjectName(s("tool-color-squares"));colors->choose=[this](bool background){if(background){if(auto *button=findChild<QPushButton *>(s("background-color")))button->click();}else if(auto *entry=findChild<QAction *>(s("foreground")))entry->trigger();};toolBar->addWidget(colors);auto *swap=action(s("swapToolColors"),QStringLiteral("交换前景色与背景色 (X)"),{},[this]{if(canvas())canvas()->setToolColors(canvas()->backgroundColor,canvas()->color);});swap->setIcon(editorIcon(s("arrow-back-up")));toolBar->addAction(swap);
+    auto *colors=new ToolColors(toolBar);colors->setObjectName(s("tool-color-squares"));colors->choose=[this](bool background){if(background){if(auto *button=findChild<QPushButton *>(s("background-color")))button->click();}else if(auto *entry=findChild<QAction *>(s("foreground")))entry->trigger();};toolBar->addWidget(colors);auto *swap=action(s("swapToolColors"),QStringLiteral("交换前景色与背景色 (X)"),{},[this]{if(canvas())canvas()->setToolColors(canvas()->backgroundColor,canvas()->color);});colors->swap=[swap]{swap->trigger();};auto *reset=action(s("resetToolColors"),QStringLiteral("恢复默认前景色与背景色 (D)"),{},[this]{if(canvas())canvas()->setToolColors(Qt::black,Qt::white);});colors->reset=[reset]{reset->trigger();};
     auto *canvasDock=findChild<QDockWidget *>(s("canvas-dock")),*swatches=findChild<QDockWidget *>(s("swatches-dock")),*properties=findChild<QDockWidget *>(s("properties-dock")),*mask=findChild<QDockWidget *>(s("mask-dock")),*brush=findChild<QDockWidget *>(s("brush-dock")),*layers=findChild<QDockWidget *>(s("layers-dock"));
     for(auto *dock:{swatches,properties,mask,brush,layers}){removeDockWidget(dock);dock->setMinimumWidth(260);dock->setMaximumWidth(460);}addDockWidget(Qt::RightDockWidgetArea,swatches);splitDockWidget(swatches,brush,Qt::Vertical);splitDockWidget(brush,layers,Qt::Vertical);addDockWidget(Qt::RightDockWidgetArea,properties);tabifyDockWidget(swatches,properties);addDockWidget(Qt::RightDockWidgetArea,mask);tabifyDockWidget(swatches,mask);setTabPosition(Qt::RightDockWidgetArea,QTabWidget::North);for(auto *dock:{swatches,properties,mask,brush,layers})dock->show();activateDock(swatches);canvasDock->setMinimumWidth(320);resizeDocks({swatches,brush,layers},{310,180,280},Qt::Vertical);resizeDocks({canvasDock,swatches},{1050,310},Qt::Horizontal);
     for(const auto &name:{s("foreground-color"),s("background-color")})if(auto *button=findChild<QPushButton *>(name))button->hide();

@@ -27,7 +27,7 @@ public:
     QString tool = QStringLiteral("move");
     QString preferredPenTool=QStringLiteral("penInterpolate");
     QString toolShortcutTarget(int key,bool cycle=false)const;
-    QColor color = QColor(QStringLiteral("#7aa2ff"));
+    QColor color = Qt::black;
     QColor backgroundColor=Qt::white;
     void setToolColors(QColor foreground,QColor background,bool remember=true);
     int sampleSize=1;
@@ -77,6 +77,7 @@ public:
     void deleteCurvePoints();
     void continueCurve(bool fromStart=false);
     QJsonObject gradientDefaults;
+    QString gradientColorSource=QStringLiteral("custom");
     double gradientOpacity=1;
     bool gradientForceNew=false;
     QJsonObject currentGradient()const;
@@ -289,6 +290,7 @@ private:
     QString strokeLayer_;
     bool strokeMask_=false;
     void paintTo(QPointF point,quint64 timestamp=0);
+    QString layerAt(QPointF point) const;
     void textAt(QPointF point,const QString &existing={},QSizeF box={});
     void notify();
 };
