@@ -144,7 +144,11 @@ QByteArray PagePool::read(const std::shared_ptr<Page> &page){
 QRect PagePool::alphaBounds(const std::shared_ptr<Page> &page){
     if(!page||page->storage!=storage_)fail(QStringLiteral("像素分页不属于当前资源存储。"));
     {QMutexLocker guard(&storage_->mutex);if(page->boundsComputed)return page->alphaBounds;}
-    const auto bytes=read(page);const int width=page->extent.width(),height=page->extent.height();QRect bounds;int left=width,top=height,right=-1,bottom=-1;for(int y=0;y<height;++y)for(int x=0;x<width;++x)if(uchar(bytes[(y*width+x)*4+3])){left=std::min(left,x);top=std::min(top,y);right=std::max(right,x);bottom=std::max(bottom,y);}if(right>=left)bounds=QRect(QPoint(left,top),QPoint(right,bottom));QMutexLocker guard(&storage_->mutex);page->alphaBounds=bounds;page->boundsComputed=true;return bounds;
+    const auto bytes=read(page);const int width=page->extent.width(),height=page->extent.height();QRect bounds;int left=width,top=height,right=-1,bottom=-1;
+    // Only the first and last nonzero alpha in each row can extend its bounds.
+    // Dense pages avoid visiting every interior pixel; alpha 1 still counts.
+    for(int y=0;y<height;++y){const auto *row=reinterpret_cast<const uchar *>(bytes.constData())+qint64(y)*width*4;int first=0;while(first<width&&!row[first*4+3])++first;if(first==width)continue;int last=width-1;while(last>first&&!row[last*4+3])--last;left=std::min(left,first);right=std::max(right,last);top=std::min(top,y);bottom=y;}
+    if(right>=left)bounds=QRect(QPoint(left,top),QPoint(right,bottom));QMutexLocker guard(&storage_->mutex);page->alphaBounds=bounds;page->boundsComputed=true;return bounds;
 }
 void PagePool::trim(){
     QMutexLocker admission(&storage_->ioMutex);std::vector<std::shared_ptr<Page>> pages;{QMutexLocker guard(&storage_->mutex);collect();for(const auto &weak:pages_)if(auto page=weak.lock())pages.push_back(std::move(page));}for(const auto &page:pages)spill(page);
@@ -200,8 +204,12 @@ void TiledImage::replaceRegion(QPoint origin, const QImage &input,const std::fun
             // Edge pages keep only real source pixels; small layers do not need
             // a 512-square allocation or compression of transparent padding.
             const QSize extent(std::min(TileSize,width_-tx*TileSize),std::min(TileSize,height_-ty*TileSize));
-            auto bytes = pages_.contains(index) ? pool_->read(pages_[index]) : QByteArray(qint64(extent.width())*extent.height()*4, '\0');
-            const auto part = clipped.intersected(QRect(tx * TileSize, ty * TileSize, TileSize, TileSize));
+            const QRect pageRectangle(QPoint(tx*TileSize,ty*TileSize),extent);
+            const auto part = clipped.intersected(pageRectangle);
+            // Every byte of a completely covered compact page is copied below.
+            // Partial updates still preserve the old bytes or transparent padding.
+            auto bytes = part==pageRectangle ? QByteArray(qint64(extent.width())*extent.height()*4,Qt::Uninitialized)
+                : pages_.contains(index) ? pool_->read(pages_[index]) : QByteArray(qint64(extent.width())*extent.height()*4, '\0');
             for (int y = part.top(); y <= part.bottom(); ++y)
                 memcpy(bytes.data() + ((y - ty * TileSize) * extent.width() + part.x() - tx * TileSize) * 4,
                        image.constScanLine(y - origin.y()) + (part.x() - origin.x()) * 4, size_t(part.width()) * 4);

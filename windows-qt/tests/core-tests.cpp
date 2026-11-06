@@ -339,6 +339,25 @@ private slots:
         for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){const int offset=(y*image.width()+x)*4,a=uchar(expected[offset+3]);const auto pixel=image.pixel(x,y);alpha=std::max(alpha,std::abs(qAlpha(pixel)-a));for(int c=0;c<3;++c){const int actual=c==0?qRed(pixel):c==1?qGreen(pixel):qBlue(pixel);color=std::max(color,std::abs(actual-qRound(uchar(expected[offset+c])*a/255.)));}}
         QVERIFY2(alpha<=reference.value(QStringLiteral("maxAlphaDifference")).toInt(),qPrintable(QStringLiteral("alpha %1").arg(alpha)));QVERIFY2(color<=reference.value(QStringLiteral("maxPremultipliedDifference")).toInt(),qPrintable(QStringLiteral("color %1").arg(color)));
     }
+    void passThroughMixMatchesIndependentPixelOracle_data(){
+        QTest::addColumn<bool>("masked");QTest::addColumn<bool>("boarded");
+        QTest::newRow("opacity")<<false<<false;QTest::newRow("opacity-mask")<<true<<false;QTest::newRow("opacity-artboard")<<false<<true;QTest::newRow("opacity-mask-artboard")<<true<<true;
+    }
+    void passThroughMixMatchesIndependentPixelOracle(){
+        QFETCH(bool,masked);QFETCH(bool,boarded);const auto s=[](const char *value){return QString::fromLatin1(value);};const QSize size(32,24);auto pool=std::make_shared<PagePool>();auto state=blankDocument(size,pool);
+        QImage background(size,QImage::Format_RGBA8888),foreground(size,QImage::Format_RGBA8888),maskPixels(size,QImage::Format_RGBA8888);
+        for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x){background.setPixelColor(x,y,(x+y)%3?QColor(37,83,129):QColor(Qt::transparent));foreground.setPixelColor(x,y,QColor(171,x*7%256,y*11%256,65+(x+y)%3*72));const int gray=(x*29+y*17)%256;maskPixels.setPixelColor(x,y,QColor(gray,gray,gray));}
+        state.layers[0].pixels=TiledImage::fromImage(background,pool);Layer group{baseLayer(s("group"),s("Pass-through oracle")),{},{}},child{baseLayer(s("raster"),s("Child")),TiledImage::fromImage(foreground,pool),{}};const double opacity=.63,density=.73,left=4.375,top=3.625,right=left+19,bottom=top+15;
+        group.properties[s("blend")]=s("pass-through");group.properties[s("opacity")]=opacity;child.properties[s("parentId")]=group.id();
+        if(boarded){group.properties[s("x")]=left;group.properties[s("y")]=top;group.properties[s("artboard")]=QJsonObject{{s("width"),19},{s("height"),15},{s("background"),s("transparent")}};}
+        if(masked){group.mask=TiledImage::fromImage(maskPixels,pool);group.properties[s("mask")]=QJsonObject{{s("x"),0},{s("y"),0},{s("scale"),1},{s("rotation"),0},{s("enabled"),true},{s("defaultColor"),255},{s("density"),density},{s("feather"),0}};}
+        state.layers.push_back(child);state.layers.push_back(group);
+        // Independent reference: paint ordinary layers, then use the original
+        // pixel/setPixel blend formula rather than either renderer cache path.
+        QImage before(size,QImage::Format_ARGB32_Premultiplied);before.fill(Qt::transparent);{QPainter painter(&before);painter.drawImage(0,0,background);}QImage ink(size,QImage::Format_ARGB32_Premultiplied);ink.fill(Qt::transparent);{QPainter painter(&ink);painter.drawImage(0,0,foreground);}QImage after=before.copy();{QPainter painter(&after);painter.drawImage(0,0,ink);}QImage expected(size,QImage::Format_ARGB32_Premultiplied);
+        for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x){const int gray=(x*29+y*17)%256;const int alpha=masked?qRound(255*(1-density)+(gray*.2126+gray*.7152+gray*.0722)*density):255;const double coverage=boarded?std::max(0.,std::min(x+1.,right)-std::max(double(x),left))*std::max(0.,std::min(y+1.,bottom)-std::max(double(y),top)):1.;const double weight=opacity*alpha/255.*coverage;const auto a=before.pixel(x,y),b=after.pixel(x,y);expected.setPixel(x,y,qRgba(qRound(qRed(a)*(1-weight)+qRed(b)*weight),qRound(qGreen(a)*(1-weight)+qGreen(b)*weight),qRound(qBlue(a)*(1-weight)+qBlue(b)*weight),qRound(qAlpha(a)*(1-weight)+qAlpha(b)*weight)));}
+        QCOMPARE(render(state,QRect({},size),1,false),expected);
+    }
     void preparedSourceSurfacesMatchNormalCache(){
         auto pool=std::make_shared<PagePool>();auto state=blankDocument({96,80},pool);QImage background(96,80,QImage::Format_RGBA8888);background.fill(QColor(49,83,127,181));state.layers[0].pixels=TiledImage::fromImage(background,pool);const auto backgroundId=state.layers[0].id();
         Layer group{baseLayer(QStringLiteral("group"),QStringLiteral("Isolated group")),{},{} };group.properties[QStringLiteral("blend")]=QStringLiteral("source-over");group.properties[QStringLiteral("opacity")]=.73;
@@ -654,6 +673,23 @@ Start-Sleep -Seconds 120
         QVERIFY(pool->stats().resident <= 2*1024*1024);QVERIFY(pool->stats().resident<qint64(pixels.allocatedTiles())*512*512*4);QCOMPARE(pool->stats().disk,qint64(0));
         for (int x : {0,512,1024,1536}) QCOMPARE(pixels.pixel(x,0),QColor(x%255,60,90,127));
         pool->trim(); QCOMPARE(pool->stats().resident,qint64(0));QVERIFY(pool->stats().disk>0); QCOMPARE(pixels.pixel(1536,0),QColor(1536%255,60,90,127));
+    }
+    void alphaBoundsRowsMatchNaiveOracle(){
+        for(const QSize size:{QSize(1,1),QSize(7,5),QSize(513,519)})for(int pattern=0;pattern<5;++pattern){
+            QImage image(size,QImage::Format_RGBA8888);image.fill(QColor(91,37,123,0));
+            for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x){int alpha=0;if(pattern==1)alpha=255;else if(pattern==2)alpha=1;else if(pattern==3&&x>0&&y>0&&x<size.width()-1&&y<size.height()-1&&(x*17+y*31)%43==0)alpha=(x+y)%255+1;else if(pattern==4&&((x==size.width()-1&&y==size.height()-1)||(x==size.width()/2&&y==0)||(x==0&&y==size.height()/2)))alpha=1;image.setPixelColor(x,y,QColor(91,37,123,alpha));}
+            QRect expected;for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x)if(image.pixelColor(x,y).alpha())expected=expected.united(QRect(x,y,1,1));
+            auto pool=std::make_shared<PagePool>(2LL*1024*1024,64LL*1024*1024);const auto pixels=TiledImage::fromImage(image,pool);if(pattern%2)pool->trim();QCOMPARE(pixels.contentBounds(),expected);QCOMPARE(pixels.region(QRect({},size)),image);pool->trim();const auto resident=pool->stats().resident;QCOMPARE(pixels.contentBounds(),expected);QCOMPARE(pool->stats().resident,resident);
+        }
+    }
+    void completeAndPartialCompactPageWritesPreserveIdentityAndAtomicity(){
+        auto pool=std::make_shared<PagePool>(2LL*1024*1024,32LL*1024*1024);const QSize size(513,519);QImage image(size,QImage::Format_RGBA8888);
+        for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x)image.setPixelColor(x,y,QColor(x%256,y%256,(x*17+y*11)%256,(x+y)%256));
+        auto pixels=TiledImage::fromImage(image,pool);const auto original=pixels;const auto identity=pixels.contentIdentity();pool->trim();pixels.replaceRegion({},image);QCOMPARE(pixels.contentIdentity(),identity);QCOMPARE(pixels.region(QRect({},size)),image);
+        QImage edge(1,7,QImage::Format_RGBA8888);edge.fill(QColor(9,37,81,173));pixels.replaceRegion({512,512},edge);for(int y=0;y<7;++y)image.setPixelColor(512,512+y,edge.pixelColor(0,y));QCOMPARE(pixels.region(QRect({},size)),image);const auto edgeIdentity=pixels.contentIdentity();pixels.replaceRegion({512,512},edge);QCOMPARE(pixels.contentIdentity(),edgeIdentity);
+        QImage patch(2,3,QImage::Format_RGBA8888);patch.fill(QColor(7,41,93,1));pixels.replaceRegion({511,510},patch);for(int y=0;y<3;++y)for(int x=0;x<2;++x)image.setPixelColor(511+x,510+y,patch.pixelColor(x,y));QCOMPARE(pixels.region(QRect({},size)),image);const auto partialIdentity=pixels.contentIdentity();pixels.replaceRegion({511,510},patch);QCOMPARE(pixels.contentIdentity(),partialIdentity);QCOMPARE(original.contentIdentity(),identity);
+        int calls=0;QImage replacement(size,QImage::Format_RGBA8888);replacement.fill(Qt::yellow);QVERIFY_THROWS_EXCEPTION(std::runtime_error,pixels.replaceRegion({},replacement,[&]{return ++calls>=3;}));QCOMPARE(pixels.contentIdentity(),partialIdentity);QCOMPARE(pixels.region(QRect({},size)),image);
+        QImage oversized(520,530,QImage::Format_RGBA8888);oversized.fill(QColor(21,43,65,87));pixels.replaceRegion({-3,-4},oversized);QCOMPARE(pixels.region(QRect({},size)),oversized.copy(3,4,size.width(),size.height()));QCOMPARE(original.contentIdentity(),identity);
     }
     void compactEdgePagesPreservePixelsBoundsAndCopies(){
         for(const auto size:{QSize(1,1),QSize(17,23),QSize(511,509),QSize(513,519),QSize(1025,1),QSize(1,1025)}){
