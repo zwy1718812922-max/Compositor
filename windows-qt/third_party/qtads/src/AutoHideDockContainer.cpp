@@ -509,6 +509,18 @@ void CAutoHideDockContainer::toggleCollapseState()
 
 
 //============================================================================
+void CAutoHideDockContainer::refreshGeometry()
+{
+    if (d->ResizeHandle->isResizing())
+    {
+        return;
+    }
+    updateSize();
+    d->updateResizeHandleSizeLimitMax();
+}
+
+
+//============================================================================
 void CAutoHideDockContainer::setSize(int Size)
 {
 	if (d->isHorizontal())

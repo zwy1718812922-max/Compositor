@@ -127,6 +127,27 @@ private slots:
         QVERIFY(window.close());QTest::qWait(50);
     }
 
+    void exclusiveFlyoutsFollowRailAndRestore(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1360,860);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));scene(window);QTest::qWait(200);
+        auto *manager=window.findChild<PanelWorkspace *>();QVERIFY(manager);auto *adjustments=manager->findDockWidget(s("adjustments-dock")),*properties=manager->findDockWidget(s("properties-dock")),*history=manager->findDockWidget(s("history-dock"));QVERIFY(adjustments&&properties&&history);const auto original=manager->layoutState();
+        manager->showPanel(s("adjustments-dock"));QTRY_VERIFY(adjustments->autoHideDockContainer()->isVisible());
+        properties->setAutoHide(true,ads::SideBarRight);manager->showPanel(s("properties-dock"));QTRY_VERIFY(properties->autoHideDockContainer()->isVisible());QVERIFY(adjustments->autoHideDockContainer()->isHidden());
+        QTest::mouseClick(adjustments->autoHideDockContainer()->autoHideTab(),Qt::LeftButton);QTRY_VERIFY(adjustments->autoHideDockContainer()->isVisible());QVERIFY(properties->autoHideDockContainer()->isHidden());
+        QVERIFY(manager->restoreLayout(original));QTRY_VERIFY(!properties->isAutoHide());manager->showPanel(s("adjustments-dock"));QTRY_VERIFY(adjustments->autoHideDockContainer()->isVisible());
+        const auto followsRail=[&]{auto *popup=adjustments->autoHideDockContainer();auto *bar=manager->autoHideSideBar(ads::SideBarRight);if(!popup||!popup->isVisible()||!bar->property("interiorRail").toBool())return false;const QRect fixedPanel(properties->dockAreaWidget()->mapTo(manager,QPoint()),properties->dockAreaWidget()->size());auto *grip=manager->findChild<QWidget *>(s("panel-column-resize"));auto *column=grip?qobject_cast<QSplitter *>(grip->property("splitter").value<QObject *>()):nullptr;return column&&bar->x()==column->handle(1)->mapTo(manager,QPoint()).x()+4&&popup->geometry().right()+1==bar->geometry().left()&&!popup->geometry().intersects(fixedPanel);};
+        QTRY_VERIFY(followsRail());QTest::mouseClick(window.canvas(),Qt::LeftButton,Qt::NoModifier,QPoint(25,25));QVERIFY(adjustments->autoHideDockContainer()->isVisible());
+        auto *columnGrip=manager->findChild<QWidget *>(s("panel-column-resize"));QVERIFY(columnGrip);auto *splitter=qobject_cast<QSplitter *>(columnGrip->property("splitter").value<QObject *>());QVERIFY(splitter);const auto sizes=splitter->sizes();const int total=sizes[0]+sizes[1];
+        adjustments->autoHideDockContainer()->setSize(360);const int preferred=adjustments->autoHideDockContainer()->width();
+        splitter->setSizes({total-520,520});QTRY_VERIFY(followsRail());splitter->setSizes({total-300,300});QTRY_VERIFY(followsRail());QCOMPARE(adjustments->autoHideDockContainer()->width(),preferred);
+        auto *bar=manager->autoHideSideBar(ads::SideBarRight);auto *railGrip=bar->findChild<QWidget *>(s("rail-resize-grip"));QVERIFY(railGrip);const int oldWidth=bar->width();const QPoint start=railGrip->mapToGlobal(railGrip->rect().center()),finish=start-QPoint(48,0);
+        QTest::mousePress(railGrip,Qt::LeftButton,Qt::NoModifier,railGrip->rect().center());QMouseEvent move(QEvent::MouseMove,railGrip->mapFromGlobal(finish),finish,Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(railGrip,&move);QTest::mouseRelease(railGrip,Qt::LeftButton,Qt::NoModifier,railGrip->mapFromGlobal(finish));QTRY_VERIFY(bar->width()>oldWidth);QTRY_VERIFY(followsRail());
+        // Repair older saved layouts that contain several expanded panels on one rail.
+        auto saved=QJsonDocument::fromJson(manager->layoutState()).object();saved[s("expandedPanels")]=QJsonArray{s("adjustments-dock"),s("history-dock")};QVERIFY(manager->restoreLayout(QJsonDocument(saved).toJson(QJsonDocument::Compact)));QTRY_VERIFY(history->autoHideDockContainer()->isVisible());QVERIFY(adjustments->autoHideDockContainer()->isHidden());
+        manager->showPanel(s("adjustments-dock"));QTRY_VERIFY(followsRail());QVERIFY(history->autoHideDockContainer()->isHidden());
+        // Changing from an interior to an outer rail must also refresh its anchor.
+        auto *canvas=manager->findDockWidget(s("canvas-dock"));QVERIFY(canvas);canvas->setFloating();QTRY_VERIFY(!manager->autoHideSideBar(ads::SideBarRight)->property("interiorRail").toBool());manager->showPanel(s("adjustments-dock"));QTRY_COMPARE(adjustments->autoHideDockContainer()->geometry().right(),manager->contentRect().right());
+        QVERIFY(manager->restoreLayout(original));QTRY_VERIFY(!canvas->isInFloatingContainer());manager->showPanel(s("adjustments-dock"));QTRY_VERIFY(followsRail());QVERIFY(properties->isVisible());capture(window,s("exclusive-flyout-final"));
+    }
     void persistentFlyoutAndColumnResize(){
         QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1360,860);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));scene(window);QTest::qWait(200);
         auto *manager=window.findChild<PanelWorkspace *>();QVERIFY(manager);auto *history=manager->findDockWidget(s("history-dock"));auto *properties=manager->findDockWidget(s("properties-dock"));auto *bar=manager->autoHideSideBar(ads::SideBarRight);

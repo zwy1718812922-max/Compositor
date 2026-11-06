@@ -173,6 +173,9 @@ public:
 	 */
 	void setSize(int Size);
 
+	/** Reflow after sidebar movement without replacing the preferred size. */
+	void refreshGeometry();
+
 	/**
 	 * Resets the width or height to the initial dock widget size dependinng on
 	 * the orientation.

@@ -8,6 +8,7 @@ class QSettings;
 class QMenu;
 class QMainWindow;
 class QSplitter;
+namespace ads { class CAutoHideDockContainer; }
 namespace compositor {
 class PanelWorkspace final : public ads::CDockManager {
     Q_OBJECT
@@ -32,6 +33,7 @@ private:
     void decorateArea(ads::CDockAreaWidget *area);
     void rememberGroup(ads::CDockAreaWidget *area);
     void positionRail();
+    void collapseOtherAutoHide(ads::CAutoHideDockContainer *automatic);
     void scheduleSave();
     void updateWorkspaceMenu();
     void restoreExpandedPanels();

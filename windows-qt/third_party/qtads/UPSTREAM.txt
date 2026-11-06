@@ -13,6 +13,12 @@ Compositor local integration changes, 2026-10-28:
 - src/DockAreaTitleBar.cpp: opt-in allowFloatingGroupDrag property permits dragging
   a sole floating group using its client title bar, as well as its system title.
 
+
+Additional local integration changes:
+- src/AutoHideDockContainer.h/.cpp: expose non-virtual refreshGeometry() so the
+  host can reflow visible flyouts after an interior sidebar moves, preserving
+  the preferred saved size and avoiding interference with active resize drags.
+
 Rebuild in the existing workspace:
 cmake --build windows-qt/build/Release --config Release --target qtadvanceddocking-qt6
 Result: windows-qt/build/Release/Release/qtadvanceddocking-qt6.dll

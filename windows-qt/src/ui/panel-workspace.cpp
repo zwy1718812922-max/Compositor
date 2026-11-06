@@ -98,9 +98,13 @@ ads::CDockWidget *PanelWorkspace::addPanel(const QString &id,const QString &titl
     connect(dock->toggleViewAction(),&QAction::triggered,this,[this,dock](bool open){if(open&&!restoring_&&!homeMode_){const auto size=panelSizes_.value(dock->objectName());QTimer::singleShot(0,dock,[this,dock,size]{restorePanelSize(dock,size);});}});
     return dock;
 }
+void PanelWorkspace::collapseOtherAutoHide(ads::CAutoHideDockContainer *automatic){
+    if(!automatic||!automatic->dockContainer())return;
+    for(auto *other:automatic->dockContainer()->autoHideWidgets())if(other!=automatic&&other->sideBarLocation()==automatic->sideBarLocation()&&!other->isHidden())other->collapseView(true);
+}
 void PanelWorkspace::showPanel(const QString &id){
     if(!hiddenLayout_.isEmpty())togglePanels();
-    if(auto *dock=findDockWidget(id)){const bool closed=dock->isClosed();const auto size=panelSizes_.value(id);dock->toggleView(true);if(closed)QTimer::singleShot(0,dock,[this,dock,size]{restorePanelSize(dock,size);});dock->setAsCurrentTab();if(auto *automatic=dock->autoHideDockContainer())automatic->collapseView(false);if(dock->isFloating()){dock->window()->show();dock->window()->raise();}scheduleSave();}
+    if(auto *dock=findDockWidget(id)){const bool closed=dock->isClosed();const auto size=panelSizes_.value(id);dock->toggleView(true);if(closed)QTimer::singleShot(0,dock,[this,dock,size]{restorePanelSize(dock,size);});dock->setAsCurrentTab();if(auto *automatic=dock->autoHideDockContainer()){collapseOtherAutoHide(automatic);automatic->collapseView(false);}if(dock->isFloating()){dock->window()->show();dock->window()->raise();}scheduleSave();}
 }
 void PanelWorkspace::resetLayout(){
     if(!hiddenLayout_.isEmpty())togglePanels();
@@ -137,7 +141,7 @@ QByteArray PanelWorkspace::layoutState()const{
 void PanelWorkspace::restoreExpandedPanels(){
     if(homeMode_||!isVisible())return;
     const auto expanded=std::exchange(expandedPanels_,{});
-    for(const auto &id:expanded)if(auto *dock=findDockWidget(id.toString());dock&&!dock->isClosed())if(auto *automatic=dock->autoHideDockContainer())automatic->collapseView(false);
+    for(const auto &id:expanded)if(auto *dock=findDockWidget(id.toString());dock&&!dock->isClosed())if(auto *automatic=dock->autoHideDockContainer()){collapseOtherAutoHide(automatic);automatic->collapseView(false);}
 }
 void PanelWorkspace::restorePanelSize(ads::CDockWidget *dock,QSize size){
     if(!size.isValid()||dock->isClosed()||dock->isAutoHide()||dock->isInFloatingContainer())return;
@@ -314,9 +318,13 @@ void PanelWorkspace::positionRail(){
     }
     if(railSplitter_&&(!interior||railSplitter_!=root)){railSplitter_->setHandleWidth(4);railSplitter_.clear();}
     if(interior){
-        grid->removeWidget(bar);railSplitter_=root;root->setHandleWidth(bar->width()+12);auto *handle=root->handle(1);const auto position=handle->mapTo(this,QPoint());bar->setGeometry(position.x()+4,root->mapTo(this,QPoint()).y(),bar->width(),root->height());bar->show();bar->raise();bar->setProperty("interiorRail",true);
+        grid->removeWidget(bar);railSplitter_=root;bar->setProperty("interiorRail",true);root->setHandleWidth(bar->width()+12);grid->activate();
+        auto *handle=root->handle(1);const auto position=handle->mapTo(this,QPoint());bar->setGeometry(position.x()+4,root->mapTo(this,QPoint()).y(),bar->width(),root->height());bar->show();bar->raise();
         columnGrip->setProperty("splitter",QVariant::fromValue<QObject *>(root));columnGrip->setGeometry(bar->geometry().right()+1,bar->y(),8,bar->height());columnGrip->show();columnGrip->raise();
-    }else if(bar&&grid){if(grid->indexOf(bar)<0)grid->addWidget(bar,1,2);bar->setProperty("interiorRail",false);columnGrip->hide();}
+    }else if(bar&&grid){bar->setProperty("interiorRail",false);if(grid->indexOf(bar)<0)grid->addWidget(bar,1,2);grid->activate();columnGrip->hide();}
+    // ADS may have processed the initiating resize before the manually placed
+    // rail moved. Reflow against its final position without changing saved sizes.
+    for(auto *container:dockContainers())for(auto *automatic:container->autoHideWidgets())if(!automatic->isHidden())automatic->refreshGeometry();
     positioning_=false;
 }
 void PanelWorkspace::decorateArea(ads::CDockAreaWidget *area){
@@ -365,6 +373,7 @@ bool PanelWorkspace::eventFilter(QObject *object,QEvent *event){
     }
     bool ours=widget==this||isAncestorOf(widget);
     if(!ours)for(auto *floating:floatingWidgets())if(widget==floating||floating->isAncestorOf(widget)){ours=true;break;}
+    if(ours&&ready_&&!restoring_&&!homeMode_&&event->type()==QEvent::Show)if(auto *automatic=qobject_cast<ads::CAutoHideDockContainer *>(widget)){collapseOtherAutoHide(automatic);positionRail();}
     if(ours&&event->type()==QEvent::MouseButtonPress&&ready_&&!restoring_&&!homeMode_){for(auto *dock:dockWidgetsMap())if(!dock->isClosed()&&!dock->isAutoHide()&&dock->dockAreaWidget()&&dock->dockAreaWidget()->isVisible())panelSizes_[dock->objectName()]=dock->dockAreaWidget()->size();}
     if(ours&&event->type()==QEvent::KeyPress&&!QApplication::activeModalWidget()){
         auto *key=static_cast<QKeyEvent *>(event);auto *focus=QApplication::focusWidget();

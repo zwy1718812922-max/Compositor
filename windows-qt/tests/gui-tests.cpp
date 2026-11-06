@@ -3,6 +3,7 @@
 #include "fill-ui-reference.h"
 #include "ui/main-window.h"
 #include "ui/editor-number.h"
+#include "ui/editor-theme.h"
 #include "render/compositor.h"
 #include "render/gpu-compositor.h"
 #include "ui/filter-dialog.h"
@@ -12,6 +13,7 @@
 #include "ui/layer-inspector.h"
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include "ui/quick-adjust-dialog.h"
 #include "ui/color-picker.h"
 #include "ui/geometry-dialog.h"
@@ -89,6 +91,17 @@ class GuiTests : public QObject {
     std::unique_ptr<QTranslator> translator_;
     QTemporaryDir qtSettings_;
 private slots:
+    void narrowInspectorKeepsCommonFieldsVisible_data(){
+        QTest::addColumn<int>("width");QTest::addColumn<bool>("text");for(int width:{260,280,300,340})for(bool text:{false,true})QTest::newRow(qPrintable(QStringLiteral("%1-%2").arg(text?QStringLiteral("text"):QStringLiteral("raster")).arg(width)))<<width<<text;
+    }
+    void narrowInspectorKeepsCommonFieldsVisible(){
+        QFETCH(int,width);QFETCH(bool,text);auto snapshot=blankDocument({3508,4961},std::make_shared<PagePool>());if(text){Layer layer{baseLayer(QStringLiteral("text"),QStringLiteral("A long layer name remains inside the properties panel")),{},{}};layer.properties[QStringLiteral("font")]=QStringLiteral("Segoe UI");layer.properties[QStringLiteral("fontSize")]=18.4;layer.properties[QStringLiteral("text")]=QStringLiteral("Inspector sample");layer.properties[QStringLiteral("bold")]=false;layer.properties[QStringLiteral("color")]=QStringLiteral("#203040");snapshot.layers={layer};snapshot.properties[QStringLiteral("activeId")]=layer.id();}snapshot.layers[0].properties[QStringLiteral("x")]=-1234.5;snapshot.layers[0].properties[QStringLiteral("y")]=9876.5;auto document=std::make_shared<Document>(snapshot);const auto before=ProjectStore::metadata(document->snapshot());
+        LayerInspector inspector;inspector.setStyleSheet(editorWorkspaceStyle());inspector.setDocument(document);inspector.resize(width,600);inspector.show();const QString longStyle=QStringLiteral("Extra Condensed Semi Bold Extended Italic Style");if(text){auto *style=inspector.widget()->findChild<QComboBox *>(QStringLiteral("property-font-style"));QVERIFY(style);style->addItem(longStyle);style->setCurrentIndex(style->count()-1);}QTest::qWait(30);QCOMPARE(inspector.width(),width);QCOMPARE(inspector.horizontalScrollBar()->maximum(),0);
+        QStringList names{QStringLiteral("property-width"),QStringLiteral("property-height"),QStringLiteral("property-x"),QStringLiteral("property-y"),QStringLiteral("property-rotation")};if(text)names.append({QStringLiteral("property-font"),QStringLiteral("property-font-style"),QStringLiteral("property-fontSize"),QStringLiteral("property-lineHeight"),QStringLiteral("property-letterSpacing")});else names.append({QStringLiteral("property-opacity"),QStringLiteral("image-radius")});
+        for(const auto &name:names){auto *field=inspector.widget()->findChild<QWidget *>(name);QVERIFY2(field&&field->isVisible(),qPrintable(name));const QRect bounds(field->mapTo(inspector.viewport(),QPoint()),field->size());QVERIFY2(inspector.viewport()->rect().contains(bounds),qPrintable(QStringLiteral("%1 escapes viewport: x=%2 width=%3 viewport=%4").arg(name).arg(bounds.x()).arg(bounds.width()).arg(inspector.viewport()->width())));if(auto *number=qobject_cast<QDoubleSpinBox *>(field)){auto *line=number->findChild<QLineEdit *>();QVERIFY(line);QVERIFY2(line->width()>=line->fontMetrics().horizontalAdvance(line->text())+2,qPrintable(name+QStringLiteral(" clips its value")));}}
+        if(text){auto *style=inspector.widget()->findChild<QComboBox *>(QStringLiteral("property-font-style"));QCOMPARE(style->currentText(),longStyle);QVERIFY(style->width()>=64);QCOMPARE(inspector.widget()->findChild<QDoubleSpinBox *>(QStringLiteral("property-fontSize"))->width(),76);}QCOMPARE(ProjectStore::metadata(document->snapshot()),before);QVERIFY(!document->dirty());
+        if(text){auto *align=inspector.widget()->findChild<QComboBox *>(QStringLiteral("property-align"));QVERIFY(align);QCOMPARE(align->count(),7);for(int i=0;i<align->count();++i){auto *button=inspector.widget()->findChild<QToolButton *>(QStringLiteral("paragraph-align-")+align->itemData(i).toString());QVERIFY(button&&button->isVisible());QCOMPARE(button->toolTip(),align->itemText(i));QCOMPARE(button->accessibleName(),align->itemText(i));QVERIFY(inspector.viewport()->rect().contains(QRect(button->mapTo(inspector.viewport(),QPoint()),button->size())));}auto *justify=inspector.widget()->findChild<QToolButton *>(QStringLiteral("paragraph-align-justify-right"));justify->click();QCOMPARE(document->snapshot().find(document->snapshot().activeId())->properties.value(QStringLiteral("align")).toString(),QStringLiteral("justify-right"));QVERIFY(document->undo());QCOMPARE(ProjectStore::metadata(document->snapshot()),before);QVERIFY(!document->dirty());}
+    }
     void numericFieldsScrubWithoutChangingLayout(){
         QTemporaryDir profile;EditorTestWindow window(nullptr,profile.path());window.show();QTest::qWait(30);auto document=window.canvas()->document();auto *opacity=window.findChild<QLineEdit *>(QStringLiteral("layer-opacity"));QVERIFY(opacity);const QPoint center=opacity->rect().center();QTest::mousePress(opacity,Qt::LeftButton,Qt::NoModifier,center);QMouseEvent move(QEvent::MouseMove,center-QPoint(20,0),opacity->mapToGlobal(center-QPoint(20,0)),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(opacity,&move);QTest::mouseRelease(opacity,Qt::LeftButton,Qt::NoModifier,center-QPoint(20,0));QCOMPARE(document->snapshot().find(document->snapshot().activeId())->properties.value(QStringLiteral("opacity")).toDouble(),.8);QVERIFY(document->undo());QCOMPARE(document->snapshot().find(document->snapshot().activeId())->properties.value(QStringLiteral("opacity")).toDouble(),1.);
         EditorInteger field;field.setRange(0,100);field.setValue(20);field.show();auto *line=field.findChild<QLineEdit *>();QVERIFY(line);const QPoint start=line->rect().center();QTest::mousePress(line,Qt::LeftButton,Qt::NoModifier,start);QMouseEvent integerMove(QEvent::MouseMove,start+QPoint(12,0),line->mapToGlobal(start+QPoint(12,0)),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(line,&integerMove);QTest::mouseRelease(line,Qt::LeftButton,Qt::NoModifier,start+QPoint(12,0));QCOMPARE(field.value(),32);
