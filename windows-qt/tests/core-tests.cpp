@@ -15,6 +15,7 @@
 #include "interop/psd-binary.h"
 #include "render/canvas-blur.h"
 #include "render/effects.h"
+#include "render/viewport-render.h"
 #include "render/text-layout.h"
 #include "raster/brush-stroke.h"
 #include "domain/layer-commands.h"
@@ -317,6 +318,32 @@ private slots:
         QFETCH(QJsonObject,reference);QTemporaryDir directory;QFile file(directory.filePath(QStringLiteral("reference.ccomp")));QVERIFY(file.open(QIODevice::WriteOnly));file.write(QJsonDocument(reference.value(QStringLiteral("project")).toObject()).toJson());file.close();auto pool=std::make_shared<PagePool>();const auto source=ProjectStore::load(file.fileName(),pool);const auto result=renderTiled(source,QRect({},source.size()),pool);const auto image=result.region(QRect({},source.size())).convertToFormat(QImage::Format_ARGB32_Premultiplied);const auto expected=QByteArray::fromBase64(reference.value(QStringLiteral("output")).toString().toLatin1());int color=0,alpha=0;
         for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){const int offset=(y*image.width()+x)*4,a=uchar(expected[offset+3]);const auto pixel=image.pixel(x,y);alpha=std::max(alpha,std::abs(qAlpha(pixel)-a));for(int c=0;c<3;++c){const int actual=c==0?qRed(pixel):c==1?qGreen(pixel):qBlue(pixel);color=std::max(color,std::abs(actual-qRound(uchar(expected[offset+c])*a/255.)));}}
         QVERIFY2(alpha<=reference.value(QStringLiteral("maxAlphaDifference")).toInt(),qPrintable(QStringLiteral("alpha %1").arg(alpha)));QVERIFY2(color<=reference.value(QStringLiteral("maxPremultipliedDifference")).toInt(),qPrintable(QStringLiteral("color %1").arg(color)));
+    }
+    void viewportPixelsPreserveFractionalClipsGlobalGradientAndCancellation(){
+        auto pool=std::make_shared<PagePool>();auto snapshot=blankDocument({1100,760},pool);
+        QImage raw(1100,760,QImage::Format_RGBA8888);raw.fill(Qt::transparent);
+        {QPainter painter(&raw);for(int x=31;x<1040;x+=17)painter.fillRect(x,23,11,690,QColor(x%255,87,173,180));}
+        snapshot.layers[0].pixels=TiledImage::fromImage(raw,pool);const auto identity=snapshot.layers[0].pixels.contentIdentity();
+        const QRect rectangle(13,17,1051,701);const double scale=.371;
+        const QSize size(qRound(rectangle.width()*scale),qRound(rectangle.height()*scale));
+        const auto expected=render(snapshot,rectangle,scale,true,false,true,QRect({},size),false);
+        QImage joined(size,QImage::Format_ARGB32_Premultiplied);joined.fill(Qt::transparent);
+        {QPainter painter(&joined);for(int y=0;y<size.height();y+=61)for(int x=0;x<size.width();x+=79){const auto tile=QRect(x,y,79,61).intersected(joined.rect());painter.drawImage(tile.topLeft(),render(snapshot,rectangle,scale,true,false,true,tile,false));}}
+        const auto maximumDifference=[](const QImage &a,const QImage &b){int maximum=0;for(int y=0;y<a.height();++y)for(int x=0;x<a.width()*4;++x)maximum=std::max(maximum,std::abs(int(a.constScanLine(y)[x])-int(b.constScanLine(y)[x])));return maximum;};
+        QVERIFY2(maximumDifference(joined,expected)<=2,qPrintable(QString::number(maximumDifference(joined,expected))));
+        const auto viewport=renderViewport(snapshot,rectangle,scale);QCOMPARE(viewport.size(),size);QVERIFY2(maximumDifference(viewport,expected)<=2,qPrintable(QString::number(maximumDifference(viewport,expected))));
+        auto grouped=snapshot;Layer group{baseLayer(QStringLiteral("group"),QStringLiteral("Pass-through")),{},{}},background{baseLayer(QStringLiteral("raster"),QStringLiteral("Underlay")),{},{} };group.properties[QStringLiteral("blend")]=QStringLiteral("pass-through");
+        QImage under(raw.size(),QImage::Format_RGBA8888);under.fill(QColor(23,51,79,180));background.pixels=TiledImage::fromImage(under,pool);
+        grouped.layers[0].properties[QStringLiteral("parentId")]=group.id();grouped.layers.insert(grouped.layers.begin(),background);grouped.layers.push_back(group);
+        auto ungrouped=grouped;ungrouped.layers.pop_back();ungrouped.layers[1].properties.remove(QStringLiteral("parentId"));
+        QCOMPARE(renderViewport(grouped,rectangle,scale),renderViewport(ungrouped,rectangle,scale));
+        snapshot.layers[0].properties[QStringLiteral("styles")]=QJsonObject{{QStringLiteral("gradientOverlay"),QJsonObject{{QStringLiteral("enabled"),true},{QStringLiteral("color"),QStringLiteral("#ec3923")},{QStringLiteral("color2"),QStringLiteral("#2858e1")},{QStringLiteral("angle"),23}}}};
+        const auto gradientExpected=render(snapshot,rectangle,scale,true,false,true);
+        const auto gradientActual=renderViewport(snapshot,rectangle,scale);
+        QVERIFY2(maximumDifference(gradientActual,gradientExpected)<=2,qPrintable(QString::number(maximumDifference(gradientActual,gradientExpected))));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,renderViewport(snapshot,rectangle,scale,[]{return true;}));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,renderViewport(snapshot,QRect(0,0,10000,10000),1));
+        QCOMPARE(snapshot.layers[0].pixels.contentIdentity(),identity);
     }
     void tiledEffectsKeepGlobalGradientTextureAndCancel(){
         auto pool=std::make_shared<PagePool>();QImage raw(1100,760,QImage::Format_RGBA8888);raw.fill(Qt::transparent);{QPainter painter(&raw);painter.fillRect(30,21,1000,700,QColor(179,84,41,166));painter.fillRect(450,320,230,190,QColor(39,132,203));painter.setCompositionMode(QPainter::CompositionMode_Clear);painter.fillRect(490,490,70,60,Qt::transparent);}
@@ -665,6 +692,17 @@ Start-Sleep -Seconds 120
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,psd::parseEngine(QByteArrayView("<< /Text (unclosed")));
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,psd::parseEngine(QByteArrayView("<< /Font 1 /Font 2 >>")));
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,psd::parseEngine(QByteArrayView("[1 2")));
+    }
+    void psdTileBandsAndMergedZip() {
+        try {
+        QTemporaryDir directory;auto pool=std::make_shared<PagePool>();const QSize size(513,519);auto snapshot=blankDocument(size,pool);QImage pixels(size,QImage::Format_RGBA8888),mask(size,QImage::Format_RGBA8888);
+        for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x){pixels.setPixelColor(x,y,QColor((x*31+y*17)%256,(x*7+y*19)%256,(x*11+y*29)%256,1+(x+y)%255));const auto value=(x*3+y*7)%256;mask.setPixelColor(x,y,QColor(value,value,value));}
+        snapshot.layers[0].pixels=TiledImage::fromImage(pixels,pool);snapshot.layers[0].mask=TiledImage::fromImage(mask,pool);snapshot.layers[0].properties[QStringLiteral("mask")]=QJsonObject{{QStringLiteral("x"),0},{QStringLiteral("y"),0},{QStringLiteral("scale"),1},{QStringLiteral("rotation"),0},{QStringLiteral("linked"),true},{QStringLiteral("enabled"),false},{QStringLiteral("density"),1},{QStringLiteral("feather"),0},{QStringLiteral("defaultColor"),255}};const auto layeredPath=directory.filePath(QStringLiteral("tile-bands.psd"));PsdStore::save(layeredPath,snapshot);const auto layered=PsdStore::load(layeredPath,pool,{},{},{},true);QCOMPARE(layered.snapshot.layers[0].pixels.pixelHash(),snapshot.layers[0].pixels.pixelHash());QCOMPARE(layered.snapshot.layers[0].mask.pixelHash(),snapshot.layers[0].mask.pixelHash());QCOMPARE(layered.preview.size(),size);
+        QFile saved(layeredPath);QVERIFY(saved.open(QIODevice::ReadOnly));auto warningBytes=saved.readAll();saved.close();const auto blendOffset=warningBytes.indexOf("8BIMnorm");QVERIFY(blendOffset>=0);warningBytes.replace(blendOffset+4,4,"zzzz");QFile warningFile(directory.filePath(QStringLiteral("warning.psd")));QVERIFY(warningFile.open(QIODevice::WriteOnly));QCOMPARE(warningFile.write(warningBytes),qint64(warningBytes.size()));warningFile.close();
+        const auto defaultPreview=PsdStore::load(warningFile.fileName(),pool);QVERIFY(defaultPreview.needsConfirmation);QVERIFY(!defaultPreview.preview.isNull());const auto withoutPreview=PsdStore::load(warningFile.fileName(),pool,{},{},{},false,false,false);QVERIFY(withoutPreview.needsConfirmation);QCOMPARE(withoutPreview.warnings,defaultPreview.warnings);QVERIFY(withoutPreview.preview.isNull());QCOMPARE(withoutPreview.snapshot.layers[0].pixels.pixelHash(),snapshot.layers[0].pixels.pixelHash());QCOMPARE(withoutPreview.snapshot.layers[0].mask.pixelHash(),snapshot.layers[0].mask.pixelHash());QVERIFY(!PsdStore::load(warningFile.fileName(),pool,{},{},{},true,false,false).preview.isNull());
+        QByteArray planes(size.width()*size.height()*3,0);for(int y=0;y<size.height();++y){auto *row=pixels.scanLine(y);for(int x=0;x<size.width();++x){for(int c=0;c<3;++c)planes[c*size.width()*size.height()+y*size.width()+x]=char(row[x*4+c]);row[x*4+3]=255;}}
+        for(int compression:{0,2,3}){auto encoded=planes;if(compression==3)for(int row=0;row<size.height()*3;++row)for(int x=size.width()-1;x>0;--x){const auto i=row*size.width()+x;encoded[i]=char(quint8(encoded[i])-quint8(encoded[i-1]));}if(compression>=2)encoded=qCompress(encoded).mid(4);QFile file(directory.filePath(QString::number(compression)+QStringLiteral(".psd")));QVERIFY(file.open(QIODevice::WriteOnly));psd::Writer w(file);w.bytes("8BPS");w.u16(1);w.zeros(6);w.u16(3);w.u32(size.height());w.u32(size.width());w.u16(8);w.u16(3);w.u32(0);w.u32(0);w.u32(0);w.u16(compression);w.bytes(encoded);file.close();const auto imported=PsdStore::load(file.fileName(),pool,{},{},{},false,false,false);QCOMPARE(imported.snapshot.layers[0].pixels.region(QRect({},size)),pixels);}
+        } catch(const std::exception &error) { QFAIL(error.what()); }
     }
     void obsoleteDestinationCannotReplaceNewerSave() {
         QTemporaryDir directory;auto pool=std::make_shared<PagePool>();auto snapshot=blankDocument({32,32},pool);const auto path=directory.filePath(QStringLiteral("shared.ccompx"));ProjectStore::save(path,snapshot);const auto old=ProjectStore::beginWrite(path),latest=ProjectStore::beginWrite(path);QVERIFY(!old.current());QVERIFY(latest.current());

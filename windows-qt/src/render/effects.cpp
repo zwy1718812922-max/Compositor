@@ -32,6 +32,15 @@ static QImage patternImage(const QMap<QString,QByteArray> &assets,const QString 
 }
 QJsonArray effectInstances(const QJsonObject &style){if(style.isEmpty())return {};auto first=style;first.remove(s("additional"));QJsonArray out{first};for(const auto &entry:style.value(s("additional")).toArray())out.append(entry);return out;}
 bool effectsEnabled(const QJsonObject &layer){if(!layer.value(s("stylesEnabled")).toBool(true))return false;const auto styles=layer.value(s("styles")).toObject();for(auto it=styles.begin();it!=styles.end();++it)for(const auto &value:effectInstances(it.value().toObject()))if(value.toObject().value(s("enabled")).toBool())return true;return false;}
+bool effectsNeedGlobalBounds(const QJsonObject &layer){
+    if(!layer.value(s("stylesEnabled")).toBool(true))return false;
+    const auto styles=layer.value(s("styles")).toObject();
+    for(const auto *key:{"gradientOverlay","stroke","bevel"})for(const auto &value:effectInstances(styles.value(s(key)).toObject())){
+        const auto effect=value.toObject();if(!effect.value(s("enabled")).toBool())continue;
+        if(s(key)==s("gradientOverlay")||(s(key)==s("stroke")&&effect.value(s("strokeFill"))==s("gradient"))||(s(key)==s("bevel")&&effect.value(s("texture")).toBool()))return true;
+    }
+    return false;
+}
 int effectPadding(const QJsonObject &layer){if(!layer.value(s("stylesEnabled")).toBool(true))return 2;int padding=2;const auto styles=layer.value(s("styles")).toObject();for(auto it=styles.begin();it!=styles.end();++it){for(const auto &value:effectInstances(it.value().toObject())){const auto e=value.toObject();if(e.value(s("enabled")).toBool())padding=std::max(padding,int(std::ceil(param(e,"distance")+param(e,"size")*3+2)));}}return padding;}
 static std::vector<float> distance(const std::vector<float> &alpha,int w,int h,bool foreground){std::vector<float> out(size_t(w)*h),f(size_t(std::max(w,h))),d(f.size());std::vector<int> v(f.size());std::vector<double> z(f.size()+1);
     auto pass=[&](int n){int k=0;v[0]=0;z[0]=-INFINITY;z[1]=INFINITY;for(int q=1;q<n;++q){double intersection=(double(f[size_t(q)])+q*q-f[size_t(v[size_t(k)])]-v[size_t(k)]*v[size_t(k)])/(2.*(q-v[size_t(k)]));while(intersection<=z[size_t(k)]){--k;intersection=(double(f[size_t(q)])+q*q-f[size_t(v[size_t(k)])]-v[size_t(k)]*v[size_t(k)])/(2.*(q-v[size_t(k)]));}v[size_t(++k)]=q;z[size_t(k)]=intersection;z[size_t(k+1)]=INFINITY;}k=0;for(int q=0;q<n;++q){while(z[size_t(k+1)]<q)++k;d[size_t(q)]=float((q-v[size_t(k)])*(q-v[size_t(k)])+f[size_t(v[size_t(k)])]);}};

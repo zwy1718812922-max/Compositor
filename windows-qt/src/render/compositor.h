@@ -7,14 +7,14 @@
 namespace compositor {
 QSizeF layerSize(const Layer &layer);
 QPainter::CompositionMode blendMode(const QString &name);
-QImage render(const Snapshot &snapshot, QRect rectangle, double scale = 1,bool proof = true,bool whiteBackground=false,bool interactive=false);
+QImage render(const Snapshot &snapshot, QRect rectangle, double scale = 1,bool proof = true,bool whiteBackground=false,bool interactive=false,QRect outputClip={},bool cacheNativeSurfaces=true);
 TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof=true,const std::function<bool()> &cancelled={},bool whiteBackground=false);
 struct SourcePresentationStats {bool reused=false,incremental=false;double warmMs=0,composeMs=0;QRect damage;};
 TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={},SourcePresentationStats *stats=nullptr,const Snapshot *previous=nullptr,const TiledImage *previousPixels=nullptr);
 QByteArray presentationIdentity(const Snapshot &snapshot);
 bool hasLayerEffects(const Snapshot &snapshot);
 bool layerIsRendered(const Snapshot &snapshot,const Layer &layer);
-qint64 renderReservation(const Snapshot &snapshot,QSize tileSize=QSize(512,512),QSize outputSize={});
+qint64 renderReservation(const Snapshot &snapshot,QSize tileSize=QSize(512,512),QSize outputSize={},bool projectedEffects=false);
 QPainterPath shapePath(const QJsonObject &shape);
 QImage renderMask(const Layer &layer,QRect rectangle,double scale=1);
 struct NativeLayerSurface { QImage pixels; QRect rectangle; };
