@@ -5,6 +5,7 @@
 #include "render/effects.h"
 #include "ui/main-window.h"
 #include <QElapsedTimer>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -42,6 +43,25 @@ private slots:
         // Escape must restore one continuous property transaction.
         send(QEvent::MouseButtonPress,start,Qt::LeftButton);send(QEvent::MouseMove,start-QPointF(15,0),Qt::LeftButton);QTest::keyClick(input,Qt::Key_Escape);QVERIFY(!view->document()->inTransaction());QCOMPARE(ProjectStore::metadata(view->document()->snapshot()),before);
         const auto output=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");QDir().mkpath(output);window.grab().save(output+s("/property-flow.png"));QFile file(output+s("/property-flow.json"));QVERIFY(file.open(QIODevice::WriteOnly));file.write(QJsonDocument(QJsonObject{{s("maxInputMs"),worst},{s("meanInputMs"),total/42},{s("layers"),81},{s("previewUpdates"),shownUpdates},{s("inputSamples"),40},{s("treeRebuilt"),window.property("layerTreeBuilds").toInt()!=builds}}).toJson());QVERIFY(worst<100);QVERIFY(shownUpdates>=20);
+    }
+    void firstViewStages(){
+        const auto path=qEnvironmentVariable("COMPOSITOR_ZOOM_PSD"),directory=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");QVERIFY(!path.isEmpty());QVERIFY(!directory.isEmpty());QVERIFY(QDir().mkpath(directory));
+        const auto stats=[](const PagePool::Stats &value){return QJsonObject{{s("residentBytes"),double(value.resident)},{s("diskBytes"),double(value.disk)},{s("pages"),value.pages},{s("pendingDeletes"),value.pendingDeletes}};};
+        QJsonObject report;const auto save=[&]{QFile file(directory+s("/first-view-stages.json"));return file.open(QIODevice::WriteOnly)&&file.write(QJsonDocument(report).toJson())>0;};
+        auto pool=std::make_shared<PagePool>();QElapsedTimer timer;QJsonArray progress;timer.start();
+        const auto imported=PsdStore::load(path,pool,{},{},[&](int percent){progress.append(QJsonObject{{s("percent"),percent},{s("elapsedMs"),timer.nsecsElapsed()/1e6}});},false,false,false);
+        report[s("loadMs")]=timer.nsecsElapsed()/1e6;report[s("importProgress")]=progress;report[s("poolAfterLoad")]=stats(pool->stats());report[s("globalPoolAfterLoad")]=stats(PagePool::globalStats());
+        const auto &snapshot=imported.snapshot;const double density=.178875;report[s("density")]=density;report[s("canvasWidth")]=snapshot.size().width();report[s("canvasHeight")]=snapshot.size().height();report[s("layers")]=int(snapshot.layers.size());QVERIFY(save());
+        QJsonArray rows;double nativeSum=0;QElapsedTimer nativeTotal;nativeTotal.start();
+        for(size_t index=0;index<snapshot.layers.size();++index){const auto &layer=snapshot.layers[index];if(!layerIsRendered(snapshot,layer))continue;
+            auto local=layer.properties;local[s("x")]=0;local[s("y")]=0;const int padding=effectPadding(local)+4;const auto bounds=layerTransform(local).mapRect(QRectF({},layerSize(layer))).toAlignedRect().adjusted(-padding,-padding,padding,padding);
+            timer.restart();const auto ink=nativeLayerSurface(layer,density);const double elapsed=timer.nsecsElapsed()/1e6;nativeSum+=elapsed;
+            rows.append(QJsonObject{{s("index"),int(index)},{s("type"),layer.type()},{s("ms"),elapsed},{s("area"),double(qint64(bounds.width())*bounds.height())},{s("hasPixels"),!layer.pixels.isNull()},{s("hasMask"),!layer.mask.isNull()},{s("maskEnabled"),!layer.mask.isNull()&&layer.properties.value(s("mask")).toObject().value(s("enabled")).toBool(true)},{s("gamma"),layer.properties.value(s("textBlendGamma")).toDouble()},{s("surfaceWidth"),ink.pixels.width()},{s("surfaceHeight"),ink.pixels.height()},{s("surfaceBytes"),double(ink.pixels.sizeInBytes())}});
+        }
+        report[s("nativeTotalMs")]=nativeTotal.nsecsElapsed()/1e6;report[s("nativeSumMs")]=nativeSum;report[s("nativeLayers")]=rows;report[s("poolAfterNative")]=stats(pool->stats());report[s("globalPoolAfterNative")]=stats(PagePool::globalStats());QVERIFY(save());
+        timer.restart();const auto pixels=render(snapshot,QRect({},snapshot.size()),density,true,false,true);report[s("warmRenderMs")]=timer.nsecsElapsed()/1e6;QVERIFY(!pixels.isNull());
+        report[s("outputWidth")]=pixels.width();report[s("outputHeight")]=pixels.height();report[s("outputHash")]=QString::fromLatin1(QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char *>(pixels.constBits()),pixels.sizeInBytes()),QCryptographicHash::Sha256).toHex());report[s("poolAfterRender")]=stats(pool->stats());report[s("globalPoolAfterRender")]=stats(PagePool::globalStats());QVERIFY(save());
+        qInfo("First view: load %.2f ms, native %.2f ms, warm render %.2f ms",report[s("loadMs")].toDouble(),nativeSum,report[s("warmRenderMs")].toDouble());
     }
     void stages(){
         const auto path=qEnvironmentVariable("COMPOSITOR_ZOOM_PSD"),output=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");QVERIFY(!path.isEmpty());QDir().mkpath(output);QJsonArray rows;QElapsedTimer timer;const auto record=[&](const char *stage){const double ms=timer.nsecsElapsed()/1e6;rows.append(QJsonObject{{s("stage"),s(stage)},{s("ms"),ms}});QFile f(output+s("/stages.json"));QVERIFY(f.open(QIODevice::WriteOnly));f.write(QJsonDocument(rows).toJson());qInfo("%s %.2f ms",stage,ms);};

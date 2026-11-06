@@ -11,18 +11,19 @@
 
 namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
-void blendTextGamma(QImage &target,const QImage &source,double opacity,double gamma){
+void blendTextGamma(QImage &target,const QImage &source,double opacity,double gamma,QRect coverage){
+    const auto bounds=coverage.isNull()?target.rect():coverage.intersected(target.rect());if(bounds.isEmpty())return;
     struct Transfer {double gamma=0;std::array<double,256> forward{};std::array<uchar,65536> inverse{};};
     thread_local Transfer transfer;
     if(transfer.gamma!=gamma){transfer.gamma=gamma;for(int i=0;i<256;++i){const double value=i/255.;const double linear=value<=.04045?value/12.92:std::pow((value+.055)/1.055,2.4);transfer.forward[i]=std::pow(linear,1/gamma);}for(int i=0;i<65536;++i){const double value=std::pow(i/65535.,gamma);const double encoded=value<=.0031308?value*12.92:1.055*std::pow(value,1/2.4)-.055;transfer.inverse[i]=uchar(std::clamp(qRound(encoded*255),0,255));}}
     // Most text occupies a small part of the viewport. Blend only covered
     // pixels instead of converting the whole viewport twice for every text layer.
     if(target.format()==QImage::Format_ARGB32_Premultiplied&&source.format()==QImage::Format_ARGB32_Premultiplied&&target.size()==source.size()){
-        for(int y=0;y<target.height();++y){auto *a=reinterpret_cast<QRgb *>(target.scanLine(y));const auto *b=reinterpret_cast<const QRgb *>(source.constScanLine(y));for(int x=0;x<target.width();++x){if(!qAlpha(b[x]))continue;const auto top=qUnpremultiply(b[x]),base=qUnpremultiply(a[x]);const double sa=qAlpha(top)/255.*opacity,ba=qAlpha(base)/255.,alpha=sa+ba*(1-sa);if(!alpha)continue;int channels[3]={qRed(top),qGreen(top),qBlue(top)};const int previous[3]={qRed(base),qGreen(base),qBlue(base)};if(qAlpha(base)&&sa!=1)for(int c=0;c<3;++c){const double value=(transfer.forward[channels[c]]*sa+transfer.forward[previous[c]]*ba*(1-sa))/alpha;channels[c]=transfer.inverse[std::clamp(qRound(value*65535),0,65535)];}a[x]=qPremultiply(qRgba(channels[0],channels[1],channels[2],std::clamp(qRound(alpha*255),0,255)));}}
+        for(int y=bounds.top();y<=bounds.bottom();++y){auto *a=reinterpret_cast<QRgb *>(target.scanLine(y));const auto *b=reinterpret_cast<const QRgb *>(source.constScanLine(y));for(int x=bounds.left();x<=bounds.right();++x){if(!qAlpha(b[x]))continue;const auto top=qUnpremultiply(b[x]),base=qUnpremultiply(a[x]);const double sa=qAlpha(top)/255.*opacity,ba=qAlpha(base)/255.,alpha=sa+ba*(1-sa);if(!alpha)continue;int channels[3]={qRed(top),qGreen(top),qBlue(top)};const int previous[3]={qRed(base),qGreen(base),qBlue(base)};if(qAlpha(base)&&sa!=1)for(int c=0;c<3;++c){const double value=(transfer.forward[channels[c]]*sa+transfer.forward[previous[c]]*ba*(1-sa))/alpha;channels[c]=transfer.inverse[std::clamp(qRound(value*65535),0,65535)];}a[x]=qPremultiply(qRgba(channels[0],channels[1],channels[2],std::clamp(qRound(alpha*255),0,255)));}}
         return;
     }
     auto base=target.convertToFormat(QImage::Format_RGBA8888);const auto top=source.convertToFormat(QImage::Format_RGBA8888);
-    for(int y=0;y<base.height();++y){auto *a=base.scanLine(y);const auto *b=top.constScanLine(y);for(int x=0;x<base.width();++x,a+=4,b+=4){if(!b[3])continue;const double sa=b[3]/255.*opacity,ba=a[3]/255.,alpha=sa+ba*(1-sa);if(!alpha)continue;if(!a[3]||sa==1){for(int c=0;c<3;++c)a[c]=b[c];}else for(int c=0;c<3;++c){const double value=(transfer.forward[b[c]]*sa+transfer.forward[a[c]]*ba*(1-sa))/alpha;a[c]=transfer.inverse[std::clamp(qRound(value*65535),0,65535)];}a[3]=uchar(std::clamp(qRound(alpha*255),0,255));}}
+    for(int y=bounds.top();y<=bounds.bottom();++y){auto *a=base.scanLine(y)+bounds.left()*4;const auto *b=top.constScanLine(y)+bounds.left()*4;for(int x=bounds.left();x<=bounds.right();++x,a+=4,b+=4){if(!b[3])continue;const double sa=b[3]/255.*opacity,ba=a[3]/255.,alpha=sa+ba*(1-sa);if(!alpha)continue;if(!a[3]||sa==1){for(int c=0;c<3;++c)a[c]=b[c];}else for(int c=0;c<3;++c){const double value=(transfer.forward[b[c]]*sa+transfer.forward[a[c]]*ba*(1-sa))/alpha;a[c]=transfer.inverse[std::clamp(qRound(value*65535),0,65535)];}a[3]=uchar(std::clamp(qRound(alpha*255),0,255));}}
     target=base.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 // Preserve the integer font engine and use document units for fractional

@@ -15,6 +15,8 @@ class PagePoolStorage;
 struct Page {
     quint64 id = 0;
     QByteArray bytes;
+    QByteArray encodedReplica;
+    bool compressedResident=false;
     QString backing;
     qint64 diskBytes = 0;
     quint64 lastUse = 0;
@@ -41,7 +43,7 @@ public:
     quint64 identity()const{return identity_;}
 private:
     void collect();
-    void spill(const std::shared_ptr<Page> &page);
+    void spill(const std::shared_ptr<Page> &page,bool compact=false);
     void makeRoom(qint64 bytes,const std::shared_ptr<Page> &exclude={});
     std::shared_ptr<PagePoolStorage> storage_;
     std::vector<std::weak_ptr<Page>> pages_;

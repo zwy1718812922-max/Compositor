@@ -13,10 +13,16 @@
 #include <QRawFont>
 
 namespace compositor::psd {
-static QString fontKey(QString value){value.remove(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N}]")));return value.toCaseFolded();}
-static QString fontStem(QString value){const QRegularExpression suffix(QStringLiteral("-?(ExtraLight|UltraLight|ExtraBold|UltraBold|SemiBold|DemiBold|Regular|Medium|Italic|Oblique|Thin|Light|Book|Heavy|Black|Bold|MT)$"),QRegularExpression::CaseInsensitiveOption);for(int i=0;i<4;++i){const auto before=value;value.remove(suffix);if(before==value)break;}return value;}
+static QString fontKey(QString value){static const QRegularExpression punctuation(QStringLiteral("[^\\p{L}\\p{N}]"));value.remove(punctuation);return value.toCaseFolded();}
+static QString fontStem(QString value){static const QRegularExpression suffix(QStringLiteral("-?(ExtraLight|UltraLight|ExtraBold|UltraBold|SemiBold|DemiBold|Regular|Medium|Italic|Oblique|Thin|Light|Book|Heavy|Black|Bold|MT)$"),QRegularExpression::CaseInsensitiveOption);for(int i=0;i<4;++i){const auto before=value;value.remove(suffix);if(before==value)break;}return value;}
 static int fontWeight(const QString &name){if(name.contains(s("Black"),Qt::CaseInsensitive)||name.contains(s("Heavy"),Qt::CaseInsensitive))return 900;if(name.contains(s("ExtraBold"),Qt::CaseInsensitive)||name.contains(s("UltraBold"),Qt::CaseInsensitive))return 800;if(name.contains(s("SemiBold"),Qt::CaseInsensitive)||name.contains(s("DemiBold"),Qt::CaseInsensitive))return 600;if(name.contains(s("Bold"),Qt::CaseInsensitive))return 700;if(name.contains(s("Medium"),Qt::CaseInsensitive))return 500;if(name.contains(s("ExtraLight"),Qt::CaseInsensitive)||name.contains(s("UltraLight"),Qt::CaseInsensitive))return 200;if(name.contains(s("Light"),Qt::CaseInsensitive))return 300;if(name.contains(s("Thin"),Qt::CaseInsensitive))return 100;return 400;}
-static QString fontFamily(const QString &name){const auto stem=fontStem(name),key=fontKey(stem);if(qobject_cast<QGuiApplication *>(QCoreApplication::instance()))for(const auto &family:QFontDatabase::families())if(fontKey(family)==key)return family;return stem;}
+static QString fontFamily(const QString &name){
+    const auto stem=fontStem(name),key=fontKey(stem);if(!qobject_cast<QGuiApplication *>(QCoreApplication::instance()))return stem;
+    thread_local QStringList previousFamilies;thread_local QHash<QString,QString> familyByKey;const auto families=QFontDatabase::families();
+    // Reuse normalization across text layers, while noticing runtime font changes.
+    if(families!=previousFamilies){QHash<QString,QString> next;next.reserve(families.size());for(const auto &family:families){const auto normalized=fontKey(family);if(!next.contains(normalized))next.insert(normalized,family);}familyByKey=std::move(next);previousFamilies=families;}
+    return familyByKey.value(key,stem);
+}
 struct FontFace {QString name;int weight=400;bool italic=false,unsupported=false;};
 static FontFace fontFace(const QJsonObject &properties){
     const auto font=textFont(properties);FontFace result{properties.value(s("psdFont")).toString(font.family()),int(font.weight()),false,false};if(!qobject_cast<QGuiApplication *>(QCoreApplication::instance()))return result;const auto raw=QRawFont::fromFont(font);if(!raw.isValid())return result;result.weight=raw.weight();result.italic=raw.style()!=QFont::StyleNormal;

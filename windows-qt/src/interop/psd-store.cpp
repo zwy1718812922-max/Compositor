@@ -52,16 +52,35 @@ qint64 decodePlane(QFile &input,const Channel &channel,QSize size,QTemporaryFile
     else{z_stream z{};require(inflateInit(&z)==Z_OK,"Cannot initialize PSD ZIP decoder");try{QByteArray source,row(size.width(),0);int y=0,status=Z_OK;while(status!=Z_STREAM_END){checkCancel(cancelled);if(!z.avail_in&&r.left()){source=r.bytes(std::min<qint64>(65536,r.left()));z.next_in=reinterpret_cast<Bytef *>(source.data());z.avail_in=uInt(source.size());}require(y<size.height(),"PSD ZIP channel expands past its dimensions");z.next_out=reinterpret_cast<Bytef *>(row.data());z.avail_out=uInt(row.size());while(z.avail_out&&status!=Z_STREAM_END){const auto before=z.total_out;status=inflate(&z,Z_NO_FLUSH);require(status==Z_OK||status==Z_STREAM_END,"Invalid PSD ZIP data");if(z.avail_out&&status!=Z_STREAM_END&&!z.avail_in){require(r.left()>0,"Truncated PSD ZIP data");source=r.bytes(std::min<qint64>(65536,r.left()));z.next_in=reinterpret_cast<Bytef *>(source.data());z.avail_in=uInt(source.size());}else require(status==Z_STREAM_END||z.total_out>before,"PSD ZIP decoder made no progress");}require(z.avail_out==0,"PSD ZIP row has wrong length");if(compression==3)for(int x=1;x<row.size();++x)row[x]=char(quint8(row[x])+quint8(row[x-1]));out.bytes(row);++y;}require(y==size.height()&&r.left()==0&&z.avail_in==0,"PSD ZIP stream has wrong length");inflateEnd(&z);}catch(...){inflateEnd(&z);throw;}}
     return start;
 }
+struct ChannelSource {qint64 offset=-1,end=0;bool scratch=false;std::vector<qint64> rowOffsets;};
+ChannelSource prepareChannel(QFile &file,const Channel &channel,QSize size,QTemporaryFile &planes,const std::function<bool()> &cancelled,bool large){
+    checkCancel(cancelled);require(file.seek(channel.offset),"PSD channel seek failed");Reader r(file,channel.offset+channel.length);const auto compression=r.u16();require(compression<=3,"Unsupported PSD channel compression");ChannelSource source;source.offset=file.pos();source.end=r.end;
+    if(compression==0)require(r.left()==qint64(size.width())*size.height(),"PSD raw channel has wrong length");
+    else if(compression==1){const int entrySize=large?4:2;const auto table=r.bytes(qint64(size.height())*entrySize);source.rowOffsets.resize(size.height()+1);for(int y=0;y<size.height();++y){const auto *entry=table.constData()+y*entrySize;source.rowOffsets[y+1]=source.rowOffsets[y]+(large?qFromBigEndian<quint32>(entry):qFromBigEndian<quint16>(entry));}require(source.rowOffsets.back()==r.left(),"PSD RLE channel has wrong length");source.offset=file.pos();}
+    else{if(!planes.isOpen())require(planes.open(),"Cannot create PSD decoding scratch file");source.offset=decodePlane(file,channel,size,planes,cancelled,large);source.scratch=true;source.end=source.offset+qint64(size.width())*size.height();}
+    return source;
+}
+QByteArray channelBand(QFile &file,QTemporaryFile &planes,const ChannelSource &source,QSize size,int y,int height,const std::function<bool()> &cancelled){
+    checkCancel(cancelled);const auto count=qint64(size.width())*height;
+    if(source.rowOffsets.empty()){QFile &input=source.scratch?static_cast<QFile &>(planes):file;require(input.seek(source.offset+qint64(y)*size.width()),"PSD plane seek failed");auto bytes=input.read(count);require(bytes.size()==count,"PSD plane read failed");return bytes;}
+    QByteArray decoded;decoded.resize(count);auto *destination=decoded.data();
+    for(int first=y;first<y+height;){checkCancel(cancelled);int last=first+1;while(last<y+height&&source.rowOffsets[last+1]-source.rowOffsets[first]<=8LL*1024*1024)++last;require(file.seek(source.offset+source.rowOffsets[first]),"PSD RLE band seek failed");Reader r(file,source.end);const auto packed=r.bytes(source.rowOffsets[last]-source.rowOffsets[first]);
+        for(int row=first;row<last;++row){checkCancel(cancelled);unpackBits(QByteArrayView(packed.constData()+(source.rowOffsets[row]-source.rowOffsets[first]),source.rowOffsets[row+1]-source.rowOffsets[row]),destination+qint64(row-y)*size.width(),size.width());}first=last;
+    }
+    return decoded;
+}
 TiledImage decodeImage(QFile &file,const Record &record,bool mask,int mode,std::shared_ptr<ColorProfile> profile,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
-    const auto size=(mask?record.maskBounds:record.bounds).size();if(size.isEmpty())return {};sizeCheck(size.width(),size.height());QTemporaryFile planes;require(planes.open(),"Cannot create PSD decoding scratch file");std::array<qint64,5> positions;positions.fill(-1);const int colors=mask?1:(mode==4?4:3),alpha=colors;
-    for(const auto &channel:record.channels){int target=-1;if(mask&&channel.id==-2)target=0;else if(!mask){if(channel.id>=0&&channel.id<colors)target=channel.id;if(channel.id==-1)target=alpha;}if(target>=0){require(positions[target]<0,"Duplicate PSD color channel");positions[target]=decodePlane(file,channel,size,planes,cancelled,record.large);}}
-    if(mask&&positions[0]<0)return {};bool any=false;for(int c=0;c<colors;++c)any|=positions[c]>=0;if(!any)return {};
+    const auto size=(mask?record.maskBounds:record.bounds).size();if(size.isEmpty())return {};sizeCheck(size.width(),size.height());QTemporaryFile planes;std::array<ChannelSource,5> sources;const int colors=mask?1:(mode==4?4:3),alpha=colors;
+    for(const auto &channel:record.channels){int target=-1;if(mask&&channel.id==-2)target=0;else if(!mask){if(channel.id>=0&&channel.id<colors)target=channel.id;if(channel.id==-1)target=alpha;}if(target>=0){require(sources[target].offset<0,"Duplicate PSD color channel");sources[target]=prepareChannel(file,channel,size,planes,cancelled,record.large);}}
+    if(mask&&sources[0].offset<0)return {};bool any=false;for(int c=0;c<colors;++c)any|=sources[c].offset>=0;if(!any){if(sources[alpha].offset>=0)for(int y=0;y<size.height();y+=TiledImage::TileSize)channelBand(file,planes,sources[alpha],size,y,std::min(TiledImage::TileSize,size.height()-y),cancelled);return {};}
+    // RAW and RLE channels are read directly into the current band. Only ZIP
+    // channels need a decoded scratch plane before interleaving.
     // Fill each page once. Sub-tile strips repeatedly copied and spilled the
     // same 512-row pages, multiplying import work on large layers.
     TiledImage image(size.width(),size.height(),pool);constexpr int Rows=TiledImage::TileSize;
     for(int y=0;y<size.height();y+=Rows){
         checkCancel(cancelled);const int height=std::min(Rows,size.height()-y);const auto bytes=qint64(size.width())*height;std::array<QByteArray,5> channels;
-        for(int c=0;c<=alpha;++c){if(positions[c]>=0){require(planes.seek(positions[c]+qint64(y)*size.width()),"PSD plane seek failed");channels[c]=planes.read(bytes);require(channels[c].size()==bytes,"PSD plane scratch read failed");}else channels[c]=QByteArray(bytes,c==alpha?char(255):char(0));}
+        for(int c=0;c<=alpha;++c){if(sources[c].offset>=0)channels[c]=channelBand(file,planes,sources[c],size,y,height,cancelled);else channels[c]=QByteArray(bytes,c==alpha?char(255):char(0));}
         QImage strip(size.width(),height,QImage::Format_RGBA8888);require(!strip.isNull(),"PSD image allocation failed");
         // Keep CMYK conversion workspace at 64 rows even for a full tile band.
         for(int first=0;first<height;first+=64){checkCancel(cancelled);const int rows=std::min(64,height-first);const qint64 offset=qint64(first)*size.width(),count=qint64(rows)*size.width();QByteArray rgb;
