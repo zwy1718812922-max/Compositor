@@ -357,7 +357,7 @@ void MainWindow::openPath(const QString &path,const QByteArray &sourceProfile){
             });return;
         }
         auto result=std::make_shared<Snapshot>();const auto pool=pool_;
-        *job=jobs_.submit(s("workspace"),QStringLiteral("打开项目"),128LL*1024*1024,[path,result,pool](const Scheduler::Cancellation &cancel)->QVariant{if(cancel->load())return false;*result=ProjectStore::load(path,pool);return true;},[result,path,cancelled,present,failure](const Scheduler::Result &outcome){if(*cancelled||outcome.cancelled)return;if(!outcome.error.isEmpty()){failure(outcome.error);return;}if(outcome.value.toBool())present(*result,false,path.endsWith(s(".ccompx"),Qt::CaseInsensitive)?path:QString());});
+        *job=jobs_.submit(s("workspace"),QStringLiteral("打开项目"),ProjectStore::loadReservation(path),[path,result,pool](const Scheduler::Cancellation &cancel)->QVariant{if(cancel->load())return false;*result=ProjectStore::load(path,pool,[cancel]{return cancel->load();});return true;},[result,path,cancelled,present,failure](const Scheduler::Result &outcome){if(*cancelled||outcome.cancelled)return;if(!outcome.error.isEmpty()){failure(outcome.error);return;}if(outcome.value.toBool())present(*result,false,path.endsWith(s(".ccompx"),Qt::CaseInsensitive)?path:QString());});
     }catch(...){if(progress)progress->accept();throw;}
 }
 void MainWindow::exportPsd(bool boardOnly){

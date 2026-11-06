@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.18.13 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.18.14 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
-find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent Network OpenGLWidgets Svg JpegPrivate BundledLibjpeg)
+find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent Network OpenGLWidgets Svg JpegPrivate BundledLibjpeg PngPrivate BundledLibpng)
 qt_standard_project_setup()
 add_subdirectory(third_party)
 set(ADS_VERSION 4.4.1)
@@ -67,6 +67,8 @@ add_library(compositor_core
     src/render/gpu-compositor.cpp
     src/interop/brush-import.cpp
     src/interop/png-stream.cpp
+    src/interop/png-reader.cpp
+    src/interop/png-decoder.c
     src/interop/jpeg-encoder.c
     src/interop/jpeg-stream.cpp
     src/interop/image-export.cpp
@@ -82,7 +84,7 @@ add_library(compositor_core
 )
 target_include_directories(compositor_core PUBLIC src)
 target_link_libraries(compositor_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::OpenGL)
-target_link_libraries(compositor_core PRIVATE compositor_mypaint compositor_lcms compositor_zlib compositor_skia Qt6::JpegPrivate Qt6::BundledLibjpeg)
+target_link_libraries(compositor_core PRIVATE compositor_mypaint compositor_lcms compositor_zlib compositor_skia Qt6::JpegPrivate Qt6::BundledLibjpeg Qt6::PngPrivate Qt6::BundledLibpng)
 if(WIN32)
     target_link_libraries(compositor_core PRIVATE advapi32)
 endif()
@@ -160,6 +162,13 @@ if(MSVC)
 endif()
 set_target_properties(compositor PROPERTIES OUTPUT_NAME "PrismPhotoStudio")
 enable_testing()
+qt_add_executable(project_stream_tests tests/project-stream-tests.cpp)
+target_link_libraries(project_stream_tests PRIVATE compositor_core Qt6::Test)
+add_test(NAME project_stream COMMAND project_stream_tests)
+qt_add_executable(psd_roundtrip_tests tests/psd-roundtrip-tests.cpp)
+target_link_libraries(psd_roundtrip_tests PRIVATE compositor_core Qt6::Test Qt6::Gui)
+add_test(NAME psd_roundtrip COMMAND psd_roundtrip_tests)
+set_tests_properties(psd_roundtrip PROPERTIES RUN_SERIAL TRUE)
 if(WIN32)
     set(NATIVE_TEST_PLATFORM windows)
 else()
@@ -183,6 +192,10 @@ target_compile_definitions(core_tests PRIVATE COMPOSITOR_FIXTURES="${CMAKE_CURRE
 add_test(NAME core COMMAND core_tests)
 qt_add_executable(recovery_fixture tests/recovery-fixture.cpp)
 target_link_libraries(recovery_fixture PRIVATE compositor_core)
+qt_add_executable(storage_fault_tests tests/storage-fault-tests.cpp)
+target_link_libraries(storage_fault_tests PRIVATE compositor_core Qt6::Test)
+add_dependencies(storage_fault_tests recovery_fixture)
+add_test(NAME storage_fault COMMAND storage_fault_tests)
 qt_add_executable(capacity_fixture tests/capacity-fixture.cpp)
 target_link_libraries(capacity_fixture PRIVATE compositor_core)
 qt_add_executable(capacity_lifecycle_fixture tests/capacity-lifecycle-fixture.cpp)

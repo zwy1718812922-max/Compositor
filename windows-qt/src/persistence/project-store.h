@@ -20,7 +20,8 @@ private:
 class ProjectStore {
 public:
     static WriteTicket beginWrite(const QString &path);
-    static Snapshot load(const QString &path, std::shared_ptr<PagePool> pool);
+    static qint64 loadReservation(const QString &path);
+    static Snapshot load(const QString &path, std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
     static void save(const QString &path, const Snapshot &snapshot, bool legacy = false,
                      const std::function<bool()> &cancelled = {},const WriteTicket &ticket = {});
     static QJsonObject metadata(const Snapshot &snapshot);

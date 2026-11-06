@@ -21,6 +21,9 @@ expected_suites = {
     'gpu_gui_tests', 'gui_tests', 'home_performance_tests', 'lifecycle_gui_tests',
     'panel_workspace_tests', 'psd_open_tests', 'scheduler_reentrancy_tests',
     'soft_selection_tests', 'text_color_interaction_tests', 'zoom_presentation_tests',
+    'project_stream_tests',
+    'storage_fault_tests',
+    'psd_roundtrip_tests',
 }
 if args.suite and set(args.suite) - expected_suites:
     parser.error('Unknown suite: ' + ', '.join(sorted(set(args.suite) - expected_suites)))

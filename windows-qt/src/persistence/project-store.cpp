@@ -1,5 +1,6 @@
 #include "project-store.h"
 #include "interop/png-stream.h"
+#include "interop/png-reader.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QFile>
@@ -7,7 +8,6 @@
 #include <QDir>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -28,9 +28,10 @@ WriteTicket ProjectStore::beginWrite(const QString &path){static QMutex registry
 }
 bool WriteTicket::current()const{if(!state_)return false;QMutexLocker guard(&state_->mutex);return state_->serial==serial_;}
 bool WriteTicket::commit(QSaveFile &file)const{require(bool(state_),"Invalid output write ticket");QMutexLocker guard(&state_->mutex);require(state_->serial==serial_,"Save superseded by a newer request");return file.commit();}
-static QByteArray digest(QIODevice &file, qint64 offset, qint64 length) {
+static QByteArray digest(QIODevice &file, qint64 offset, qint64 length,const std::function<bool()> &cancelled={}) {
     require(file.seek(offset), "Seek failed"); QCryptographicHash hash(QCryptographicHash::Sha256);
     while (length) {
+        if(cancelled&&cancelled())throw std::runtime_error("Project I/O canceled");
         const auto bytes = file.read(std::min<qint64>(length, 1024 * 1024));
         require(!bytes.isEmpty(), "Truncated asset"); hash.addData(bytes); length -= bytes.size();
     } return hash.result();
@@ -40,14 +41,21 @@ QJsonObject ProjectStore::metadata(const Snapshot &snapshot) {
     for (const auto &layer : snapshot.layers) layers.append(layer.properties);
     result[s("layers")] = layers; return result;
 }
-static TiledImage decode(QByteArray bytes, QSize size, const std::shared_ptr<PagePool> &pool) {
+static TiledImage decode(QByteArray bytes, QSize size, const std::shared_ptr<PagePool> &pool,const std::function<bool()> &cancelled) {
     QBuffer buffer(&bytes); buffer.open(QIODevice::ReadOnly);
-    validatePng(buffer, 0, bytes.size(), size); buffer.seek(0);
-    QImageReader reader(&buffer, "png"); reader.setAllocationLimit(1100);
-    auto image = reader.read(); require(!image.isNull() && image.size() == size, "PNG decoding failed");
-    return TiledImage::fromImage(image, pool);
+    return readPng(buffer,0,bytes.size(),size,pool,cancelled);
 }
-Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool) {
+qint64 ProjectStore::loadReservation(const QString &path){
+    QFile file(path);require(file.open(QIODevice::ReadOnly),"Cannot open project");const auto signature=file.read(8);
+    if(signature=="CCOMP16\n"||signature=="CCOMP17\n"||signature=="CCOMP18\n"||signature=="CCOMP19\n"){
+        require(file.size()>=56&&file.seek(file.size()-48),"Truncated container");const auto footer=file.read(48);require(footer.size()==48,"Truncated footer");const auto bytes=qFromLittleEndian<quint64>(footer.constData());require(bytes<=32LL*1024*1024,"Manifest exceeds workspace");
+        // Up to 32 MiB of decoded rows, bounded PNG/I/O buffers and JSON copies.
+        return 96LL*1024*1024+qint64(bytes)*6;
+    }
+    require(file.size()<=1024LL*1024*1024,"Legacy project exceeds workspace");return 96LL*1024*1024+file.size()*6;
+}
+Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled) {
+    const auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("Project load canceled");};check();
     QFile file(path); require(file.open(QIODevice::ReadOnly), "Cannot open project");
     const auto signature=file.read(8);
     const bool container = signature == QByteArrayLiteral("CCOMP16\n") || signature == QByteArrayLiteral("CCOMP17\n") || signature == QByteArrayLiteral("CCOMP18\n") || signature == QByteArrayLiteral("CCOMP19\n");
@@ -67,6 +75,7 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool)
         project = manifest.value(s("project")).toObject(); require(project.value(s("version")) == containerVersion, "Invalid container project version");
         std::vector<std::pair<qint64,qint64>> ranges;
         for (const auto &value : manifest.value(s("assets")).toArray()) {
+            check();
             const auto entry = value.toObject(); const auto id = entry.value(s("id")).toString();
             const auto offset = entry.value(s("offset")).toDouble(-1), count = entry.value(s("length")).toDouble(-1);
             require(id.size() == 64 && QByteArray::fromHex(id.toLatin1()).size() == 32 && id == id.toLower() && !assets.contains(id)
@@ -77,8 +86,8 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool)
             require(!blob||project.value(s("version")).toInt()>=17,"Binary attachments require v17");
             require(blob||(size.width() > 0 && size.height() > 0 && size.width() <= 16384 && size.height() <= 16384), "Invalid asset dimensions");
             ranges.emplace_back(qint64(offset), qint64(offset + count));
-            if(!blob)validatePng(file, qint64(offset), qint64(count), size);
-            require(digest(file, qint64(offset), qint64(count)).toHex() == id.toLatin1(), "Asset SHA256 mismatch");
+            if(!blob)validatePng(file, qint64(offset), qint64(count), size,cancelled);
+            require(digest(file, qint64(offset), qint64(count),cancelled).toHex() == id.toLatin1(), "Asset SHA256 mismatch");
             assets[id] = entry;
         }
         std::sort(ranges.begin(), ranges.end());
@@ -88,9 +97,10 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool)
         QJsonParseError error; project = QJsonDocument::fromJson(file.readAll(), &error).object();
         require(error.error == QJsonParseError::NoError && project.value(s("version")).toInt() <= 15, "Invalid legacy JSON");
     }
-    validateMetadata(project);
-    Snapshot result; result.properties = project; result.properties.remove(s("layers"));QHash<QString,QByteArray> loadedAttachments;QMap<QString,std::shared_ptr<QTemporaryFile>> loadedStorage;
+    check();validateMetadata(project);check();
+    Snapshot result; result.properties = project; result.properties.remove(s("layers"));QHash<QString,TiledImage> loadedPixels;QHash<QString,QByteArray> loadedAttachments;QMap<QString,std::shared_ptr<QTemporaryFile>> loadedStorage;
     for (const auto &value : project.value(s("layers")).toArray()) {
+        check();
         Layer layer{value.toObject(), {}, {}};
         auto loadPixels = [&](QJsonObject object) -> TiledImage {
             QByteArray bytes; QSize size;
@@ -98,20 +108,23 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool)
                 require(container, "Binary assets require v16"); const auto ref = object.value(s("asset")).toObject();
                 const auto id = ref.value(s("id")).toString(); require(assets.contains(id), "Missing asset");
                 const auto entry = assets[id]; require(entry.value(s("kind"))==s("blob")||(ref.value(s("width")) == entry.value(s("width")) && ref.value(s("height")) == entry.value(s("height"))), "Asset reference mismatch");
-                file.seek(entry.value(s("offset")).toInteger()); bytes = file.read(entry.value(s("length")).toInteger());
                 size = QSize(ref.value(s("width")).toInt(), ref.value(s("height")).toInt());
+                if(!loadedPixels.contains(id))loadedPixels[id]=readPng(file,entry.value(s("offset")).toInteger(),entry.value(s("length")).toInteger(),size,pool,cancelled);
+                require(loadedPixels[id].size()==size,"Asset reference dimensions mismatch");return loadedPixels[id];
             } else {
                 const auto data = object.value(s("data")).toString(); require(data.startsWith(s("data:image/png;base64,")), "Missing PNG data");
                 bytes = QByteArray::fromBase64(data.mid(22).toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
                 require(bytes.size() >= 24 && bytes.size() <= 128 * 1024 * 1024, "Legacy PNG size invalid");
                 size = QSize(qFromBigEndian<quint32>(bytes.constData() + 16), qFromBigEndian<quint32>(bytes.constData() + 20));
             }
-            return decode(std::move(bytes), size, pool);
+            return decode(std::move(bytes), size, pool,cancelled);
         };
         if (layer.type() == s("raster") || layer.properties.value(s("textRasterCache")).toBool()) layer.pixels = loadPixels(layer.properties);
         if (layer.properties.value(s("mask")).isObject()) layer.mask = loadPixels(layer.properties.value(s("mask")).toObject());
         const auto attachments=layer.properties.value(s("attachments")).toObject();
-        for(auto it=attachments.begin();it!=attachments.end();++it){const auto id=it.value().toString();const auto entry=assets.value(id);require(!entry.isEmpty(),"Missing binary attachment");if(!loadedAttachments.contains(id)){require(file.seek(entry.value(s("offset")).toInteger()),"Attachment seek failed");const auto data=file.read(entry.value(s("length")).toInteger());require(data.size()==entry.value(s("length")).toInteger(),"Attachment read failed");Layer holder;setLayerAttachment(holder,id,data);loadedAttachments[id]=holder.attachments.value(id);if(holder.attachmentStorage.contains(id))loadedStorage[id]=holder.attachmentStorage.value(id);}layer.attachments[it.key()]=loadedAttachments[id];if(loadedStorage.contains(id))layer.attachmentStorage[it.key()]=loadedStorage.value(id);}
+        for(auto it=attachments.begin();it!=attachments.end();++it){const auto id=it.value().toString();const auto entry=assets.value(id);require(!entry.isEmpty(),"Missing binary attachment");if(!loadedAttachments.contains(id)){require(file.seek(entry.value(s("offset")).toInteger()),"Attachment seek failed");const auto length=entry.value(s("length")).toInteger();
+            if(length>=4LL*1024*1024){auto storage=std::make_unique<QTemporaryFile>();require(storage->open(),"Cannot create attachment storage");qint64 left=length;while(left){check();const auto part=file.read(std::min<qint64>(left,1024*1024));require(!part.isEmpty()&&storage->write(part)==part.size(),"Attachment copy failed");left-=part.size();}require(storage->flush(),"Cannot flush attachment storage");auto *mapped=storage->map(0,length);require(mapped,"Cannot map attachment storage");auto owner=std::shared_ptr<QTemporaryFile>(storage.release(),[mapped](QTemporaryFile *owned){owned->unmap(mapped);delete owned;});loadedAttachments[id]=QByteArray::fromRawData(reinterpret_cast<const char *>(mapped),length);loadedStorage[id]=std::move(owner);}
+            else{const auto data=file.read(length);require(data.size()==length,"Attachment read failed");loadedAttachments[id]=data;}}layer.attachments[it.key()]=loadedAttachments[id];if(loadedStorage.contains(id))layer.attachmentStorage[it.key()]=loadedStorage.value(id);}
         layer.properties.remove(s("attachments"));
         layer.properties.remove(s("data")); layer.properties.remove(s("asset"));
         if (layer.properties.contains(s("mask"))) {
@@ -124,7 +137,7 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool)
     result.properties[s("colorSpace")] = s("sRGB");
     if (!result.properties.contains(s("colorMode"))) result.properties[s("colorMode")] = s("RGB");
     if(result.properties.value(s("colorMode"))==s("CMYK"))result.colorProfile=ColorProfile::create(QByteArray::fromBase64(result.properties.value(s("colorProfile")).toObject().value(s("data")).toString().toLatin1()));
-    return result;
+    check();return result;
 }
 void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool legacy, const std::function<bool()> &cancelled,const WriteTicket &requestedTicket) {
     const auto ticket=requestedTicket.valid()?requestedTicket:beginWrite(path);
@@ -135,7 +148,7 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
     if(legacy)for(const auto &layer:snapshot.layers){require(layer.properties.value(s("adjustment")).toObject().value(s("values")).toObject().value(s("interpolation"))!=s("smooth"),"Smooth curves require .ccompx; legacy .ccomp would change their appearance");for(const auto &filter:layer.properties.value(s("filters")).toArray())require(filter.toObject().value(s("values")).toObject().value(s("interpolation"))!=s("smooth"),"Smooth curves require .ccompx");}
     auto project = metadata(snapshot); project[s("version")] = legacy ? 15 : 19; validateMetadata(project);
     QSaveFile output(path); output.setDirectWriteFallback(false); require(output.open(QIODevice::WriteOnly), "Cannot create atomic project output");
-    auto write = [&](const QByteArray &bytes) { require(output.write(bytes) == bytes.size(), "Project write failed"); };
+    auto write = [&](const QByteArray &bytes) { for(qsizetype at=0;at<bytes.size();){if(stopped())throw std::runtime_error("Save canceled");const auto count=std::min<qsizetype>(1024*1024,bytes.size()-at);require(output.write(bytes.constData()+at,count)==count,"Project write failed");at+=count;} };
     if (!legacy) write(QByteArrayLiteral("CCOMP19\n"));
     QJsonArray index, layers; QHash<QByteArray, QJsonObject> stored;
     const auto icc = QByteArray::fromBase64(snapshot.properties.value(s("colorProfile")).toObject().value(s("data")).toString().toLatin1());
@@ -148,7 +161,7 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
             require(png.size() <= (legacy ? 128LL : 512LL) * 1024 * 1024, "PNG exceeds format workspace");
             if (legacy) { png.seek(0); object[s("data")] = s("data:image/png;base64,") + QString::fromLatin1(png.readAll().toBase64()); object.remove(s("asset")); }
             else {
-                const auto hash = digest(png, 0, png.size()).toHex();
+                const auto hash = digest(png, 0, png.size(),stopped).toHex();
                 QJsonObject ref{{s("id"),QString::fromLatin1(hash)},{s("width"),pixels.width()},{s("height"),pixels.height()}};
                 if (!stored.contains(hash)) {
                     auto entry = ref; entry[s("offset")] = output.pos(); entry[s("length")] = png.size(); index.append(entry); stored[hash] = entry;
@@ -159,7 +172,7 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
         };
         if (!layer.pixels.isNull()) props = store(layer.pixels, props);
         if (!layer.mask.isNull()) props[s("mask")] = store(layer.mask, props.value(s("mask")).toObject());
-        QJsonObject attachments;for(auto it=layer.attachments.begin();it!=layer.attachments.end();++it){const auto &data=it.value();require(!data.isEmpty()&&data.size()<=512LL*1024*1024,"Binary attachment exceeds workspace");const auto hash=QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex();if(!stored.contains(hash)){QJsonObject entry{{s("id"),QString::fromLatin1(hash)},{s("kind"),s("blob")},{s("offset"),output.pos()},{s("length"),data.size()}};index.append(entry);stored[hash]=entry;write(data);}attachments[it.key()]=QString::fromLatin1(hash);}if(!attachments.isEmpty())props[s("attachments")]=attachments;
+        QJsonObject attachments;for(auto it=layer.attachments.begin();it!=layer.attachments.end();++it){const auto &data=it.value();require(!data.isEmpty()&&data.size()<=512LL*1024*1024,"Binary attachment exceeds workspace");QCryptographicHash attachmentHash(QCryptographicHash::Sha256);for(qsizetype at=0;at<data.size();at+=1024*1024){if(stopped())throw std::runtime_error("Save canceled");attachmentHash.addData(QByteArrayView(data.constData()+at,std::min<qsizetype>(1024*1024,data.size()-at)));}const auto hash=attachmentHash.result().toHex();if(!stored.contains(hash)){QJsonObject entry{{s("id"),QString::fromLatin1(hash)},{s("kind"),s("blob")},{s("offset"),output.pos()},{s("length"),data.size()}};index.append(entry);stored[hash]=entry;write(data);}attachments[it.key()]=QString::fromLatin1(hash);}if(!attachments.isEmpty())props[s("attachments")]=attachments;
         layers.append(props);
     }
     project[s("layers")] = layers; validateMetadata(project);

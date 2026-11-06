@@ -59,12 +59,14 @@ void writePng(QIODevice &device, QSize size, const std::function<QImage(int)> &r
     encode({},Z_FINISH);
     chunk(device, QByteArrayLiteral("IEND"), {});
 }
-void validatePng(QIODevice &device, qint64 offset, qint64 length, QSize expected) {
+void validatePng(QIODevice &device, qint64 offset, qint64 length, QSize expected,const std::function<bool()> &cancelled) {
+    const auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("PNG validation canceled");};check();
     require(length >= 45 && length <= 512LL * 1024 * 1024 && offset >= 0 && device.seek(offset), "Invalid PNG range");
     require(device.read(8) == QByteArray::fromHex("89504e470d0a1a0a"), "Invalid PNG signature");
     qint64 consumed = 8;
     bool header = false, data = false, ended = false;
     while (consumed < length) {
+        check();
         require(length - consumed >= 12, "PNG chunk header truncated");
         const auto bytes = device.read(8); require(bytes.size() == 8, "PNG chunk truncated");
         const auto count = qFromBigEndian<quint32>(bytes.constData()); const auto type = bytes.mid(4, 4);
@@ -74,6 +76,7 @@ void validatePng(QIODevice &device, qint64 offset, qint64 length, QSize expected
         } else require(type != QByteArrayLiteral("IHDR"), "Duplicate PNG header");
         quint32 crc = crc32Bytes(type); qint64 remaining = count; QByteArray first;
         while (remaining) {
+            check();
             const auto part = device.read(std::min<qint64>(remaining, 1024 * 1024));
             require(!part.isEmpty(), "PNG data truncated"); if (!header) first += part;
             crc = crc32Bytes(part, crc); remaining -= part.size();
