@@ -14,6 +14,7 @@ namespace compositor {
 class PagePoolStorage;
 struct Page {
     quint64 id = 0;
+    QSize extent{512,512};
     QByteArray bytes;
     QByteArray encodedReplica;
     bool compressedResident=false;
@@ -42,6 +43,8 @@ public:
     static Stats globalStats();
     quint64 identity()const{return identity_;}
 private:
+    friend class TiledImage;
+    std::shared_ptr<Page> create(const QByteArray &bytes,QSize extent);
     void collect();
     void spill(const std::shared_ptr<Page> &page,bool compact=false);
     void makeRoom(qint64 bytes,const std::shared_ptr<Page> &exclude={});

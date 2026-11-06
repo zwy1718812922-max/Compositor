@@ -1,4 +1,5 @@
 #include "tiled-image.h"
+#include "pixel-read-scope.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
@@ -19,6 +20,20 @@ public:PageQuotaExceeded():std::runtime_error(QStringLiteral("像素分页达到
 };
 static void fail(const QString &message) { throw std::runtime_error(message.toUtf8().constData()); }
 static qint64 residentBytes(const Page &page){return page.bytes.size()+page.encodedReplica.size();}
+struct PixelReadScope::State {
+    struct Entry {std::shared_ptr<Page> page;QByteArray bytes;qint64 cost;};
+    std::list<Entry> entries;
+    qint64 used=0;
+    QByteArray find(const std::shared_ptr<Page> &page){for(auto it=entries.begin();it!=entries.end();++it)if(it->page==page){const auto bytes=it->bytes;entries.splice(entries.end(),entries,it);return bytes;}return {};}
+    void keep(const std::shared_ptr<Page> &page,const QByteArray &bytes){
+        constexpr qint64 limit=16LL*1024*1024;const qint64 cost=std::max(bytes.size(),bytes.capacity());if(cost>limit)return;
+        while(!entries.empty()&&(used+cost>limit||entries.size()>=64)){used-=entries.front().cost;entries.pop_front();}
+        entries.push_back({page,bytes,cost});used+=cost;
+    }
+};
+thread_local PixelReadScope::State *PixelReadScope::current_=nullptr;
+PixelReadScope::PixelReadScope(bool enabled):previous_(current_){if(enabled&&!current_){state_=std::make_unique<State>();current_=state_.get();}}
+PixelReadScope::~PixelReadScope(){current_=previous_;}
 class PagePoolStorage {
 public:
     QTemporaryDir directory;
@@ -64,8 +79,8 @@ void PagePool::spill(const std::shared_ptr<Page> &page,bool compact){
     QByteArray bytes,replica;QString backing;bool compressed=false;{QMutexLocker guard(&storage_->mutex);bytes=page->bytes;replica=page->encodedReplica;backing=page->backing;compressed=page->compressedResident;}if(bytes.isEmpty())return;
     qint64 diskBytes=0;if(backing.isEmpty()){
         auto encoded=compressed?bytes:replica.isEmpty()?qCompress(bytes,1):replica;if(encoded.isEmpty())fail(QStringLiteral("像素分页压缩失败，当前图像保留。"));
-        // Small layers still occupy a full pixel page. Retain compact cold pages
-        // inside the same resident budget before paying for temporary-file I/O.
+        // Retain compressible cold pages inside the same resident budget before
+        // paying for temporary-file I/O.
         if(compact&&!compressed&&encoded.size()<=bytes.size()/4){
             if(encoded.capacity()>encoded.size())encoded.squeeze();
             QMutexLocker guard(&storage_->mutex);storage_->resident+=encoded.size()-residentBytes(*page);page->bytes=encoded;page->encodedReplica.clear();page->compressedResident=true;
@@ -85,8 +100,12 @@ void PagePool::makeRoom(qint64 bytes,const std::shared_ptr<Page> &exclude){
     }
 }
 std::shared_ptr<Page> PagePool::create(const QByteArray &bytes){
+    return create(bytes,{TiledImage::TileSize,TiledImage::TileSize});
+}
+std::shared_ptr<Page> PagePool::create(const QByteArray &bytes,QSize extent){
+    if(extent.width()<1||extent.height()<1||extent.width()>TiledImage::TileSize||extent.height()>TiledImage::TileSize||bytes.size()!=qint64(extent.width())*extent.height()*4)fail(QStringLiteral("像素分页尺寸无效。"));
     QMutexLocker admission(&storage_->ioMutex);makeRoom(bytes.size());
-    auto *raw=new Page;raw->storage=storage_;auto page=std::shared_ptr<Page>(raw,[](Page *page){
+    auto *raw=new Page;raw->storage=storage_;raw->extent=extent;auto page=std::shared_ptr<Page>(raw,[](Page *page){
         auto storage=page->storage;
         {QMutexLocker guard(&storage->mutex);storage->resident-=residentBytes(*page);if(page->inLru)storage->lru.erase(page->lruPosition);page->inLru=false;}
         if(!page->backing.isEmpty()){
@@ -102,11 +121,20 @@ std::shared_ptr<Page> PagePool::create(const QByteArray &bytes){
 }
 QByteArray PagePool::read(const std::shared_ptr<Page> &page){
     if(!page||page->storage!=storage_)fail(QStringLiteral("像素分页不属于当前资源存储。"));
+    if(auto *scope=PixelReadScope::current_){
+        auto bytes=scope->find(page);if(!bytes.isEmpty())return bytes;
+        QByteArray encoded;QString backing;
+        {QMutexLocker guard(&storage_->mutex);if(!page->compressedResident&&!page->bytes.isEmpty())return page->bytes;if(page->compressedResident)encoded=page->bytes;backing=page->backing;}
+        // A held Page owns its immutable backing file. No admission or eviction
+        // is needed for this bounded read-only workspace.
+        if(encoded.isEmpty()){QFile file(backing);if(!file.open(QIODevice::ReadOnly))fail(QStringLiteral("无法读取像素分页。"));encoded=file.readAll();}
+        bytes=qUncompress(encoded);if(bytes.size()!=qint64(page->extent.width())*page->extent.height()*4)fail(QStringLiteral("像素分页损坏。"));scope->keep(page,bytes);return bytes;
+    }
     const auto resident=[&](){QMutexLocker guard(&storage_->mutex);page->lastUse=++storage_->clock;if(page->inLru)storage_->lru.splice(storage_->lru.end(),storage_->lru,page->lruPosition);return page->compressedResident?QByteArray():page->bytes;};
     auto bytes=resident();if(!bytes.isEmpty())return bytes;QMutexLocker admission(&storage_->ioMutex);bytes=resident();if(!bytes.isEmpty())return bytes;
     QByteArray encoded;QString backing;qint64 retained=0;{QMutexLocker guard(&storage_->mutex);backing=page->backing;retained=residentBytes(*page);if(page->compressedResident)encoded=page->bytes;}
     if(encoded.isEmpty()){QFile file(backing);if(!file.open(QIODevice::ReadOnly))fail(QStringLiteral("无法读取像素分页。"));encoded=file.readAll();}bytes=qUncompress(encoded);
-    if(bytes.size()!=TiledImage::TileSize*TiledImage::TileSize*4)fail(QStringLiteral("像素分页损坏。"));
+    if(bytes.size()!=qint64(page->extent.width())*page->extent.height()*4)fail(QStringLiteral("像素分页损坏。"));
     // Pages are immutable: preserve their compact representation while hot so
     // another eviction can reuse it. Both allocations count against the budget.
     const bool keepEncoded=backing.isEmpty()&&bytes.size()+encoded.size()<=storage_->residentLimit;
@@ -116,7 +144,7 @@ QByteArray PagePool::read(const std::shared_ptr<Page> &page){
 QRect PagePool::alphaBounds(const std::shared_ptr<Page> &page){
     if(!page||page->storage!=storage_)fail(QStringLiteral("像素分页不属于当前资源存储。"));
     {QMutexLocker guard(&storage_->mutex);if(page->boundsComputed)return page->alphaBounds;}
-    const auto bytes=read(page);QRect bounds;int left=512,top=512,right=-1,bottom=-1;for(int y=0;y<512;++y)for(int x=0;x<512;++x)if(uchar(bytes[(y*512+x)*4+3])){left=std::min(left,x);top=std::min(top,y);right=std::max(right,x);bottom=std::max(bottom,y);}if(right>=left)bounds=QRect(QPoint(left,top),QPoint(right,bottom));QMutexLocker guard(&storage_->mutex);page->alphaBounds=bounds;page->boundsComputed=true;return bounds;
+    const auto bytes=read(page);const int width=page->extent.width(),height=page->extent.height();QRect bounds;int left=width,top=height,right=-1,bottom=-1;for(int y=0;y<height;++y)for(int x=0;x<width;++x)if(uchar(bytes[(y*width+x)*4+3])){left=std::min(left,x);top=std::min(top,y);right=std::max(right,x);bottom=std::max(bottom,y);}if(right>=left)bounds=QRect(QPoint(left,top),QPoint(right,bottom));QMutexLocker guard(&storage_->mutex);page->alphaBounds=bounds;page->boundsComputed=true;return bounds;
 }
 void PagePool::trim(){
     QMutexLocker admission(&storage_->ioMutex);std::vector<std::shared_ptr<Page>> pages;{QMutexLocker guard(&storage_->mutex);collect();for(const auto &weak:pages_)if(auto page=weak.lock())pages.push_back(std::move(page));}for(const auto &page:pages)spill(page);
@@ -151,10 +179,11 @@ QImage TiledImage::region(QRect rectangle) const {
             auto it = pages_.constFind(key(tx, ty));
             if (it == pages_.cend()) continue;
             const auto bytes = pool_->read(it.value());
+            const int stride=it.value()->extent.width();
             const auto part = clipped.intersected(QRect(tx * TileSize, ty * TileSize, TileSize, TileSize));
             for (int y = part.top(); y <= part.bottom(); ++y)
                 memcpy(result.scanLine(y - rectangle.y()) + (part.x() - rectangle.x()) * 4,
-                       bytes.constData() + ((y - ty * TileSize) * TileSize + part.x() - tx * TileSize) * 4,
+                       bytes.constData() + ((y - ty * TileSize) * stride + part.x() - tx * TileSize) * 4,
                        size_t(part.width()) * 4);
         }
     return result;
@@ -168,14 +197,17 @@ void TiledImage::replaceRegion(QPoint origin, const QImage &input,const std::fun
     for (int ty = clipped.top() / TileSize; ty <= clipped.bottom() / TileSize; ++ty)
         for (int tx = clipped.left() / TileSize; tx <= clipped.right() / TileSize; ++tx) {
             check();const int index = key(tx, ty);
-            auto bytes = pages_.contains(index) ? pool_->read(pages_[index]) : QByteArray(TileSize * TileSize * 4, '\0');
+            // Edge pages keep only real source pixels; small layers do not need
+            // a 512-square allocation or compression of transparent padding.
+            const QSize extent(std::min(TileSize,width_-tx*TileSize),std::min(TileSize,height_-ty*TileSize));
+            auto bytes = pages_.contains(index) ? pool_->read(pages_[index]) : QByteArray(qint64(extent.width())*extent.height()*4, '\0');
             const auto part = clipped.intersected(QRect(tx * TileSize, ty * TileSize, TileSize, TileSize));
             for (int y = part.top(); y <= part.bottom(); ++y)
-                memcpy(bytes.data() + ((y - ty * TileSize) * TileSize + part.x() - tx * TileSize) * 4,
+                memcpy(bytes.data() + ((y - ty * TileSize) * extent.width() + part.x() - tx * TileSize) * 4,
                        image.constScanLine(y - origin.y()) + (part.x() - origin.x()) * 4, size_t(part.width()) * 4);
             if (pages_.contains(index) && bytes == pool_->read(pages_[index])) continue;
             if (std::all_of(bytes.cbegin(),bytes.cend(),[](char value) { return value == 0; })) { next.remove(index); continue; }
-            next[index] = pool_->create(bytes);
+            next[index] = pool_->create(bytes,extent);
         }
     check();if(next!=pages_){identity_=std::make_shared<Identity>();pages_=std::move(next);}
 }

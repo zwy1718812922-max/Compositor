@@ -18,6 +18,7 @@
 #include "render/viewport-render.h"
 #include "render/text-layout.h"
 #include "raster/brush-stroke.h"
+#include "raster/pixel-read-scope.h"
 #include "domain/layer-commands.h"
 #include "domain/layer-flatten.h"
 #include "domain/affine.h"
@@ -357,6 +358,10 @@ private slots:
             if(masked){QPainter painter(&reference);painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);painter.drawImage(0,0,renderMask(local,native.rectangle));}
             reference=applyEffects(reference,local.properties,1,QPointF(native.rectangle.topLeft()),local.attachments);QCOMPARE(native.pixels,reference);
         }
+        // A native layer above the single-copy limit keeps exact pixels across
+        // 511-row bands and source page boundaries, including transparent padding.
+        QImage largeNativePixels(4100,1031,QImage::Format_RGBA8888);largeNativePixels.fill(QColor(53,109,171,93));largeNativePixels.setPixelColor(512,511,Qt::transparent);largeNativePixels.setPixelColor(513,512,QColor(201,37,91,177));largeNativePixels.setPixelColor(4099,1030,QColor(11,251,47,23));
+        Layer largeNative{baseLayer(QStringLiteral("raster"),QStringLiteral("Native band reference")),TiledImage::fromImage(largeNativePixels,pool),{}};const auto largeInk=nativeLayerSurface(largeNative,.178875);QVERIFY(qint64(largeInk.rectangle.width())*largeInk.rectangle.height()>4LL*1024*1024);QCOMPARE(largeInk.pixels,renderLayerContent(largeNative,largeInk.rectangle));
         // Restricting native text coverage must match full-frame gamma blending,
         // including translucent pixels, fractional placement, rotation and clipping.
         QImage glyphs(61,37,QImage::Format_RGBA8888);for(int y=0;y<glyphs.height();++y)for(int x=0;x<glyphs.width();++x)glyphs.setPixelColor(x,y,QColor(31,99,173,(x*13+y*19)%256));
@@ -576,6 +581,30 @@ Start-Sleep -Seconds 120
         QVERIFY(pool->stats().resident <= 2*1024*1024);QVERIFY(pool->stats().resident<qint64(pixels.allocatedTiles())*512*512*4);QCOMPARE(pool->stats().disk,qint64(0));
         for (int x : {0,512,1024,1536}) QCOMPARE(pixels.pixel(x,0),QColor(x%255,60,90,127));
         pool->trim(); QCOMPARE(pool->stats().resident,qint64(0));QVERIFY(pool->stats().disk>0); QCOMPARE(pixels.pixel(1536,0),QColor(1536%255,60,90,127));
+    }
+    void compactEdgePagesPreservePixelsBoundsAndCopies(){
+        for(const auto size:{QSize(1,1),QSize(17,23),QSize(511,509),QSize(513,519),QSize(1025,1),QSize(1,1025)}){
+            auto pool=std::make_shared<PagePool>(2LL*1024*1024,32LL*1024*1024);QImage image(size,QImage::Format_RGBA8888);quint32 random=0x73a51c29;
+            for(qsizetype i=0;i<image.sizeInBytes();++i){random^=random<<13;random^=random>>17;random^=random<<5;image.bits()[i]=uchar(random);}image.setPixelColor(0,0,QColor(7,11,13,211));image.setPixelColor(size.width()-1,size.height()-1,QColor(17,23,89,173));
+            const auto expected=QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char *>(image.constBits()),image.sizeInBytes()),QCryptographicHash::Sha256);const auto pixels=TiledImage::fromImage(image,pool);const auto identity=pixels.contentIdentity();
+            QCOMPARE(pool->stats().resident,image.sizeInBytes());QCOMPARE(pool->stats().disk,qint64(0));QCOMPARE(pixels.region(QRect({},size)),image);QCOMPARE(pixels.pixelHash(),expected);QCOMPARE(pixels.contentBounds(),QRect({},size));QCOMPARE(pixels.contentBounds(true),QRect({},size));
+            const auto outside=pixels.region(QRect(-2,-3,size.width()+4,size.height()+6));QCOMPARE(outside.pixelColor(0,0),QColor(Qt::transparent));QCOMPARE(outside.pixelColor(2,3),image.pixelColor(0,0));QCOMPARE(outside.pixelColor(size.width()+1,size.height()+2),image.pixelColor(size.width()-1,size.height()-1));
+            auto edited=pixels;const QPointF last(size.width()-.5,size.height()-.5);edited.paintSegment(last,last,2,1,Qt::red,1,false);QCOMPARE(edited.pixel(size.width()-1,size.height()-1),QColor(Qt::red));QCOMPARE(pixels.pixelHash(),expected);QCOMPARE(pixels.contentIdentity(),identity);QVERIFY(edited.contentIdentity()!=identity);
+            pool->trim();QCOMPARE(pool->stats().resident,qint64(0));QVERIFY(pool->stats().disk>0);QCOMPARE(pixels.region(QRect({},size)),image);QCOMPARE(pixels.pixelHash(),expected);QVERIFY(pool->stats().resident<=2LL*1024*1024);
+            if(size==QSize(513,519)){QTemporaryDir directory;auto snapshot=blankDocument(size,pool);snapshot.layers[0].pixels=pixels;const auto path=directory.filePath(QStringLiteral("compact-edges.ccompx"));ProjectStore::save(path,snapshot);const auto reopened=ProjectStore::load(path,pool);QCOMPARE(reopened.layers[0].pixels.pixelHash(),expected);}
+        }
+    }
+    void transientPixelReadsKeepWorkingSetAndBoundTheirCache(){
+        auto pool=std::make_shared<PagePool>(2LL*1024*1024,32LL*1024*1024);std::vector<std::shared_ptr<Page>> pages;std::vector<QByteArray> hashes;
+        for(int i=0;i<20;++i){const QByteArray bytes(512*512*4,char('a'+i));hashes.push_back(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256));pages.push_back(pool->create(bytes));}
+        QVERIFY(pages.front()->compressedResident);const auto before=pool->stats();
+        {PixelReadScope scan;const auto first=pool->read(pages.front());{PixelReadScope nested;QVERIFY(pool->read(pages.front()).constData()==first.constData());}for(size_t i=0;i<pages.size();++i)QCOMPARE(QCryptographicHash::hash(pool->read(pages[i]),QCryptographicHash::Sha256),hashes[i]);QCOMPARE(pool->stats().resident,before.resident);QCOMPARE(pool->stats().disk,before.disk);QVERIFY(pages.front()->compressedResident);}
+        (void)pool->read(pages.front());QVERIFY(!pages.front()->compressedResident);QVERIFY(!pages.front()->encodedReplica.isEmpty());pool->trim();const auto cold=pool->stats();QCOMPARE(cold.resident,qint64(0));QVERIFY(cold.disk>0);
+        auto other=std::make_shared<PagePool>(2LL*1024*1024,32LL*1024*1024);const auto foreign=other->create(QByteArray(512*512*4,'z'));other->trim();QCOMPARE(foreign->id,pages.front()->id);
+        {PixelReadScope scan;const auto first=pool->read(pages.front());{PixelReadScope nested;QVERIFY(pool->read(pages.front()).constData()==first.constData());}
+            for(size_t i=1;i<=16;++i)QCOMPARE(QCryptographicHash::hash(pool->read(pages[i]),QCryptographicHash::Sha256),hashes[i]);const auto reloaded=pool->read(pages.front());QVERIFY(reloaded.constData()!=first.constData());QCOMPARE(QCryptographicHash::hash(reloaded,QCryptographicHash::Sha256),hashes.front());QCOMPARE(other->read(foreign),QByteArray(512*512*4,'z'));
+            QCOMPARE(pool->stats().resident,cold.resident);QCOMPARE(pool->stats().disk,cold.disk);QCOMPARE(other->stats().resident,qint64(0));QVERIFY(pages.front()->bytes.isEmpty());}
+        (void)pool->read(pages.front());QVERIFY(!pages.front()->bytes.isEmpty());QVERIFY(pool->stats().resident>0);QVERIFY(pool->stats().resident<=2LL*1024*1024);
     }
     void compressedResidentPagesPromoteAndPreserveCopies(){
         constexpr qint64 limit=2LL*1024*1024;auto pool=std::make_shared<PagePool>(limit,32LL*1024*1024);std::vector<std::shared_ptr<Page>> pages;std::vector<QByteArray> hashes;

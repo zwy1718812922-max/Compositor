@@ -1,6 +1,7 @@
 #include "filtered-raster.h"
 #include "cancellation.h"
 #include "compositor.h"
+#include "raster/pixel-read-scope.h"
 #include "filters.h"
 #include "canvas-blur.h"
 #include "text-layout.h"
@@ -19,6 +20,7 @@
 #include <QPainterPath>
 #include <QTextLayout>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 
 namespace compositor {
@@ -122,8 +124,11 @@ static QImage renderMaskRegion(const Layer &layer,QRectF rectangle,QSize size,do
         // The unblurred surface is opaque ARGB32; blur returns straight RGBA.
         // Read the same eight-bit channels without constructing a QColor per pixel.
         const double density=props.value(s("density")).toDouble(1);const bool rgba=expanded.format()==QImage::Format_RGBA8888;
+        std::array<int,256> grayAlpha;for(int gray=0;gray<256;++gray){const double value=gray*.2126+gray*.7152+gray*.0722;grayAlpha[size_t(gray)]=qRound(255*(1-density)+value*density);}
         for(int y=0;renderingContinues(y,size.height());++y){const auto *source=expanded.constScanLine(y+pad)+pad*4;auto *target=reinterpret_cast<QRgb *>(mask.scanLine(y));
-            for(int x=0;x<size.width();++x){const auto pixel=rgba?qRgb(source[x*4],source[x*4+1],source[x*4+2]):reinterpret_cast<const QRgb *>(source)[x];const double value=qRed(pixel)*.2126+qGreen(pixel)*.7152+qBlue(pixel)*.0722;target[x]=qRgba(255,255,255,qRound(255*(1-density)+value*density));}
+            for(int x=0;x<size.width();++x){const auto pixel=rgba?qRgb(source[x*4],source[x*4+1],source[x*4+2]):reinterpret_cast<const QRgb *>(source)[x];const int red=qRed(pixel),green=qGreen(pixel),blue=qBlue(pixel);int alpha;
+                if(red==green&&green==blue)alpha=grayAlpha[size_t(red)];else{const double value=red*.2126+green*.7152+blue*.0722;alpha=qRound(255*(1-density)+value*density);}target[x]=qRgba(255,255,255,alpha);
+            }
         }return mask;
     }
 QImage renderMask(const Layer &layer,QRect rectangle,double scale){return renderMaskRegion(layer,QRectF(rectangle),QSize(std::max(1,qRound(rectangle.width()*scale)),std::max(1,qRound(rectangle.height()*scale))),scale);}
@@ -147,12 +152,27 @@ NativeLayerSurface nativeLayerSurface(const Layer &layer,double minimumScale){
         const auto filters=local.properties.value(s("filters")).toArray(),corners=local.properties.value(s("cornerRadii")).toArray();
         const bool filtered=std::any_of(filters.begin(),filters.end(),[](const QJsonValue &entry){const auto filter=entry.toObject();return filter.value(s("enabled")).toBool(true)&&filter.value(s("strength")).toDouble(1)>0;});
         const bool rounded=local.type()==s("raster")&&std::any_of(corners.begin(),corners.end(),[](const QJsonValue &value){return value.toDouble()>0;});
+        {
+        PixelReadScope readScope(qint64(bounds.width())*bounds.height()>4LL*1024*1024);
         // Integer, unfiltered pixels need no resampling or overlapping tile
         // draws. Keep the same transparent padding and premultiplication.
         const auto matrix=layerTransform(local.properties);const bool identity=matrix.m11()==1&&matrix.m22()==1&&matrix.m12()==0&&matrix.m21()==0&&matrix.dx()==0&&matrix.dy()==0;
-        if(density==1&&!local.pixels.isNull()&&identity&&!filtered&&!rounded&&qint64(bounds.width())*bounds.height()<=4LL*1024*1024)ink=local.pixels.region(bounds).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if(density==1&&!local.pixels.isNull()&&identity&&!filtered&&!rounded){
+            if(qint64(bounds.width())*bounds.height()<=4LL*1024*1024)ink=local.pixels.region(bounds).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            else{
+                ink=QImage(projected,QImage::Format_ARGB32_Premultiplied);if(ink.isNull())throw std::runtime_error("Cannot allocate native layer surface");ink.fill(Qt::transparent);
+                const auto source=bounds.intersected(QRect({},local.pixels.size()));const int bandRows=std::max(1,std::min(512,int(2LL*1024*1024/std::max(1,source.width()))));
+                // Keep the pair of straight/premultiplied band images within
+                // 16 MiB while preserving the complete native pixel grid.
+                for(int y=source.top();y<=source.bottom();y+=bandRows){checkRenderCancellation();const int height=std::min(bandRows,source.bottom()-y+1);const auto band=local.pixels.region(QRect(source.x(),y,source.width(),height)).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                    for(int row=0;renderingContinues(row,height);++row)std::memcpy(ink.scanLine(y-bounds.y()+row)+(source.x()-bounds.x())*4,band.constScanLine(row),size_t(source.width())*4);
+                }
+            }
+        }
         else{ink=QImage(projected,QImage::Format_ARGB32_Premultiplied);ink.fill(Qt::transparent);QPainter painter(&ink);painter.setRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.scale(density,density);painter.translate(-bounds.x(),-bounds.y());drawLayer(painter,local,bounds);}
-        if(!local.mask.isNull()&&mask.value(s("enabled")).toBool(true)){const auto alpha=renderMask(local,bounds,density);QPainter painter(&ink);painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);painter.drawImage(0,0,alpha);}ink=applyEffects(ink,local.properties,density,QPointF(bounds.topLeft())*density,local.attachments);QMutexLocker lock(&mutex);surfaces.insert(key,new QImage(ink),int(ink.sizeInBytes()));}
+        if(!local.mask.isNull()&&mask.value(s("enabled")).toBool(true)){const auto alpha=renderMask(local,bounds,density);QPainter painter(&ink);painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);painter.drawImage(0,0,alpha);}
+        }
+        ink=applyEffects(ink,local.properties,density,QPointF(bounds.topLeft())*density,local.attachments);QMutexLocker lock(&mutex);surfaces.insert(key,new QImage(ink),int(ink.sizeInBytes()));}
     return {ink,bounds};
 }
 QImage render(const Snapshot &snapshot,QRect requestedRectangle,double scale,bool proof,bool whiteBackground,bool interactive,QRect outputClip,bool cacheNativeSurfaces) {

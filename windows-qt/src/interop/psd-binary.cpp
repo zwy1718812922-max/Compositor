@@ -45,7 +45,7 @@ void descriptor(Writer &w,const QJsonObject &object,int depth){require(depth<=32
 class EngineParser {
     QByteArrayView b_;qsizetype at_=0;int count_=0;
     void space(){while(at_<b_.size()&&(b_[at_]==' '||b_[at_]=='\n'||b_[at_]=='\r'||b_[at_]=='\t'||b_[at_]==0))++at_;}
-    QByteArray token(){space();const auto start=at_;while(at_<b_.size()&&!QByteArray(" \n\r\t[]<>()").contains(b_[at_]))++at_;require(at_>start,"Invalid PSD text token");return b_.sliced(start,at_-start).toByteArray();}
+    QByteArray token(){static const QByteArray delimiters(" \n\r\t[]<>()");space();const auto start=at_;while(at_<b_.size()&&!delimiters.contains(b_[at_]))++at_;require(at_>start,"Invalid PSD text token");return b_.sliced(start,at_-start).toByteArray();}
     QJsonValue value(int depth){require(depth<=32&&++count_<=200000,"PSD text engine complexity exceeded");space();require(at_<b_.size(),"Truncated PSD text engine");const auto c=b_[at_++];
         if(c=='<'&&at_<b_.size()&&b_[at_++]=='<'){QJsonObject o;for(;;){space();require(at_+1<b_.size(),"Unclosed PSD text dictionary");if(b_[at_]=='>'&&b_[at_+1]=='>'){at_+=2;return o;}require(b_[at_++]=='/',"Invalid PSD text key");const auto key=QString::fromLatin1(token());require(!o.contains(key),"Duplicate PSD text key");o[key]=value(depth+1);}}
         if(c=='['){QJsonArray a;for(;;){space();require(at_<b_.size(),"Unclosed PSD text array");if(b_[at_]==']'){++at_;return a;}a.append(value(depth+1));}}
