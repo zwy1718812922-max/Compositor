@@ -15,6 +15,7 @@
 #include <QCache>
 
 namespace compositor {
+class TranslationPlan;
 class CanvasSurface;
 class CanvasTextSurface;
 class CanvasView : public QWidget {
@@ -205,6 +206,7 @@ private:
     QString hiddenTransformId_;
     bool transformDismissed_=false;
     void paintCanvas(QPainter &painter,bool content=true,bool overlays=true);
+    std::unique_ptr<TranslationPlan> moveTranslation_;
     struct MoveScene;
     std::shared_ptr<MoveScene> moveScene_;
     bool propertyInteraction_=false;

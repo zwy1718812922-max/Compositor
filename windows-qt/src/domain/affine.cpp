@@ -1,4 +1,5 @@
 #include "affine.h"
+#include "schema.h"
 #include "layer-commands.h"
 #include "persistence/project-store.h"
 #include <QJsonArray>
@@ -24,4 +25,16 @@ void translateSelection(Snapshot &snapshot,QPointF delta,bool maskOnly){require(
     QSet<QString> moving;for(const auto &layer:snapshot.layers){auto current=&layer;while(current){if(selected.contains(current->id())){moving.insert(layer.id());break;}const auto parent=current->properties.value(s("parentId")).toString();current=parent.isEmpty()?nullptr:snapshot.find(parent);}}
     for(const auto &id:moving){auto *layer=snapshot.find(id);require(!layerLocked(snapshot,*layer),"Selected subtree contains locked layers");if(layer->type()!=s("group")||layer->properties.contains(s("artboard")))transformLayerProperties(*layer,{{s("x"),layer->properties.value(s("x")).toDouble()+delta.x()},{s("y"),layer->properties.value(s("y")).toDouble()+delta.y()}});else if(!layer->mask.isNull()){auto mask=layer->properties.value(s("mask")).toObject();if(mask.value(s("linked")).toBool()){mask[s("x")]=mask.value(s("x")).toDouble()+delta.x();mask[s("y")]=mask.value(s("y")).toDouble()+delta.y();layer->properties[s("mask")]=mask;}}}validateMetadata(ProjectStore::metadata(snapshot));
 }
+TranslationPlan::TranslationPlan(Snapshot baseline,bool maskOnly):baseline_(std::move(baseline)),maskOnly_(maskOnly){
+    validateMetadata(ProjectStore::metadata(baseline_));auto selected=baseline_.selectedLayers;if(!selected.contains(baseline_.activeId()))selected={baseline_.activeId()};
+    for(size_t i=0;i<baseline_.layers.size();++i){const auto &layer=baseline_.layers[i];const Layer *current=&layer;while(current){if(maskOnly_?current->id()==baseline_.activeId():selected.contains(current->id())){require(!layerLocked(baseline_,layer),"Selected subtree contains locked layers");if(maskOnly_)require(!layer.mask.isNull(),"Choose an unlocked mask");moving_.push_back(i);break;}if(maskOnly_)break;const auto parent=current->properties.value(s("parentId")).toString();current=parent.isEmpty()?nullptr:baseline_.find(parent);}}
+}
+Snapshot TranslationPlan::translated(QPointF delta)const{
+    require(std::isfinite(delta.x())&&std::isfinite(delta.y()),"Invalid movement");auto result=baseline_;
+    for(const auto index:moving_){auto &layer=result.layers[index];if(maskOnly_||(layer.type()==s("group")&&!layer.properties.contains(s("artboard")))){auto mask=layer.properties.value(s("mask")).toObject();if(maskOnly_||(!layer.mask.isNull()&&mask.value(s("linked")).toBool())){mask[s("x")]=mask.value(s("x")).toDouble()+delta.x();mask[s("y")]=mask.value(s("y")).toDouble()+delta.y();layer.properties[s("mask")]=mask;}}
+        else transformLayerProperties(layer,{{s("x"),layer.properties.value(s("x")).toDouble()+delta.x()},{s("y"),layer.properties.value(s("y")).toDouble()+delta.y()}});
+        const double x=layer.properties.value(s("x")).toDouble(),y=layer.properties.value(s("y")).toDouble();require(std::isfinite(x)&&std::isfinite(y)&&std::abs(x)<=100000&&std::abs(y)<=100000,"Invalid transform or opacity");validateLayerDetails(layer.properties,baseline_.properties.value(s("version")).toInt());
+    }return result;
+}
+
 }

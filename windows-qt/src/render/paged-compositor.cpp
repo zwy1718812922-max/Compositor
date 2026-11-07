@@ -108,7 +108,7 @@ template<class Compose> static void composeSourcePages(TiledImage &output,bool p
     }
     while(!pending.empty())publish();
 }
-TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled,SourcePresentationStats *stats,const Snapshot *previous,const TiledImage *previousPixels){
+TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled,SourcePresentationStats *stats,const Snapshot *previous,const TiledImage *previousPixels,double displayDensity){
     const QScopedValueRollback<bool> cacheScope(presentationCacheActive,true);const RenderCancellationScope scope(cancelled);checkRenderCancellation();SourcePresentationStats measured;SourceSurfaceCapture capture{&snapshot,&measured,0};const QScopedValueRollback<SourceSurfaceCapture *> surfaceScope(sourceSurfaceCapture,&capture);
     // An unchanged, full-canvas raster already is the exact composited source.
     // Share its immutable pages instead of duplicating a 16K image for display.
@@ -131,8 +131,10 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
     }
     // Prepare each native surface once, then reuse it for the sharp source and
     // subsequent gestures. Complex or oversized documents keep the paged path.
+    // Oversized plain rasters also warm the density needed by the current view.
+    // The composited source remains full resolution; the first drag reuses this cache.
     QHash<QString,NativeLayerSurface> preparedSurfaces;
-    const auto warm=[&]{QElapsedTimer timer;timer.start();const PixelReadScope reads(true);qint64 held=0;for(const auto &layer:snapshot.layers)if(layerIsRendered(snapshot,layer)){checkRenderCancellation();if(measured.layerSurfaces.contains(layer.id()))continue;const auto surface=nativeLayerSurface(layer,1);if(reusable&&held+surface.pixels.sizeInBytes()<=192LL*1024*1024){preparedSurfaces.insert(layer.id(),surface);held+=surface.pixels.sizeInBytes();}}measured.warmMs=timer.nsecsElapsed()/1e6;};
+    const auto warm=[&]{QElapsedTimer timer;timer.start();const PixelReadScope reads(true);qint64 held=0;for(const auto &layer:snapshot.layers)if(layerIsRendered(snapshot,layer)){checkRenderCancellation();if(measured.layerSurfaces.contains(layer.id()))continue;auto surface=nativeLayerSurface(layer,1);if(surface.pixels.isNull()&&displayDensity>0&&displayDensity<1&&layer.type()==s("raster")&&layer.mask.isNull()&&!hasEffects(layer)&&layer.properties.value(s("filters")).toArray().isEmpty())nativeLayerSurface(layer,displayDensity);if(reusable&&held+surface.pixels.sizeInBytes()<=192LL*1024*1024){preparedSurfaces.insert(layer.id(),surface);held+=surface.pixels.sizeInBytes();}}measured.warmMs=timer.nsecsElapsed()/1e6;};
     TiledImage output;QElapsedTimer timer;if(reusable){
         warm();timer.start();output=TiledImage(snapshot.size().width(),snapshot.size().height(),pool);const int halo=maskHalo(snapshot);const PresentationPlan plan(snapshot);
         // Preparation and mip construction are sequential phases of the same
