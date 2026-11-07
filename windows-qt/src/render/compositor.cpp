@@ -62,6 +62,15 @@ QPainterPath shapePath(const QJsonObject &shape) {
     } else if (kind == s("path")) return curvePath(shape);
     return path;
 }
+// Cache only source bytes for a large uniform raster. Keep the original tile
+// rectangles, sampling, clipping, and premultiplication in the painter unchanged.
+static QColor uniformRasterColor(const TiledImage &pixels){
+    const qint64 area=qint64(pixels.width())*pixels.height();if(area<=16LL*1024*1024||area>64LL*1024*1024)return {};const auto key=pixels.contentIdentity();static QMutex mutex;static QCache<QByteArray,QColor> colors(128);{QMutexLocker lock(&mutex);if(auto *color=colors.object(key))return *color;}
+    const PixelReadScope reads(true);const auto first=pixels.region(QRect(0,0,1,1));QColor result=first.pixelColor(0,0);const auto expected=*reinterpret_cast<const quint32 *>(first.constBits());if(result.alpha()!=255)result=QColor();
+    for(int y=0;result.isValid()&&y<pixels.height();y+=512)for(int x=0;result.isValid()&&x<pixels.width();x+=512){checkRenderCancellation();const auto tile=pixels.region(QRect(x,y,std::min(512,pixels.width()-x),std::min(512,pixels.height()-y)));for(int row=0;result.isValid()&&row<tile.height();++row){const auto *data=reinterpret_cast<const quint32 *>(tile.constScanLine(row));for(int column=0;column<tile.width();++column)if(data[column]!=expected){result=QColor();break;}}}
+    QMutexLocker lock(&mutex);colors.insert(key,new QColor(result));return result;
+}
+static QImage rasterRegion(const TiledImage &pixels,QRect region,const QColor &uniform){if(!uniform.isValid()||!QRect({},pixels.size()).contains(region))return pixels.region(region);QImage image(region.size(),QImage::Format_RGBA8888);image.fill(uniform);return image;}
 static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,bool stableTiles=false) {
     checkRenderCancellation();
     const auto &l = layer.properties; const auto transform = layerTransform(l);
@@ -74,11 +83,12 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
         const auto deviceInverse=painter.combinedTransform().inverted();const int halo=std::min(16384,int(std::ceil(2*std::max(std::hypot(deviceInverse.m11(),deviceInverse.m12()),std::hypot(deviceInverse.m21(),deviceInverse.m22()))))+2);
         const auto device=painter.combinedTransform();const auto filters=l.value(s("filters")).toArray();const bool filtered=std::any_of(filters.begin(),filters.end(),[](const QJsonValue &value){const auto filter=value.toObject();return filter.value(s("enabled")).toBool(true)&&filter.value(s("strength")).toDouble(1)>0;});const bool tiled=!filtered&&halo<=1024&&device.m12()==0&&device.m21()==0;
         if(filtered){drawFilteredRaster(painter,layer.pixels,filters);painter.restore();return;}
+        const auto uniform=uniformRasterColor(layer.pixels);
         // Exact integer translation needs neither a sampling halo nor repeated
         // padded subtiles. Retain the painter's existing clipping and opacity.
         if(transform.m11()==1&&transform.m22()==1&&transform.m12()==0&&transform.m21()==0&&device.m11()==1&&device.m22()==1&&device.m12()==0&&device.m21()==0&&device.dx()==std::floor(device.dx())&&device.dy()==std::floor(device.dy())){
             const auto exact=inverse.mapRect(QRectF(documentRect)).toAlignedRect().intersected(QRect({},layer.pixels.size()));
-            if(qint64(exact.width())*exact.height()<=16LL*1024*1024){if(!exact.isEmpty())painter.drawImage(exact.topLeft(),layer.pixels.region(exact));painter.restore();return;}
+            if(qint64(exact.width())*exact.height()<=16LL*1024*1024){if(!exact.isEmpty())painter.drawImage(exact.topLeft(),rasterRegion(layer.pixels,exact,uniform));painter.restore();return;}
         }
         auto source = inverse.mapRect(QRectF(documentRect)).toAlignedRect().adjusted(-halo,-halo,halo,halo).intersected(QRect({},layer.pixels.size()));
         // Retain the original image edge geometry for bounded small projections.
@@ -92,7 +102,7 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
                 painter.save();const bool antialias=painter.testRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::Antialiasing,false);auto clip=QRectF(part);if(part.left()==source.left())clip.setLeft(clip.left()-halo);if(part.top()==source.top())clip.setTop(clip.top()-halo);if(part.right()==source.right())clip.setRight(clip.right()+halo);if(part.bottom()==source.bottom())clip.setBottom(clip.bottom()+halo);painter.setClipRect(clip,Qt::IntersectClip);painter.setRenderHint(QPainter::Antialiasing,antialias);
                 // Sample once in document coordinates. Independently rounding
                 // a prescaled tile changes its filter and phase as the crop moves.
-                painter.drawImage(padded.topLeft(),layer.pixels.region(padded));painter.restore();
+                painter.drawImage(padded.topLeft(),rasterRegion(layer.pixels,padded,uniform));painter.restore();
             }
         }
     } else if (type == s("shape")) {
@@ -150,7 +160,7 @@ NativeLayerSurface nativeLayerSurface(const Layer &layer,double minimumScale){
     if(layer.type()==s("text")||qint64(bounds.width())*bounds.height()<=16LL*1024*1024)density=1;
     while(qint64(std::ceil(bounds.width()*density))*qint64(std::ceil(bounds.height()*density))>16LL*1024*1024&&density/2>=std::min(1.,minimumScale))density/=2;
     const QSize projected(std::max(1,qCeil(bounds.width()*density)),std::max(1,qCeil(bounds.height()*density)));
-    if(qint64(projected.width())*projected.height()>16LL*1024*1024)return {};
+    if(qint64(projected.width())*projected.height()>16LL*1024*1024){if(!local.pixels.isNull())uniformRasterColor(local.pixels);return {};}
     auto properties=local.properties;for(const auto &key:{s("id"),s("smartObject"),s("psdEffects"),s("opacity"),s("blend"),s("parentId"),s("visible"),s("name")})properties.remove(key);
     QByteArray bytes=QJsonDocument(properties).toJson(QJsonDocument::Compact)+local.pixels.contentIdentity()+local.mask.contentIdentity()+QByteArray::number(density,'g',17);
     for(auto it=layer.attachments.cbegin();it!=layer.attachments.cend();++it)if(it.key().startsWith(s("pattern/")))bytes+=QCryptographicHash::hash(it.value(),QCryptographicHash::Sha256);
@@ -251,6 +261,19 @@ QImage render(const Snapshot &snapshot,QRect requestedRectangle,double scale,boo
                 if(ink!=prepared->cend()&&!ink->pixels.isNull()&&ink->pixels.size()==ink->rectangle.size()){
                     const QPointF at=QPointF(props.value(s("x")).toDouble(),props.value(s("y")).toDouble())+QPointF(ink->rectangle.topLeft())-rectangle.topLeft();
                     if(at.x()==std::floor(at.x())&&at.y()==std::floor(at.y())){QPainter painter(&target);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.setOpacity(props.value(s("opacity")).toDouble(1));painter.setCompositionMode(QPainter::CompositionMode_SourceOver);painter.drawImage(at,ink->pixels);continue;}
+                }
+            }
+            // Keep the same transparent intermediate and compositing order, but
+            // allocate only the native ink's covered device pixels. Small text and
+            // offscreen layers must not clear a viewport-sized image on every wheel frame.
+            if(interactive&&clipped.empty()&&layer.type()!=s("group")&&layer.type()!=s("adjustment")&&(cacheNativeSurfaces||effectsNeedGlobalBounds(props))){
+                const int padding=effectPadding(props)+4;if(!layerTransform(props).mapRect(QRectF({},layerSize(layer))).adjusted(-padding,-padding,padding,padding).intersects(rectangle))continue;
+                const auto ink=[&]{if(prepared){const auto cached=prepared->constFind(layer.id());if(cached!=prepared->cend())return *cached;}return nativeLayerSurface(layer,scale);}();
+                if(!ink.pixels.isNull()){
+                    const QPointF position(props.value(s("x")).toDouble(),props.value(s("y")).toDouble());const QRectF destination((position+QPointF(ink.rectangle.topLeft())-rectangle.topLeft())*scale,QSizeF(ink.rectangle.size())*scale);const QRect clip=destination.toAlignedRect().adjusted(-2,-2,2,2).intersected(QRect({},size));if(clip.isEmpty())continue;
+                    QImage image(clip.size(),QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);{QPainter painter(&image);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.translate(-clip.x(),-clip.y());painter.drawImage(destination,ink.pixels);}
+                    if(layer.type()==s("text")&&props.value(s("textBlendGamma")).toDouble()>0&&props.value(s("blend"))==s("source-over")&&!styled){auto base=target.copy(clip);blendTextGamma(base,image,props.value(s("opacity")).toDouble(1),props.value(s("textBlendGamma")).toDouble(1.45));QPainter painter(&target);painter.setCompositionMode(QPainter::CompositionMode_Source);painter.drawImage(clip.topLeft(),base);}
+                    else{QPainter painter(&target);painter.setOpacity(props.value(s("opacity")).toDouble(1));painter.setCompositionMode(blendMode(props.value(s("blend")).toString()));painter.drawImage(clip.topLeft(),image);}continue;
                 }
             }
             QRect surfaceCoverage;auto image=surface(layer,&surfaceCoverage);for(const auto *upper:clipped)if(upper->properties.value(s("visible")).toBool(true)&&upper->properties.value(s("opacity")).toDouble(1)>0){if(upper->type()==s("adjustment"))adjustment(image,*upper);else clipBlend(image,surface(*upper,nullptr),*upper);}

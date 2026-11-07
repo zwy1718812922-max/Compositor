@@ -60,6 +60,7 @@ QByteArray presentationIdentity(const Snapshot &snapshot){
 }
 static QRect presentationDamage(const Snapshot &before,const Snapshot &after){
     const QRect full({},after.size());auto a=before.properties,b=after.properties;a.remove(s("activeId"));b.remove(s("activeId"));if(a!=b||before.colorProfile!=after.colorProfile||before.layers.size()!=after.layers.size())return full;
+    bool translationOnly=true;for(size_t i=0;i<after.layers.size()&&translationOnly;++i){const auto &old=before.layers[i],&layer=after.layers[i];auto ap=old.properties,bp=layer.properties;for(const auto *key:{"x","y"}){ap.remove(s(key));bp.remove(s(key));}auto am=ap.value(s("mask")).toObject(),bm=bp.value(s("mask")).toObject();if(am.value(s("linked")).toBool()&&bm.value(s("linked")).toBool()){for(const auto *key:{"x","y"}){am.remove(s(key));bm.remove(s(key));}ap[s("mask")]=am;bp[s("mask")]=bm;}translationOnly=ap==bp&&old.pixels.sameContent(layer.pixels)&&old.mask.sameContent(layer.mask)&&old.attachments==layer.attachments;}
     QRect dirty;for(size_t i=0;i<after.layers.size();++i){const auto &old=before.layers[i],&layer=after.layers[i];if(old.id()!=layer.id())return full;if(old.properties==layer.properties&&old.pixels.sameContent(layer.pixels)&&old.mask.sameContent(layer.mask)&&old.attachments==layer.attachments)continue;
         if(layer.type()==s("adjustment")||old.type()==s("adjustment"))return full;
         // Pixel-only edits on a plain raster affect its changed pages, not the
@@ -70,11 +71,12 @@ static QRect presentationDamage(const Snapshot &before,const Snapshot &after){
             continue;
         }
         dirty=dirty.united(surfaceBounds(before,old).adjusted(-2,-2,2,2)).united(surfaceBounds(after,layer).adjusted(-2,-2,2,2));
-        // A changed child can change an isolated group's effects or clipping.
-        for(const auto *scene:{&before,&after}){const Layer *parent=scene->find(layer.id());while(parent){const auto id=parent->properties.value(s("parentId")).toString();parent=id.isEmpty()?nullptr:scene->find(id);if(parent)dirty=dirty.united(surfaceBounds(*scene,*parent).adjusted(-2,-2,2,2));}}
+        // A pure translation preserves the clipping graph. Only ancestor effects
+        // can spread this change beyond the moved content's old/new bounds.
+        for(const auto *scene:{&before,&after}){const Layer *parent=scene->find(layer.id());while(parent){const auto id=parent->properties.value(s("parentId")).toString();parent=id.isEmpty()?nullptr:scene->find(id);if(parent&&(!translationOnly||hasEffects(*parent)))dirty=dirty.united(surfaceBounds(*scene,*parent).adjusted(-2,-2,2,2));}}
     }
     // Adjustment filters above the changed object can spread pixels globally.
-    if(!dirty.isEmpty())for(const auto *scene:{&before,&after})for(const auto &layer:scene->layers)if(layerIsRendered(*scene,layer)&&(layer.type()==s("adjustment")||layer.type()==s("fill")||layer.properties.value(s("clipping")).toBool()))return full;
+    if(!dirty.isEmpty())for(const auto *scene:{&before,&after})for(const auto &layer:scene->layers)if(layerIsRendered(*scene,layer)&&(layer.type()==s("adjustment")||layer.type()==s("fill")||(layer.properties.value(s("clipping")).toBool()&&!translationOnly)))return full;
     return dirty.intersected(full);
 }
 // A transparent, ordinary source-over layer outside this tile cannot affect
@@ -116,13 +118,6 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
         const auto &layer=snapshot.layers.front();const auto p=layer.properties;
         if(layer.type()==s("raster")&&layer.pixels.size()==snapshot.size()&&layer.mask.isNull()&&layerIsRendered(snapshot,layer)&&layerTransform(p).isIdentity()&&p.value(s("parentId")).toString().isEmpty()&&p.value(s("opacity")).toDouble(1)==1&&p.value(s("fillOpacity")).toDouble(1)==1&&p.value(s("blend")).toString(s("source-over"))==s("source-over")&&!p.value(s("clipping")).toBool()&&!hasEffects(layer)&&p.value(s("filters")).toArray().isEmpty()&&!p.contains(s("smartObject"))&&!p.contains(s("cornerRadii"))&&p.value(s("cornerRadius")).toDouble()==0){measured.reused=true;if(stats)*stats=measured;return layer.pixels;}
     }
-    if(previous&&previousPixels&&!previousPixels->isNull()&&previousPixels->size()==snapshot.size()){
-        auto dirty=presentationDamage(*previous,snapshot);const QRect full({},snapshot.size());
-        if(dirty!=full){QElapsedTimer elapsed;elapsed.start();auto output=*previousPixels;
-            if(!dirty.isEmpty()){dirty=QRect(QPoint(dirty.left()/512*512,dirty.top()/512*512),QPoint((dirty.right()/512+1)*512-1,(dirty.bottom()/512+1)*512-1)).intersected(full);const auto patch=renderTiled(snapshot,dirty,pool,true,cancelled);for(int y=0;y<dirty.height();y+=512){checkRenderCancellation();output.replaceRegion(dirty.topLeft()+QPoint(0,y),patch.region(QRect(0,y,dirty.width(),std::min(512,dirty.height()-y))),cancelled);}}
-            measured.incremental=true;measured.damage=dirty;measured.composeMs=elapsed.nsecsElapsed()/1e6;if(stats)*stats=measured;return output;
-        }
-    }
     if(!previous){const PixelReadScope reads(true);for(const auto &layer:snapshot.layers){checkRenderCancellation();if(!layer.pixels.isNull())layer.pixels.contentBounds(qint64(layer.pixels.width())*layer.pixels.height()>8LL*1024*1024);}}
     bool reusable=snapshot.properties.value(s("colorMode")).toString(s("RGB"))==s("RGB");qint64 bytes=0;
     for(const auto &layer:snapshot.layers){if(!layerIsRendered(snapshot,layer))continue;if(layer.type()==s("group")){if(hasEffects(layer))reusable=false;continue;}if(layer.type()!=s("raster")&&(layer.type()!=s("text")||layer.pixels.isNull())){reusable=false;continue;}
@@ -135,6 +130,20 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
     // The composited source remains full resolution; the first drag reuses this cache.
     QHash<QString,NativeLayerSurface> preparedSurfaces;
     const auto warm=[&]{QElapsedTimer timer;timer.start();const PixelReadScope reads(true);qint64 held=0;for(const auto &layer:snapshot.layers)if(layerIsRendered(snapshot,layer)){checkRenderCancellation();if(measured.layerSurfaces.contains(layer.id()))continue;auto surface=nativeLayerSurface(layer,1);if(surface.pixels.isNull()&&displayDensity>0&&displayDensity<1&&layer.type()==s("raster")&&layer.mask.isNull()&&!hasEffects(layer)&&layer.properties.value(s("filters")).toArray().isEmpty())nativeLayerSurface(layer,displayDensity);if(reusable&&held+surface.pixels.sizeInBytes()<=192LL*1024*1024){preparedSurfaces.insert(layer.id(),surface);held+=surface.pixels.sizeInBytes();}}measured.warmMs=timer.nsecsElapsed()/1e6;};
+    if(previous&&previousPixels&&!previousPixels->isNull()&&previousPixels->size()==snapshot.size()){
+        auto dirty=presentationDamage(*previous,snapshot);const QRect full({},snapshot.size());
+        if(dirty!=full){if(reusable&&!dirty.isEmpty())warm();QElapsedTimer elapsed;elapsed.start();auto output=*previousPixels;
+            if(!dirty.isEmpty()){
+                dirty=QRect(QPoint(dirty.left()/512*512,dirty.top()/512*512),QPoint((dirty.right()/512+1)*512-1,(dirty.bottom()/512+1)*512-1)).intersected(full);TiledImage patch;
+                if(reusable){
+                    patch=TiledImage(dirty.width(),dirty.height(),pool);const int halo=maskHalo(snapshot);const QSize expanded(512+2*halo,512+2*halo);const qint64 allowance=renderReservation(snapshot)+std::min(qint64(snapshot.size().width())*snapshot.size().height(),24LL*1024*1024)*6;const bool parallel=2*renderReservation(snapshot,expanded,expanded)+8LL*1024*1024<=allowance;const PresentationPlan plan(snapshot);
+                    composeSourcePages(patch,parallel,cancelled,[&](QRect part){const auto region=part.translated(dirty.topLeft()).adjusted(-halo,-halo,halo,halo);return render(plan.tile(region),region,1,true,false,true,{},true,&preparedSurfaces).copy(halo,halo,part.width(),part.height());});measured.reused=true;
+                }else patch=renderTiled(snapshot,dirty,pool,true,cancelled);
+                for(int y=0;y<dirty.height();y+=512){checkRenderCancellation();output.replaceRegion(dirty.topLeft()+QPoint(0,y),patch.region(QRect(0,y,dirty.width(),std::min(512,dirty.height()-y))),cancelled);}
+            }
+            measured.incremental=true;measured.damage=dirty;measured.composeMs=elapsed.nsecsElapsed()/1e6;if(stats)*stats=measured;return output;
+        }
+    }
     TiledImage output;QElapsedTimer timer;if(reusable){
         warm();timer.start();output=TiledImage(snapshot.size().width(),snapshot.size().height(),pool);const int halo=maskHalo(snapshot);const PresentationPlan plan(snapshot);
         // Preparation and mip construction are sequential phases of the same

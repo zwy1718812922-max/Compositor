@@ -241,6 +241,7 @@ private:
     int curveNodeHover_=-1;
     struct CameraTarget {double zoom;QPointF pan;};
     std::optional<CameraTarget> cameraTarget_;
+    std::optional<CameraTarget> retainedSharpCamera_;
     Scheduler cameraJobs_{nullptr,1};
     quint64 cameraJob_=0,cameraSerial_=0;
     void requestSharpCamera(double zoom,QPointF pan);
@@ -291,6 +292,9 @@ private:
     void paintArtboards(QPainter &painter);
     void paintTransform(QPainter &painter);
     QString transformHit(QPointF screen)const;
+    mutable std::optional<TransformFrame> transformFrameCache_;
+    mutable std::optional<quint64> transformFrameVisual_,transformFrameSelection_;
+    mutable bool transformFrameMask_=false;
     std::optional<TransformFrame> visibleTransform()const;
     std::optional<TransformFrame> transformGesture_;
     std::optional<Snapshot> transformBaseline_;

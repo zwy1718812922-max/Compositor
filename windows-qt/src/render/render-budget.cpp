@@ -9,12 +9,14 @@
 namespace compositor {
 static QString s(const char *value){return QString::fromLatin1(value);}
 qint64 renderReservation(const Snapshot &snapshot,QSize tileSize,QSize outputSize,bool projectedEffects){
-    if(outputSize.isEmpty())outputSize=tileSize;int depth=0;for(const auto &layer:snapshot.layers){if(!layerIsRendered(snapshot,layer))continue;int current=0;auto parent=layer.properties.value(s("parentId")).toString();QSet<QString> seen;while(!parent.isEmpty()){if(seen.contains(parent))throw std::runtime_error("Cyclic layer hierarchy");seen.insert(parent);const auto *ancestor=snapshot.find(parent);if(!ancestor)break;++current;parent=ancestor->properties.value(s("parentId")).toString();}depth=std::max(depth,current);}
-    double halo=2;for(const auto &layer:snapshot.layers)if(!layer.mask.isNull()&&layerIsRendered(snapshot,layer))halo=std::max(halo,std::ceil(layer.properties.value(s("mask")).toObject().value(s("feather")).toDouble()*3)+2);
+    QHash<QString,const Layer *> byId;byId.reserve(qsizetype(snapshot.layers.size()));for(const auto &layer:snapshot.layers)if(!byId.contains(layer.id()))byId.insert(layer.id(),&layer);
+    const auto rendered=[&](const Layer &layer){const Layer *current=&layer;QSet<QString> seen;while(current){if(!current->properties.value(s("visible")).toBool(true)||current->properties.value(s("opacity")).toDouble(1)==0)return false;if(seen.contains(current->id()))throw std::runtime_error("Cyclic layer hierarchy");seen.insert(current->id());const auto parent=current->properties.value(s("parentId")).toString();if(parent.isEmpty())break;current=byId.value(parent,nullptr);if(!current)throw std::runtime_error("Layer parent is missing");}return true;};
+    if(outputSize.isEmpty())outputSize=tileSize;int depth=0;for(const auto &layer:snapshot.layers){if(!rendered(layer))continue;int current=0;auto parent=layer.properties.value(s("parentId")).toString();QSet<QString> seen;while(!parent.isEmpty()){if(seen.contains(parent))throw std::runtime_error("Cyclic layer hierarchy");seen.insert(parent);const auto *ancestor=byId.value(parent,nullptr);if(!ancestor)break;++current;parent=ancestor->properties.value(s("parentId")).toString();}depth=std::max(depth,current);}
+    double halo=2;for(const auto &layer:snapshot.layers)if(!layer.mask.isNull()&&rendered(layer))halo=std::max(halo,std::ceil(layer.properties.value(s("mask")).toObject().value(s("feather")).toDouble()*3)+2);
     const double worldWidth=tileSize.width()+2*halo,worldHeight=tileSize.height()+2*halo; qint64 scratch=0;bool effects=false;
     const auto area=[](const QTransform &inverse,double width,double height,QSize source,double padding){const double w=std::min(double(source.width()),std::ceil(std::abs(inverse.m11())*width+std::abs(inverse.m21())*height+padding)),h=std::min(double(source.height()),std::ceil(std::abs(inverse.m12())*width+std::abs(inverse.m22())*height+padding));return qint64(std::max(0.,w))*qint64(std::max(0.,h));};
     for(const auto &layer:snapshot.layers){
-        if(!layerIsRendered(snapshot,layer))continue;
+        if(!rendered(layer))continue;
         if(!layer.pixels.isNull()){const auto filters=layer.properties.value(s("filters")).toArray();
             // A larger scale gives a smaller projection factor and reserves at
             // least the actual halo workspace, including output rounding.

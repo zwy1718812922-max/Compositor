@@ -17,8 +17,11 @@ bool CanvasView::transformControlsVisible()const{return showTransform&&(!transfo
 std::optional<TransformFrame> CanvasView::visibleTransform()const{
     if(!deformationControls_.isEmpty())return {};
     if(!transformControlsVisible()||textEditor_||(tool!=QStringLiteral("move")&&tool!=QStringLiteral("text")))return {};
+    const auto visual=document_->visualRevision(),selection=document_->selectionRevision();
+    if(transformFrameVisual_&&*transformFrameVisual_==visual&&transformFrameSelection_&&*transformFrameSelection_==selection&&transformFrameMask_==maskTarget)return transformFrameCache_;
+    transformFrameVisual_=visual;transformFrameSelection_=selection;transformFrameMask_=maskTarget;transformFrameCache_.reset();
     const auto *active=document_->snapshot().find(document_->snapshot().activeId());if(active&&active->properties.contains(QStringLiteral("artboard")))return {};
-    auto frame=transformFrame(document_->snapshot(),maskTarget);if(frame)for(const auto &item:frame->items){const auto *layer=document_->snapshot().find(item.owner);if(!layer||layerLocked(document_->snapshot(),*layer))return {};}return frame;
+    auto frame=transformFrame(document_->snapshot(),maskTarget);if(frame)for(const auto &item:frame->items){const auto *layer=document_->snapshot().find(item.owner);if(!layer||layerLocked(document_->snapshot(),*layer))return {};}transformFrameCache_=frame;return frame;
 }
 QString CanvasView::transformHit(QPointF screen)const{
     const auto frame=visibleTransform();if(!frame)return {};

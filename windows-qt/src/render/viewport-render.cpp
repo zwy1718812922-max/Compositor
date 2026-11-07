@@ -33,7 +33,7 @@ int viewportHalo(const Snapshot &snapshot,double scale){
 }
 }
 
-QImage renderViewport(const Snapshot &snapshot,QRect rectangle,double scale,const std::function<bool()> &cancelled,ViewportRenderCache *cache){
+QImage renderViewport(const Snapshot &snapshot,QRect rectangle,double scale,const std::function<bool()> &cancelled,ViewportRenderCache *cache,bool nativeSurfaces){
     const RenderCancellationScope cancellation(cancelled);checkRenderCancellation();
     if(rectangle.isEmpty())return {};
     if(!std::isfinite(scale)||scale<=0)throw std::runtime_error("Invalid viewport scale");
@@ -87,7 +87,7 @@ QImage renderViewport(const Snapshot &snapshot,QRect rectangle,double scale,cons
         const QRect sample=tile.adjusted(-halo,-halo,halo,halo);
         const double worldWidth=std::ceil(sample.width()/scale),worldHeight=std::ceil(sample.height()/scale);
         const bool valid=worldWidth<std::numeric_limits<int>::max()-2.&&worldHeight<std::numeric_limits<int>::max()-2.;
-        const bool fits=valid&&renderReservation(snapshot,QSize(int(worldWidth),int(worldHeight)),sample.size(),true)<=available;
+        const bool fits=valid&&renderReservation(snapshot,QSize(int(worldWidth),int(worldHeight)),sample.size(),!nativeSurfaces)<=available;
         if(!fits){
             if(tile.width()==1&&tile.height()==1)throw std::runtime_error("Viewport workspace exceeds budget");
             if(tile.width()>=tile.height()&&tile.width()>1){
@@ -97,7 +97,7 @@ QImage renderViewport(const Snapshot &snapshot,QRect rectangle,double scale,cons
             }
             return;
         }
-        const auto pixels=render(snapshot,rectangle,scale,true,false,true,sample,false);
+        const auto pixels=render(snapshot,rectangle,scale,true,false,true,sample,nativeSurfaces);
         if(pixels.size()!=sample.size())throw std::runtime_error("Incomplete viewport render");
         for(int y=0;renderingContinues(y,tile.height());++y)
             std::memcpy(output.scanLine(tile.y()+y)+tile.x()*4,pixels.constScanLine(halo+y)+halo*4,size_t(tile.width())*4);
