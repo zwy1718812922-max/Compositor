@@ -74,11 +74,18 @@ static QImage applyEffectsWorkspace(const QImage &raw,const QJsonObject &layer,d
     static const auto definitions=QJsonDocument::fromJson(CompositorParameterSchema).object().value(s("effects")).toObject();
     auto effects=[&](const char *key){QJsonArray out;for(const auto &value:effectInstances(styles.value(s(key)).toObject())){const auto given=value.toObject();if(!given.value(s("enabled")).toBool())continue;auto result=definitions.value(s(key)).toObject().value(s("defaults")).toObject();for(auto it=given.begin();it!=given.end();++it)result[it.key()]=it.value();for(auto parameter:{"size","distance","soften"})if(result.contains(s(parameter)))result[s(parameter)]=result.value(s(parameter)).toDouble()*scale;out.prepend(result);}return out;};
     QImage result(w,h,QImage::Format_ARGB32_Premultiplied);result.fill(Qt::transparent);
-    const auto response=[&](double value,const QJsonObject &e,int x,int y){
-        if(value<=0)return 0.;value=clamp(value/std::max(.01,param(e,"range",100)/100));const auto curve=e.value(s("fxContour")).toArray();if(curve.size()>=2){int i=1;while(i<curve.size()-1&&curve[i].toObject().value(s("x")).toDouble()<value)++i;const auto a=curve[i-1].toObject(),b=curve[i].toObject();const double lo=a.value(s("x")).toDouble(),hi=b.value(s("x")).toDouble(),t=hi>lo?clamp((value-lo)/(hi-lo)):0;value=a.value(s("y")).toDouble()*(1-t)+b.value(s("y")).toDouble()*t;}
-        const double noise=param(e,"noise")/100;if(noise>0){quint32 seed=quint32(std::floor((x+bounds.x()+origin.x())/scale))*0x9e3779b1U^quint32(std::floor((y+bounds.y()+origin.y())/scale))*0x85ebca6bU;seed^=seed>>16;seed*=0x7feb352dU;seed^=seed>>15;value*=1-noise+noise*(seed&65535)/65535.;}return clamp(value);
+    // Decode invariant effect parameters once per surface, outside the pixel loop.
+    // Keep division, contour interpolation and noise in their original order.
+    const auto responseFor=[&](const QJsonObject &e){
+        const double range=std::max(.01,param(e,"range",100)/100),noise=param(e,"noise")/100;
+        std::vector<QPointF> curve;for(const auto &entry:e.value(s("fxContour")).toArray()){const auto point=entry.toObject();curve.emplace_back(point.value(s("x")).toDouble(),point.value(s("y")).toDouble());}
+        return [&,range,noise,curve=std::move(curve)](double value,int x,int y){
+            if(value<=0)return 0.;value=clamp(value/range);
+            if(curve.size()>=2){size_t i=1;while(i<curve.size()-1&&curve[i].x()<value)++i;const auto &a=curve[i-1],&b=curve[i];const double lo=a.x(),hi=b.x(),t=hi>lo?clamp((value-lo)/(hi-lo)):0;value=a.y()*(1-t)+b.y()*t;}
+            if(noise>0){quint32 seed=quint32(std::floor((x+bounds.x()+origin.x())/scale))*0x9e3779b1U^quint32(std::floor((y+bounds.y()+origin.y())/scale))*0x85ebca6bU;seed^=seed>>16;seed*=0x7feb352dU;seed^=seed>>15;value*=1-noise+noise*(seed&65535)/65535.;}return clamp(value);
+        };
     };
-    auto paint=[&](const std::vector<float> &field,QColor color,double opacity,const QString &mode,const QJsonObject &e=QJsonObject(),const std::function<QColor(double,double)> &colorAt={}){QImage surface(w,h,QImage::Format_RGBA8888);for(int y=0;renderingContinues(y,h);++y){auto *row=surface.scanLine(y);for(int x=0;x<w;++x){auto *pixel=row+x*4;const auto c=colorAt?colorAt(x+bounds.x(),y+bounds.y()):color;pixel[0]=uchar(c.red());pixel[1]=uchar(c.green());pixel[2]=uchar(c.blue());pixel[3]=uchar(byte(clamp(response(field[size_t(y)*w+x],e,x,y)*opacity*c.alphaF())*255));}}compositeEffectSurface(result,surface,mode);};
+    auto paint=[&](const std::vector<float> &field,QColor color,double opacity,const QString &mode,const QJsonObject &e=QJsonObject(),const std::function<QColor(double,double)> &colorAt={}){const auto response=responseFor(e);QImage surface(w,h,QImage::Format_RGBA8888);for(int y=0;renderingContinues(y,h);++y){auto *row=surface.scanLine(y);for(int x=0;x<w;++x){auto *pixel=row+x*4;const auto c=colorAt?colorAt(x+bounds.x(),y+bounds.y()):color;pixel[0]=uchar(c.red());pixel[1]=uchar(c.green());pixel[2]=uchar(c.blue());pixel[3]=uchar(byte(clamp(response(field[size_t(y)*w+x],x,y)*opacity*c.alphaF())*255));}}compositeEffectSurface(result,surface,mode);};
     for(auto key:{"dropShadow","outerGlow"})for(const auto &entry:effects(key)){const auto e=entry.toObject();const double spread=param(e,"size")*param(e,"spread")/100;std::vector<float> grown;const auto *field=&alpha;
         // With zero spread, the old distance expression is exactly alpha:
         // foreground alpha is >= .5, and every other pixel is >= 1 pixel away.
@@ -123,7 +130,7 @@ static QImage applyEffectsWorkspace(const QImage &raw,const QJsonObject &layer,d
     }
     for(auto key:{"innerShadow","innerGlow","satin"})for(const auto &entry:effects(key)){const auto e=entry.toObject();distances();std::vector<float> field(alpha.size());if(s(key)==s("innerGlow")){const double size=std::max(1.,param(e,"size"));const bool center=e.value(s("source"))==s("center");for(size_t i=0;renderingContinues(i,field.size(),4096);++i){field[i]=float(clamp(1-(inner[i]-.5)/size));if(center)field[i]=1-field[i];}}
         else{const double angle=param(e,"angle")*std::numbers::pi/180,dx=-std::cos(angle)*param(e,"distance"),dy=std::sin(angle)*param(e,"distance");if(s(key)==s("innerShadow"))field=effectAlphaBlur(alpha,w,h,param(e,"size"),dx,dy,true);else{const auto a=effectAlphaBlur(alpha,w,h,param(e,"size"),dx,dy),b=effectAlphaBlur(alpha,w,h,param(e,"size"),-dx,-dy);const bool invert=e.value(s("invert")).toBool();for(size_t i=0;renderingContinues(i,field.size(),4096);++i)field[i]=invert?1-std::abs(a[i]-b[i]):std::abs(a[i]-b[i]);}}
-        const QColor color(e.value(s("color")).toString());overlay(e,[&](double,double){return color;},[&](size_t n,int x,int y){return response(field[n],e,x,y);});}
+        const QColor color(e.value(s("color")).toString());const auto response=responseFor(e);overlay(e,[&](double,double){return color;},[&](size_t n,int x,int y){return response(field[n],x,y);});}
     for(const auto &entry:effects("bevel")){const auto bevel=entry.toObject();if(!param(bevel,"size"))continue;
         distances();std::vector<float> heights(alpha.size()),shade(alpha.size());
         const double size=param(bevel,"size"),depth=param(bevel,"depth"),textureDepth=param(bevel,"textureDepth");

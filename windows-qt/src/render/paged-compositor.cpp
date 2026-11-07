@@ -142,7 +142,7 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
         const auto tileReservation=renderReservation(snapshot,expanded,expanded);
         const bool parallel=2*tileReservation+8LL*1024*1024<=renderReservation(snapshot)+mipAllowance;
         composeSourcePages(output,parallel,cancelled,[&](QRect part){const auto region=part.adjusted(-halo,-halo,halo,halo);return render(plan.tile(region),region,1,true,false,true,{},true,&preparedSurfaces).copy(halo,halo,part.width(),part.height());});
-        measured.reused=true;measured.composeMs=timer.nsecsElapsed()/1e6;
+        measured.reused=true;measured.composeMs=timer.nsecsElapsed()/1e6;measured.finalTilesMs=measured.composeMs;
     }
     else{timer.start();output=renderTiled(snapshot,QRect({},snapshot.size()),pool,true,cancelled);measured.composeMs=timer.nsecsElapsed()/1e6;warm();}checkRenderCancellation();if(stats)*stats=measured;return output;
 }
@@ -170,9 +170,11 @@ TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<
         if(bounds.isEmpty()||bounds.width()>16384||bounds.height()>16384||qint64(bounds.width())*bounds.height()>32LL*1024*1024)bounds=QRect({},snapshot.size());
         const auto effectKey=presentationIdentity(raw)+QJsonDocument(owner.properties).toJson(QJsonDocument::Compact);static QMutex effectMutex;static QCache<QByteArray,TiledImage> effectCache(96*1024*1024);TiledImage effected;{QMutexLocker guard(&effectMutex);if(presentationCacheActive)if(auto *cached=effectCache.object(effectKey))effected=*cached;}
         if(effected.isNull()){
-        const int halo=maskHalo(raw);TiledImage pixels(bounds.width(),bounds.height(),pool);
+        QElapsedTimer stageTimer;stageTimer.start();const int halo=maskHalo(raw);TiledImage pixels(bounds.width(),bounds.height(),pool);
         for(int y=0;y<bounds.height();y+=512)for(int x=0;x<bounds.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},bounds.size()));const auto region=part.translated(bounds.topLeft()).adjusted(-halo,-halo,halo,halo);pixels.replaceRegion(part.topLeft(),render(raw,region,1,false).copy(halo,halo,part.width(),part.height()));}
+        if(sourceSurfaceCapture&&sourceSurfaceCapture->owner==&snapshot)sourceSurfaceCapture->stats->rawLayersMs+=stageTimer.nsecsElapsed()/1e6;stageTimer.restart();
         effected=applyEffectsTiled(pixels,owner.properties,pool,bounds.topLeft(),cancelled,owner.attachments);
+        if(sourceSurfaceCapture&&sourceSurfaceCapture->owner==&snapshot)sourceSurfaceCapture->stats->effectsMs+=stageTimer.nsecsElapsed()/1e6;
         const qint64 cost=qint64(effected.width())*effected.height()*4;if(presentationCacheActive&&cost<=96LL*1024*1024){QMutexLocker guard(&effectMutex);effectCache.insert(effectKey,new TiledImage(effected),int(cost));}
         }
         // Reuse the exact already-rendered effect pages for the first move;
@@ -186,7 +188,7 @@ TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<
         replacement.properties[s("x")]=bounds.x();replacement.properties[s("y")]=bounds.y();
         std::erase_if(prepared.layers,[&](const Layer &layer){return layer.id()!=id&&members.contains(layer.id());});*prepared.find(id)=std::move(replacement);
     }
-    const int halo=maskHalo(prepared);const auto plan=presentationCacheActive?std::make_unique<PresentationPlan>(prepared):nullptr;TiledImage output(rectangle.width(),rectangle.height(),pool);
+    QElapsedTimer finalTimer;finalTimer.start();const int halo=maskHalo(prepared);const auto plan=presentationCacheActive?std::make_unique<PresentationPlan>(prepared):nullptr;TiledImage output(rectangle.width(),rectangle.height(),pool);
     if(presentationCacheActive){
         // Styled layers are already flattened above. Their former workspace can
         // now cover a second exact tile, using the original source-job allowance.
@@ -196,6 +198,7 @@ TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<
     }else{
     for(int y=0;y<rectangle.height();y+=512)for(int x=0;x<rectangle.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},rectangle.size()));const auto region=part.translated(rectangle.topLeft()).adjusted(-halo,-halo,halo,halo);output.replaceRegion(part.topLeft(),render(plan?plan->tile(region):prepared,region,1,proof,whiteBackground).copy(halo,halo,part.width(),part.height()));}
     }
+    if(sourceSurfaceCapture&&sourceSurfaceCapture->owner==&snapshot)sourceSurfaceCapture->stats->finalTilesMs+=finalTimer.nsecsElapsed()/1e6;
     check();return output;
 }
 }

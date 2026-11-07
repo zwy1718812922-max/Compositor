@@ -13,7 +13,7 @@ struct NativeLayerSurface { QImage pixels; QRect rectangle; };
 // only by interactive native rendering at scale 1; other calls retain normal caching.
 QImage render(const Snapshot &snapshot, QRect rectangle, double scale = 1,bool proof = true,bool whiteBackground=false,bool interactive=false,QRect outputClip={},bool cacheNativeSurfaces=true,const QHash<QString,NativeLayerSurface> *preparedSurfaces=nullptr);
 TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof=true,const std::function<bool()> &cancelled={},bool whiteBackground=false);
-struct SourcePresentationStats {bool reused=false,incremental=false;double warmMs=0,composeMs=0;QRect damage;QHash<QString,QPair<TiledImage,QRect>> layerSurfaces;};
+struct SourcePresentationStats {bool reused=false,incremental=false;double warmMs=0,composeMs=0,rawLayersMs=0,effectsMs=0,finalTilesMs=0;QRect damage;QHash<QString,QPair<TiledImage,QRect>> layerSurfaces;};
 TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={},SourcePresentationStats *stats=nullptr,const Snapshot *previous=nullptr,const TiledImage *previousPixels=nullptr);
 QByteArray presentationIdentity(const Snapshot &snapshot);
 bool hasLayerEffects(const Snapshot &snapshot);
