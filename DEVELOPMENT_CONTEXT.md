@@ -1,5 +1,21 @@
 # Prism Photo Studio 开发交接
-更新：2026-11-07，Asia/Singapore。用于新对话接续；下列历史验证不是本次重新执行的测试。
+更新：2026-11-22，Asia/Singapore。用于新对话接续；下列历史验证不是本次重新执行的测试。
+
+## 最新接续：0.18.32 审查加固、阶段一与阶段二收尾（2026-11-22）
+
+本节覆盖下方历史记录中的当前版本与代码状态。工作区仍为 `E:/Compositor-qt`，分支 `codex/qt-native-migration`，工程格式仍 `v19`（未改 macOS `ProjectManifest.current`）。
+- **版本与本地安装**：Windows 原生版当前为 **v0.18.32**，本地 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native` 已通过 NSIS 静默安装覆盖并完成 SHA-256 与 `--diagnostics`（RC=0）校验；未触碰 `CompositorZH-Lite`、用户工程或用户设置。
+- **代码审查与加固基线（`d5dba80`）**：合入 v0.18.23–0.18.32（含 Cloud AI 三服务商框架、透明 PNG、模型选项、2× 局部编辑与锚点图层插入）及全仓 P0–P2 / Low 审查修复 + 21 项复审修补，全部纳入本地 Git 历史（未推远端）。
+- **分阶段路线图**：已建立 [windows-qt/docs/DEVELOPMENT-ROADMAP.md](windows-qt/docs/DEVELOPMENT-ROADMAP.md)，并执行"每步验证即本地提交"节奏。
+- **阶段一已完成（4 个独立提交）**：
+  - `20314e3`（Step 1.1）：浮动画布独立窗口快捷键路由（`PanelWorkspace` 绑定浮动容器快捷键，不劫持文字输入框）。
+  - `a755d1c`（Step 1.2）：超大画布（>24M 像素）`ZoomPresentation` 局部增量更新与画笔起笔稳定性（`brush_tests` 35/35 全绿，6500×4200 35 updates / 11.6ms / 0 未绘制像素变化）。
+  - `96de5af`（Step 1.3）：关闭最后一个文档时清理进程级 `effectCache` 并在 `contentPreview` 对全源受管预览排队去重（释放后页池归零）。
+  - `cd7f277`（Step 1.4）：为 `QPainter::save()/restore()` 取消与早退路径补齐 RAII `qScopeGuard`，消除 `Painter ended with 1 saved states` 警告。
+- **阶段二已完成（2 个独立提交）**：
+  - `baaf63e`（Step 2.1）：在 `core-tests`、`storage-fault-tests`、`diagnostics-tests`、`cloud-ai-tests`、`gui-tests` 补齐边界/并发防回归单测，并同步修补 `filterHalo(median)` 默认半径与 `smart-warp` 透视奇异中点 `w == 0` 校验（`core_tests` 1,437/1,437、`storage_fault_tests` 13/13、`diagnostics_tests` 全绿、`cloud_ai_tests` 27/27）。
+  - Step 2.2：将 `/outputs/` 加入 `.gitignore`（保留本地文件不删）并更新本交接文档。
+- **下一步**：继续推进路线图 **阶段三（Cloud AI 实用成熟化）**——网络等待与 384 MiB Scheduler 预算解耦、智能扩图（Outpainting）模式、三服务商错误契约与提示词历史。
 
 ## 待开发需求 API 图像处理三服务商（2026-11-07）
 

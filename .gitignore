@@ -55,3 +55,4 @@ Desktop.ini
 /windows-qt/out/
 /windows-qt/CMakeUserPresets.json
 windows-qt/run/
+/outputs/
