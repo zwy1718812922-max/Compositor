@@ -1,9 +1,12 @@
 #include "layer-commands.h"
+#include "affine.h"
 #include "artboards.h"
+#include "free-transform.h"
 #include "persistence/project-store.h"
 #include <QJsonArray>
 #include <QHash>
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace compositor {
@@ -29,4 +32,93 @@ bool applyLayerCommand(Document &document,const QString &command,const QString &
 
     else throw std::runtime_error("Unknown layer command");
     canonicalizeLayers(snapshot);if(command==s("duplicate")||command==s("deleteLayer"))normalizeArtboards(snapshot);validateMetadata(ProjectStore::metadata(snapshot));});}
+namespace {
+struct AlignmentItem {QString id;QRectF box;};
+std::vector<AlignmentItem> collectAlignableItems(const Snapshot &snapshot,bool throwOnError){
+    const auto roots=selectedRoots(snapshot);
+    std::vector<AlignmentItem> items;
+    if(roots.isEmpty()){if(throwOnError)throw std::runtime_error("Select unlocked layers to align");return {};}
+    Snapshot probe=snapshot;
+    for(const auto &id:roots){
+        const auto *layer=snapshot.find(id);
+        if(!layer)continue;
+        if(layerLocked(snapshot,*layer)){if(throwOnError)throw std::runtime_error("Choose unlocked layers to align");return {};}
+        if(layer->type()==s("group"))for(const auto &child:descendants(snapshot,id))if(const auto *c=snapshot.find(child);c&&layerLocked(snapshot,*c)){if(throwOnError)throw std::runtime_error("Selected group contains locked layers");return {};}
+        probe.selectedLayers={id};probe.properties[s("activeId")]=id;
+        if(const auto frame=transformFrame(probe)){
+            const auto box=frame->transform.mapRect(QRectF({},frame->size));
+            if(!box.isEmpty())items.push_back({id,box});
+        }
+    }
+    return items;
+}
+}
+bool canAlignLayers(const Snapshot &snapshot,LayerAlignment operation,const QRectF &referenceBounds){
+    Q_UNUSED(referenceBounds);
+    const auto items=collectAlignableItems(snapshot,false);
+    if(operation==LayerAlignment::DistributeHorizontal||operation==LayerAlignment::DistributeVertical)return items.size()>=3;
+    return !items.empty();
+}
+bool alignLayers(Document &document,LayerAlignment operation,const QRectF &referenceBounds){
+    require(!document.inTransaction(),"Finish the current canvas operation first");
+    const Snapshot current=document.snapshot();
+    auto items=collectAlignableItems(current,true);
+    const bool distribute=operation==LayerAlignment::DistributeHorizontal||operation==LayerAlignment::DistributeVertical;
+    if(distribute)require(items.size()>=3,"Select at least three unlocked layers to distribute");
+    else require(!items.empty(),"Select at least one unlocked visible layer to align");
+    QRectF bounds;
+    for(const auto &item:items)bounds=bounds.isNull()?item.box:bounds.united(item.box);
+    if(items.size()==1)bounds=!referenceBounds.isEmpty()?referenceBounds:QRectF(QPointF(),current.size());
+    std::vector<std::pair<QString,QPointF>> moves;
+    moves.reserve(items.size());
+    if(distribute){
+        const bool horizontal=operation==LayerAlignment::DistributeHorizontal;
+        std::stable_sort(items.begin(),items.end(),[horizontal](const AlignmentItem &a,const AlignmentItem &b){
+            const double pa=horizontal?a.box.left():a.box.top(),pb=horizontal?b.box.left():b.box.top();
+            if(std::abs(pa-pb)>1e-6)return pa<pb;
+            return horizontal?a.box.center().x()<b.box.center().x():a.box.center().y()<b.box.center().y();
+        });
+        const double startEdge=horizontal?items.front().box.left():items.front().box.top();
+        const double endEdge=horizontal?items.back().box.right():items.back().box.bottom();
+        double totalExtent=0;
+        for(const auto &item:items)totalExtent+=horizontal?item.box.width():item.box.height();
+        const double gap=((endEdge-startEdge)-totalExtent)/double(items.size()-1);
+        double cursor=startEdge;
+        for(size_t i=0;i<items.size();++i){
+            const auto &item=items[i];
+            QPointF delta;
+            if(i>0&&i+1<items.size()){
+                if(horizontal)delta.setX(cursor-item.box.left());
+                else delta.setY(cursor-item.box.top());
+            }
+            cursor+=(horizontal?item.box.width():item.box.height())+gap;
+            if(std::abs(delta.x())>1e-6||std::abs(delta.y())>1e-6)moves.emplace_back(item.id,delta);
+        }
+    }else{
+        for(const auto &item:items){
+            QPointF delta;
+            switch(operation){
+            case LayerAlignment::Left:delta.setX(bounds.left()-item.box.left());break;
+            case LayerAlignment::HorizontalCenter:delta.setX(bounds.center().x()-item.box.center().x());break;
+            case LayerAlignment::Right:delta.setX(bounds.right()-item.box.right());break;
+            case LayerAlignment::Top:delta.setY(bounds.top()-item.box.top());break;
+            case LayerAlignment::VerticalCenter:delta.setY(bounds.center().y()-item.box.center().y());break;
+            case LayerAlignment::Bottom:delta.setY(bounds.bottom()-item.box.bottom());break;
+            default:break;
+            }
+            if(std::abs(delta.x())>1e-6||std::abs(delta.y())>1e-6)moves.emplace_back(item.id,delta);
+        }
+    }
+    if(moves.empty())return false;
+    return document.edit(distribute?QStringLiteral("等距分布图层"):QStringLiteral("对齐图层"),[&moves](Snapshot &state){
+        const auto originalSelection=state.selectedLayers;
+        const auto originalActive=state.activeId();
+        for(const auto &[id,delta]:moves){
+            state.selectedLayers={id};state.properties[s("activeId")]=id;
+            translateSelection(state,delta);
+        }
+        state.selectedLayers=originalSelection;state.properties[s("activeId")]=originalActive;
+        validateMetadata(ProjectStore::metadata(state));
+    });
+}
 }

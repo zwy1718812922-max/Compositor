@@ -893,6 +893,46 @@ private slots:
         deformView.finishTransformSession();deformView.cancelGesture();
         QCOMPARE(deformDoc->snapshot().layers[0].pixels.pixelHash(),committedHash);QVERIFY(deformDoc->undo());QCOMPARE(deformDoc->snapshot().layers[0].pixels.pixelHash(),beforeHash);
     }
+    void moveToolbarAlignAndDistributeEnablement(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1280,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({400,300},pool);
+        auto addLayer=[&](const QString &name,QRect r){
+            Layer l{baseLayer(QStringLiteral("raster"),name),TiledImage(r.width(),r.height(),pool),{}};
+            QImage img(r.size(),QImage::Format_RGBA8888);img.fill(Qt::blue);l.pixels=TiledImage::fromImage(img,pool);
+            l.properties[QStringLiteral("x")]=double(r.x());l.properties[QStringLiteral("y")]=double(r.y());
+            scene.layers.push_back(l);return l.id();
+        };
+        const auto a=addLayer(QStringLiteral("L1"),{10,20,20,20});
+        const auto b=addLayer(QStringLiteral("L2"),{150,20,80,20});
+        const auto c=addLayer(QStringLiteral("L3"),{290,20,20,20});
+        scene.properties[QStringLiteral("activeId")]=a;scene.selectedLayers={a};
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        view->changeTool(QStringLiteral("move"));window.refresh();
+        auto *alignLeft=window.findChild<QAction *>(QStringLiteral("align-0"));
+        auto *alignCenter=window.findChild<QAction *>(QStringLiteral("align-1"));
+        auto *distH=window.findChild<QAction *>(QStringLiteral("align-6"));
+        QVERIFY(alignLeft&&alignCenter&&distH);
+        // 1 unlocked layer: align enabled, distribute disabled.
+        QVERIFY(alignLeft->isEnabled());QVERIFY(!distH->isEnabled());
+        // Single layer aligns to active selection bounds.
+        view->setSelection(Selection(100,50,100,100));window.refresh();
+        alignCenter->trigger();
+        QCOMPARE(doc->snapshot().find(a)->properties.value(QStringLiteral("x")).toDouble(),140.);
+        QVERIFY(doc->undo());QCOMPARE(doc->snapshot().find(a)->properties.value(QStringLiteral("x")).toDouble(),10.);
+        view->setSelection({});
+        // 2 unlocked layers: align enabled, distribute disabled.
+        doc->selectLayers({a,b},a);window.refresh();
+        QVERIFY(alignLeft->isEnabled());QVERIFY(!distH->isEnabled());
+        // 3 unlocked layers: distribute enabled -> equal spacing gap = (310 - 10 - 120) / 2 = 90 => b.x = 30+90 = 120.
+        doc->selectLayers({a,b,c},a);window.refresh();
+        QVERIFY(distH->isEnabled());
+        distH->trigger();
+        QCOMPARE(doc->snapshot().find(b)->properties.value(QStringLiteral("x")).toDouble(),120.);
+        QVERIFY(doc->undo());QCOMPARE(doc->snapshot().find(b)->properties.value(QStringLiteral("x")).toDouble(),150.);
+        // Locking one selected layer disables all alignment & distribution buttons.
+        doc->edit(QStringLiteral("Lock"),[&](Snapshot &st){st.find(b)->properties[QStringLiteral("locked")]=true;});window.refresh();
+        QVERIFY(!alignLeft->isEnabled());QVERIFY(!distH->isEnabled());
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

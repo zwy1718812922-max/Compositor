@@ -1056,6 +1056,65 @@ Start-Sleep -Seconds 120
         QCOMPARE(profA->name(),profB->name());QCOMPARE(profA->name(),QStringLiteral("Same CMYK Profile"));
         QVERIFY(!profA->digest().isEmpty());QVERIFY(profA->digest()!=profB->digest());
     }
+    void alignAndDistributeLayers() {
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({500,400},pool);
+        auto makeRect=[&](const QString &name,QRect rect){
+            Layer l{baseLayer(QStringLiteral("raster"),name),TiledImage(rect.width(),rect.height(),pool),{}};
+            QImage img(rect.size(),QImage::Format_RGBA8888);img.fill(Qt::red);l.pixels=TiledImage::fromImage(img,pool);
+            l.properties[QStringLiteral("x")]=double(rect.x());l.properties[QStringLiteral("y")]=double(rect.y());
+            scene.layers.push_back(l);return l.id();
+        };
+        const auto a=makeRect(QStringLiteral("A"),{20,30,20,20});
+        const auto b=makeRect(QStringLiteral("B"),{180,90,100,40});
+        const auto c=makeRect(QStringLiteral("C"),{320,230,20,20});
+        scene.properties[QStringLiteral("activeId")]=a;scene.selectedLayers={a,b,c};
+        Document doc(scene);
+        // 1. Horizontal equal-spacing distribution on unequal widths: [20..40], [180..280], [320..340].
+        // Span = 340 - 20 = 320, total width = 20+100+20 = 140, free = 180, gap = 90 => B moves to x = 40+90 = 130!
+        QVERIFY(canAlignLayers(doc.snapshot(),LayerAlignment::DistributeHorizontal));
+        QVERIFY(alignLayers(doc,LayerAlignment::DistributeHorizontal));
+        QCOMPARE(doc.snapshot().find(a)->properties.value(QStringLiteral("x")).toDouble(),20.);
+        QCOMPARE(doc.snapshot().find(b)->properties.value(QStringLiteral("x")).toDouble(),130.);
+        QCOMPARE(doc.snapshot().find(c)->properties.value(QStringLiteral("x")).toDouble(),320.);
+        // Repeating when already evenly spaced is a clean no-op (no extra undo step).
+        const auto historyBefore=doc.historyLabels().size();
+        QVERIFY(!alignLayers(doc,LayerAlignment::DistributeHorizontal));
+        QCOMPARE(doc.historyLabels().size(),historyBefore);
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.snapshot().find(b)->properties.value(QStringLiteral("x")).toDouble(),180.);
+        // 2. Vertical equal-spacing distribution: [30..50], [90..130], [230..250].
+        // Span = 250 - 30 = 220, total height = 20+40+20 = 80, free = 140, gap = 70 => B moves to y = 50+70 = 120!
+        QVERIFY(alignLayers(doc,LayerAlignment::DistributeVertical));
+        QCOMPARE(doc.snapshot().find(b)->properties.value(QStringLiteral("y")).toDouble(),120.);
+        QVERIFY(doc.undo());
+        // 3. Multi-layer alignment respects transformed bounding box (scale=2 on B => width 200, right=380).
+        doc.edit(QStringLiteral("Scale B"),[&](Snapshot &st){st.find(b)->properties[QStringLiteral("scale")]=2.;st.find(b)->properties[QStringLiteral("scaleY")]=2.;});
+        doc.selectLayers({a,b},a);
+        QVERIFY(!canAlignLayers(doc.snapshot(),LayerAlignment::DistributeHorizontal));
+        QVERIFY(canAlignLayers(doc.snapshot(),LayerAlignment::Right));
+        QVERIFY(alignLayers(doc,LayerAlignment::Right));
+        // Union right = max(20+20, 180+200) = 380 => A (width 20) moves to x = 360.
+        QCOMPARE(doc.snapshot().find(a)->properties.value(QStringLiteral("x")).toDouble(),360.);
+        QVERIFY(doc.undo());QVERIFY(doc.undo());
+        // 4. Single-layer alignment to active selection bounds vs canvas bounds.
+        doc.selectLayer(a);
+        QVERIFY(alignLayers(doc,LayerAlignment::HorizontalCenter,QRectF(100,100,200,100)));
+        QCOMPARE(doc.snapshot().find(a)->properties.value(QStringLiteral("x")).toDouble(),190.);
+        QVERIFY(doc.undo());
+        QVERIFY(alignLayers(doc,LayerAlignment::Bottom));
+        QCOMPARE(doc.snapshot().find(a)->properties.value(QStringLiteral("y")).toDouble(),380.);
+        QVERIFY(doc.undo());
+        // 5. Clipping group relationship preserved & locked layers rejected cleanly.
+        doc.edit(QStringLiteral("Clip B to A"),[&](Snapshot &st){st.find(b)->properties[QStringLiteral("clipping")]=true;});
+        doc.selectLayers({a,b},a);
+        QVERIFY(alignLayers(doc,LayerAlignment::Left));
+        QVERIFY(doc.snapshot().find(b)->properties.value(QStringLiteral("clipping")).toBool());
+        QVERIFY(doc.undo());
+        doc.edit(QStringLiteral("Lock B"),[&](Snapshot &st){st.find(b)->properties[QStringLiteral("locked")]=true;});
+        QVERIFY(!canAlignLayers(doc.snapshot(),LayerAlignment::Left));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,alignLayers(doc,LayerAlignment::Left));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"
