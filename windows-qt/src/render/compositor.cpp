@@ -75,20 +75,20 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
     checkRenderCancellation();
     const auto &l = layer.properties; const auto transform = layerTransform(l);
     bool invertible = false; const auto inverse = transform.inverted(&invertible); if (!invertible) return;
-    painter.save(); painter.setTransform(transform, true);
+    painter.save(); const auto restorePainter=qScopeGuard([&]{painter.restore();}); painter.setTransform(transform, true);
     const auto type = layer.type();
     if (!layer.pixels.isNull()) {
-        if(layer.pixels.allocatedTiles()==0){painter.restore();return;}
+        if(layer.pixels.allocatedTiles()==0)return;
         if(type==s("raster")&&l.contains(s("cornerRadii"))){const auto corners=l.value(s("cornerRadii")).toArray();QJsonObject rounded{{s("kind"),s("rect")},{s("width"),layer.pixels.width()},{s("height"),layer.pixels.height()},{s("radii"),corners}};painter.setClipPath(shapePath(rounded),Qt::IntersectClip);}
         const auto deviceInverse=painter.combinedTransform().inverted();const int halo=std::min(16384,int(std::ceil(2*std::max(std::hypot(deviceInverse.m11(),deviceInverse.m12()),std::hypot(deviceInverse.m21(),deviceInverse.m22()))))+2);
         const auto device=painter.combinedTransform();const auto filters=l.value(s("filters")).toArray();const bool filtered=std::any_of(filters.begin(),filters.end(),[](const QJsonValue &value){const auto filter=value.toObject();return filter.value(s("enabled")).toBool(true)&&filter.value(s("strength")).toDouble(1)>0;});const bool tiled=!filtered&&halo<=1024&&device.m12()==0&&device.m21()==0;
-        if(filtered){drawFilteredRaster(painter,layer.pixels,filters);painter.restore();return;}
+        if(filtered){drawFilteredRaster(painter,layer.pixels,filters);return;}
         const auto uniform=uniformRasterColor(layer.pixels);
         // Exact integer translation needs neither a sampling halo nor repeated
         // padded subtiles. Retain the painter's existing clipping and opacity.
         if(transform.m11()==1&&transform.m22()==1&&transform.m12()==0&&transform.m21()==0&&device.m11()==1&&device.m22()==1&&device.m12()==0&&device.m21()==0&&device.dx()==std::floor(device.dx())&&device.dy()==std::floor(device.dy())){
             const auto exact=inverse.mapRect(QRectF(documentRect)).toAlignedRect().intersected(QRect({},layer.pixels.size()));
-            if(qint64(exact.width())*exact.height()<=16LL*1024*1024){if(!exact.isEmpty())painter.drawImage(exact.topLeft(),rasterRegion(layer.pixels,exact,uniform));painter.restore();return;}
+            if(qint64(exact.width())*exact.height()<=16LL*1024*1024){if(!exact.isEmpty())painter.drawImage(exact.topLeft(),rasterRegion(layer.pixels,exact,uniform));return;}
         }
         auto source = inverse.mapRect(QRectF(documentRect)).toAlignedRect().adjusted(-halo,-halo,halo,halo).intersected(QRect({},layer.pixels.size()));
         // Retain the original image edge geometry for bounded small projections.
@@ -99,10 +99,10 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
             else for(int y=stableTiles?source.top()/512*512:source.top();y<=source.bottom();y+=512)for(int x=stableTiles?source.left()/512*512:source.left();x<=source.right();x+=512){
                 const auto samplingBounds=stableTiles?QRect({},layer.pixels.size()):source;
                 const auto part=QRect(x,y,512,512).intersected(samplingBounds),padded=part.adjusted(-halo,-halo,halo,halo).intersected(samplingBounds);
-                painter.save();const bool antialias=painter.testRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::Antialiasing,false);auto clip=QRectF(part);if(part.left()==source.left())clip.setLeft(clip.left()-halo);if(part.top()==source.top())clip.setTop(clip.top()-halo);if(part.right()==source.right())clip.setRight(clip.right()+halo);if(part.bottom()==source.bottom())clip.setBottom(clip.bottom()+halo);painter.setClipRect(clip,Qt::IntersectClip);painter.setRenderHint(QPainter::Antialiasing,antialias);
+                painter.save();const auto restoreTile=qScopeGuard([&]{painter.restore();});const bool antialias=painter.testRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::Antialiasing,false);auto clip=QRectF(part);if(part.left()==source.left())clip.setLeft(clip.left()-halo);if(part.top()==source.top())clip.setTop(clip.top()-halo);if(part.right()==source.right())clip.setRight(clip.right()+halo);if(part.bottom()==source.bottom())clip.setBottom(clip.bottom()+halo);painter.setClipRect(clip,Qt::IntersectClip);painter.setRenderHint(QPainter::Antialiasing,antialias);
                 // Sample once in document coordinates. Independently rounding
                 // a prescaled tile changes its filter and phase as the crop moves.
-                painter.drawImage(padded.topLeft(),rasterRegion(layer.pixels,padded,uniform));painter.restore();
+                painter.drawImage(padded.topLeft(),rasterRegion(layer.pixels,padded,uniform));
             }
         }
     } else if (type == s("shape")) {
@@ -111,12 +111,12 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
         auto paint=shape.value(s("paint")).toObject();if(paint.isEmpty())paint={{s("kind"),fill==s("none")?s("none"):s("solid")},{s("color"),fill},{s("opacity"),1}};
         if(shape.value(s("kind"))!=s("line"))paintFill(painter,path,paint,layerSize(layer),true);
         painter.setBrush(Qt::NoBrush);
-        if(stroke==s("none")||shape.value(s("strokeWidth")).toDouble(1)<=0){painter.restore();return;}
+        if(stroke==s("none")||shape.value(s("strokeWidth")).toDouble(1)<=0)return;
         QPen pen(QColor(stroke),shape.value(s("strokeWidth")).toDouble(1));pen.setMiterLimit(10);
         pen.setJoinStyle(shape.value(s("lineJoin")).toString(s("round")) == s("round") ? Qt::RoundJoin : shape.value(s("lineJoin")) == s("bevel") ? Qt::BevelJoin : Qt::MiterJoin);
         pen.setCapStyle(shape.value(s("lineCap")) == s("round") ? Qt::RoundCap : Qt::FlatCap);
         const auto dash = shape.value(s("kind"))==s("path")?shape.value(s("pathStyle")).toString():shape.value(s("dash")).toString();
-        if(shape.value(s("kind"))==s("path")&&dash==s("path")){painter.restore();return;}
+        if(shape.value(s("kind"))==s("path")&&dash==s("path"))return;
         if (dash == s("dash") || dash == s("dot")) {
             const double width = std::max(.01,pen.widthF());
             if(dash==s("dot"))pen.setCapStyle(Qt::RoundCap);const double gap=shape.value(s("dashGap")).toDouble(4)+(dash==s("dot")||(shape.value(s("dashMetric"))==s("visible")&&pen.capStyle()==Qt::RoundCap)?width:0);pen.setDashPattern({(dash==s("dot")?.01:shape.value(s("dashLength")).toDouble(8))/width,gap/width});
@@ -131,14 +131,13 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
         const auto fill = l.value(s("fill")).toObject(); const auto kind = fill.value(s("kind")).toString(); const auto size = layerSize(layer);
         QPainterPath path;path.addRect(QRectF({},size));paintFill(painter,path,fill,size);
     }
-    painter.restore();
 }
 QImage renderLayerContent(const Layer &layer,QRect rectangle){QImage image(rectangle.size(),QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);QPainter painter(&image);painter.setRenderHint(QPainter::Antialiasing);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.translate(-rectangle.x(),-rectangle.y());drawLayer(painter,layer,rectangle);return image;}
 static QImage renderMaskRegion(const Layer &layer,QRectF rectangle,QSize size,double scale){
         QImage mask(size,QImage::Format_ARGB32_Premultiplied);if(mask.isNull())throw std::runtime_error("Cannot allocate mask surface");mask.fill(Qt::white);const auto props=layer.properties.value(s("mask")).toObject();if(layer.mask.isNull()||!props.value(s("enabled")).toBool(true)||!(scale>0)||!std::isfinite(scale))return mask;
         const double feather=std::max(0.,props.value(s("feather")).toDouble())*scale;const int pad=int(std::ceil(feather*3));QImage expanded(size+QSize(2*pad,2*pad),QImage::Format_ARGB32_Premultiplied);if(expanded.isNull())throw std::runtime_error("Cannot allocate mask workspace");const int gray=std::clamp(qRound(props.value(s("defaultColor")).toDouble(255)),0,255);expanded.fill(QColor(gray,gray,gray));
         const auto transform=layerTransform(props);const auto region=transform.inverted().mapRect(QRectF(rectangle).adjusted(-pad/scale,-pad/scale,pad/scale,pad/scale)).toAlignedRect().adjusted(-2,-2,2,2).intersected(QRect({},layer.mask.size()));
-        {QPainter painter(&expanded);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.translate(pad,pad);painter.scale(scale,scale);painter.translate(-rectangle.x(),-rectangle.y());painter.setTransform(transform,true);if(!region.isEmpty())for(int y=region.top();y<=region.bottom();y+=512)for(int x=region.left();x<=region.right();x+=512){const auto tile=QRect(x,y,512,512).intersected(region),padded=tile.adjusted(-2,-2,2,2).intersected(region);painter.save();painter.setClipRect(tile,Qt::IntersectClip);painter.drawImage(padded.topLeft(),layer.mask.region(padded));painter.restore();}}
+        {QPainter painter(&expanded);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.translate(pad,pad);painter.scale(scale,scale);painter.translate(-rectangle.x(),-rectangle.y());painter.setTransform(transform,true);if(!region.isEmpty())for(int y=region.top();y<=region.bottom();y+=512)for(int x=region.left();x<=region.right();x+=512){const auto tile=QRect(x,y,512,512).intersected(region),padded=tile.adjusted(-2,-2,2,2).intersected(region);painter.save();const auto restoreTile=qScopeGuard([&]{painter.restore();});painter.setClipRect(tile,Qt::IntersectClip);painter.drawImage(padded.topLeft(),layer.mask.region(padded));}}
         if(feather>0)expanded=canvasBlur(expanded,feather);
         // The unblurred surface is opaque ARGB32; blur returns straight RGBA.
         // Read the same eight-bit channels without constructing a QColor per pixel.

@@ -4,6 +4,7 @@
 #include <QBuffer>
 #include <QImageReader>
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -22,16 +23,16 @@ static QRgb patternSample(const QImage &image,double x,double y,bool repeat){
 }
 static void paintFillContent(QPainter &painter,const QPainterPath &path,const QJsonObject &fill,QSizeF size,bool normalized,const QTransform *samplingMatrix=nullptr,QPoint samplingOrigin={}){
     const auto kind=fill.value(s("kind")).toString(s("solid"));if(kind==s("none"))return;
-    painter.save();painter.setOpacity(painter.opacity()*fill.value(normalized?s("opacity"):s("alpha")).toDouble(1));
-    if(kind==s("solid")){painter.fillPath(path,QColor(fill.value(s("color")).toString(s("#ffffff"))));painter.restore();return;}
+    painter.save();const auto restorePainter=qScopeGuard([&]{painter.restore();});painter.setOpacity(painter.opacity()*fill.value(normalized?s("opacity"):s("alpha")).toDouble(1));
+    if(kind==s("solid")){painter.fillPath(path,QColor(fill.value(s("color")).toString(s("#ffffff"))));return;}
     if(kind==s("pattern")){
         QImage tile(32,32,QImage::Format_ARGB32_Premultiplied);tile.fill(QColor(fill.value(s("color2")).toString(s("#ffffff"))));QPainter pattern(&tile);pattern.setPen(Qt::NoPen);pattern.setBrush(QColor(fill.value(s("color")).toString(s("#000000"))));pattern.setRenderHint(QPainter::Antialiasing);
         const auto type=fill.value(s("pattern")).toString(s("checker"));
         if(type==s("dots")){const auto color=pattern.brush().color();QImage dot(12,12,QImage::Format_ARGB32_Premultiplied);for(int y=0;y<12;++y)for(int x=0;x<12;++x){const int alpha=DotCoverage[size_t(y)*12+x];dot.setPixel(x,y,qRgba((color.red()*alpha+127)/255,(color.green()*alpha+127)/255,(color.blue()*alpha+127)/255,alpha));}pattern.drawImage(10,10,dot);}else if(type==s("stripes"))pattern.fillRect(QRect(0,0,16,32),pattern.brush());else if(type!=s("image")){pattern.fillRect(QRect(0,0,16,16),pattern.brush());pattern.fillRect(QRect(16,16,16,16),pattern.brush());}pattern.end();
         if(type==s("image")){const auto data=fill.value(s("data")).toString();if(data.size()>16*1024*1024)throw std::runtime_error("Invalid pattern image");auto raw=QByteArray::fromBase64(data.mid(data.indexOf(QLatin1Char(','))+1).toLatin1());QBuffer buffer(&raw);buffer.open(QIODevice::ReadOnly);QImageReader reader(&buffer,"PNG");const auto imgSize=reader.size();if(!imgSize.isValid()||imgSize.width()>512||imgSize.height()>512)throw std::runtime_error("Invalid pattern image");const auto image=reader.read().convertToFormat(QImage::Format_ARGB32_Premultiplied);if(image.isNull()||image.width()>512||image.height()>512)throw std::runtime_error("Invalid pattern image");if(normalized)tile=image;else{QImage resized(32,32,QImage::Format_ARGB32_Premultiplied);for(int y=0;y<32;++y)for(int x=0;x<32;++x)resized.setPixel(x,y,patternSample(image,(x+.5)*image.width()/32-.5,(y+.5)*image.height()/32-.5,false));QPainter scaled(&tile);scaled.drawImage(0,0,resized);}}
-        const auto matrix=painter.worldTransform(),inverse=matrix.inverted();const auto bounds=matrix.mapRect(path.boundingRect()).toAlignedRect().intersected(QRect(0,0,painter.device()->width(),painter.device()->height()));if(bounds.isEmpty()){painter.restore();return;}const double rawScale=fill.value(s("scale")).toDouble(100)/100,scale=std::isfinite(rawScale)&&rawScale>0?std::max(.01,rawScale):1.;const QPointF offset(normalized?fill.value(s("offsetX")).toDouble():0,normalized?fill.value(s("offsetY")).toDouble():0);QImage image(bounds.size(),QImage::Format_ARGB32_Premultiplied);if(image.isNull())throw std::runtime_error("Cannot allocate pattern fill");
+        const auto matrix=painter.worldTransform(),inverse=matrix.inverted();const auto bounds=matrix.mapRect(path.boundingRect()).toAlignedRect().intersected(QRect(0,0,painter.device()->width(),painter.device()->height()));if(bounds.isEmpty())return;const double rawScale=fill.value(s("scale")).toDouble(100)/100,scale=std::isfinite(rawScale)&&rawScale>0?std::max(.01,rawScale):1.;const QPointF offset(normalized?fill.value(s("offsetX")).toDouble():0,normalized?fill.value(s("offsetY")).toDouble():0);QImage image(bounds.size(),QImage::Format_ARGB32_Premultiplied);if(image.isNull())throw std::runtime_error("Cannot allocate pattern fill");
         for(int y=0;renderingContinues(y,bounds.height());++y)for(int x=0;x<bounds.width();++x){const auto local=(inverse.map(QPointF(bounds.x()+x+.5,bounds.y()+y+.5))-offset)/scale;image.setPixel(x,y,patternSample(tile,local.x()-.5,local.y()-.5,true));}
-        painter.setClipPath(path,Qt::IntersectClip);painter.resetTransform();painter.drawImage(bounds.topLeft(),image);painter.restore();return;
+        painter.setClipPath(path,Qt::IntersectClip);painter.resetTransform();painter.drawImage(bounds.topLeft(),image);return;
     }
     auto gradient=fill.value(s("gradient")).toObject();QPointF start,end;
     if(gradient.isEmpty()){
@@ -44,16 +45,16 @@ static void paintFillContent(QPainter &painter,const QPainterPath &path,const QJ
     if((type==s("linear")||type==s("radial"))&&!samplingMatrix){
         QGradientStops colors;for(const auto &value:stops){const auto stop=value.toObject();QColor color(stop.value(s("color")).toString());color.setAlphaF(useOpacity?stop.value(s("opacity")).toDouble(1):1);colors.append({reversed?1-stop.value(s("position")).toDouble():stop.value(s("position")).toDouble(),color});}if(reversed)std::reverse(colors.begin(),colors.end());
         if(type==s("linear")){QLinearGradient g(start,end);g.setStops(colors);g.setInterpolationMode(QGradient::ComponentInterpolation);painter.fillPath(path,QBrush(g));}else{QRadialGradient g(start,QLineF(start,end).length());g.setStops(colors);g.setInterpolationMode(QGradient::ComponentInterpolation);painter.fillPath(path,QBrush(g));}
-        painter.restore();return;
+        return;
     }
     const auto matrix=painter.worldTransform(),sample=samplingMatrix?*samplingMatrix:matrix;const QTransform canvasMatrix(float(sample.m11()),float(sample.m12()),float(sample.m21()),float(sample.m22()),float(sample.dx()),float(sample.dy()));const auto inverse=canvasMatrix.inverted();const auto bounds=matrix.mapRect(path.boundingRect()).toAlignedRect().intersected(QRect(0,0,painter.device()->width(),painter.device()->height()));
-    if(bounds.isEmpty()){painter.restore();return;}QImage image(bounds.size(),QImage::Format_RGBA8888);if(image.isNull())throw std::runtime_error("Cannot allocate gradient fill");const auto delta=end-start;const double length2=QPointF::dotProduct(delta,delta);if(length2<1e-12)throw std::runtime_error("Gradient length is zero");
+    if(bounds.isEmpty())return;QImage image(bounds.size(),QImage::Format_RGBA8888);if(image.isNull())throw std::runtime_error("Cannot allocate gradient fill");const auto delta=end-start;const double length2=QPointF::dotProduct(delta,delta);if(length2<1e-12)throw std::runtime_error("Gradient length is zero");
     struct Stop{double position,alpha;QColor color;};std::vector<Stop> colors;
     for(const auto &value:stops){const auto stop=value.toObject();colors.push_back({reversed?1-stop.value(s("position")).toDouble():stop.value(s("position")).toDouble(),useOpacity?stop.value(s("opacity")).toDouble(1):1,QColor(stop.value(s("color")).toString())});}if(reversed)std::reverse(colors.begin(),colors.end());
     std::stable_sort(colors.begin(),colors.end(),[](const Stop &a,const Stop &b){return a.position<b.position;});
     std::array<QColor,4096> lookup;for(int i=0;i<4096;++i){const double t=i/4095.;auto upper=std::upper_bound(colors.begin(),colors.end(),t,[](double p,const Stop &stop){return p<stop.position;});const auto &a=upper==colors.begin()?colors.front():*(upper-1),&b=upper==colors.end()?colors.back():*upper;const double amount=&a==&b||b.position<=a.position?0:std::clamp((t-a.position)/(b.position-a.position),0.,1.),alpha=a.alpha+(b.alpha-a.alpha)*amount;auto channel=[&](int first,int last){return byte(type==s("linear")||type==s("radial")?first+(last-first)*amount:alpha?(first*a.alpha*(1-amount)+last*b.alpha*amount)/alpha:first+(last-first)*amount);};lookup[size_t(i)]=QColor(channel(a.color.red(),b.color.red()),channel(a.color.green(),b.color.green()),channel(a.color.blue(),b.color.blue()),byte(alpha*255));}
     for(int y=0;renderingContinues(y,bounds.height());++y)for(int x=0;x<bounds.width();++x){const auto p=inverse.map(QPointF(bounds.x()+x+.5+samplingOrigin.x(),bounds.y()+y+.5+samplingOrigin.y()))-start;const double u=QPointF::dotProduct(p,delta)/length2,v=(-p.x()*delta.y()+p.y()*delta.x())/length2;double t;if(type==s("linear"))t=u;else if(type==s("radial"))t=std::hypot(p.x(),p.y())/std::sqrt(length2);else if(type==s("angle")){t=std::fmod(std::atan2(v,u)/(2*std::numbers::pi)+1,1);}else if(type==s("reflected"))t=std::abs(u);else if(type==s("diamond"))t=std::abs(u)+std::abs(v);else throw std::runtime_error("Unknown gradient type");image.setPixelColor(x,y,lookup[size_t(qRound(std::clamp(t,0.,1.)*4095))]);}
-    painter.setClipPath(path,Qt::IntersectClip);painter.resetTransform();painter.drawImage(bounds.topLeft(),image);painter.restore();
+    painter.setClipPath(path,Qt::IntersectClip);painter.resetTransform();painter.drawImage(bounds.topLeft(),image);
 }
 void paintFill(QPainter &painter,const QPainterPath &path,const QJsonObject &fill,QSizeF size,bool normalized){
     const auto matrix=painter.worldTransform();QPainterPath rectangle;rectangle.addRect(path.boundingRect());
