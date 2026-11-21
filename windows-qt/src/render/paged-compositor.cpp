@@ -119,7 +119,11 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
     // Share its immutable pages instead of duplicating a 16K image for display.
     if(snapshot.layers.size()==1&&!snapshot.colorProfile&&snapshot.properties.value(s("colorMode")).toString(s("RGB"))==s("RGB")){
         const auto &layer=snapshot.layers.front();const auto p=layer.properties;
-        if(layer.type()==s("raster")&&layer.pixels.size()==snapshot.size()&&layer.mask.isNull()&&layerIsRendered(snapshot,layer)&&layerTransform(p).isIdentity()&&p.value(s("parentId")).toString().isEmpty()&&p.value(s("opacity")).toDouble(1)==1&&p.value(s("fillOpacity")).toDouble(1)==1&&p.value(s("blend")).toString(s("source-over"))==s("source-over")&&!p.value(s("clipping")).toBool()&&!hasEffects(layer)&&p.value(s("filters")).toArray().isEmpty()&&!p.contains(s("smartObject"))&&!p.contains(s("cornerRadii"))&&p.value(s("cornerRadius")).toDouble()==0){measured.reused=true;if(stats)*stats=measured;return layer.pixels;}
+        if(layer.type()==s("raster")&&layer.pixels.size()==snapshot.size()&&layer.mask.isNull()&&layerIsRendered(snapshot,layer)&&layerTransform(p).isIdentity()&&p.value(s("parentId")).toString().isEmpty()&&p.value(s("opacity")).toDouble(1)==1&&p.value(s("fillOpacity")).toDouble(1)==1&&p.value(s("blend")).toString(s("source-over"))==s("source-over")&&!p.value(s("clipping")).toBool()&&!hasEffects(layer)&&p.value(s("filters")).toArray().isEmpty()&&!p.contains(s("smartObject"))&&!p.contains(s("cornerRadii"))&&p.value(s("cornerRadius")).toDouble()==0){
+            measured.reused=true;
+            if(previous&&previousPixels&&!previousPixels->isNull()&&previousPixels->size()==snapshot.size()){const auto dirty=presentationDamage(*previous,snapshot);if(dirty!=QRect({},snapshot.size())){measured.incremental=true;measured.damage=dirty;}}
+            if(stats)*stats=measured;return layer.pixels;
+        }
     }
     if(!previous){const PixelReadScope reads(true);for(const auto &layer:snapshot.layers){checkRenderCancellation();if(!layer.pixels.isNull())layer.pixels.contentBounds(qint64(layer.pixels.width())*layer.pixels.height()>8LL*1024*1024);}}
     bool reusable=snapshot.properties.value(s("colorMode")).toString(s("RGB"))==s("RGB");qint64 bytes=0;
