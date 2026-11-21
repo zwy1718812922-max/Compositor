@@ -14,8 +14,12 @@
   - `cd7f277`（Step 1.4）：为 `QPainter::save()/restore()` 取消与早退路径补齐 RAII `qScopeGuard`，消除 `Painter ended with 1 saved states` 警告。
 - **阶段二已完成（2 个独立提交）**：
   - `baaf63e`（Step 2.1）：在 `core-tests`、`storage-fault-tests`、`diagnostics-tests`、`cloud-ai-tests`、`gui-tests` 补齐边界/并发防回归单测，并同步修补 `filterHalo(median)` 默认半径与 `smart-warp` 透视奇异中点 `w == 0` 校验（`core_tests` 1,437/1,437、`storage_fault_tests` 13/13、`diagnostics_tests` 全绿、`cloud_ai_tests` 27/27）。
-  - Step 2.2：将 `/outputs/` 加入 `.gitignore`（保留本地文件不删）并更新本交接文档。
-- **下一步**：继续推进路线图 **阶段三（Cloud AI 实用成熟化）**——网络等待与 384 MiB Scheduler 预算解耦、智能扩图（Outpainting）模式、三服务商错误契约与提示词历史。
+  - `fc14eb4`（Step 2.2）：将 `/outputs/` 加入 `.gitignore`（保留本地文件不删）并同步交接文档。
+- **阶段三已完成（3 个独立提交）**：
+  - `83c45ec`（Step 3.1）：Cloud AI 拆为三段流水线（准备阶段受管预算 → 网络等待独立线程 0 字节占用 Scheduler → 解码落页受管预算），等待期间并发 384 MiB 后台任务无阻塞。
+  - `d1b6f72`（Step 3.2）：新增“智能扩图（Outpainting）”模式（四边 0–2048 px 独立配置、黑白扩图范围示意、原图区域逐字节 100% 保留、可选同步扩展画布且整体单步撤销）。
+  - Step 3.3：强化火山/混元/OpenAI 错误契约（支持 HTTP 200 嵌套 `Response.Error`/`error`、脱敏透出 `param`/`type`/`request_id`、`v3.5` `message.image.url` 兜底）并新增本地最近 10 条提示词历史（仅文本，失败/取消不清空输入；实网付费冒烟严格等待用户单次显式授权）。
+- **下一步**：继续推进路线图 **阶段四（大笔径污点修复提速、多选图层对齐分布、高 DPI GPU 与 PSD 降级提示）**，或按需将最新阶段一～三成果重打包覆盖本地安装。
 
 ## 待开发需求 API 图像处理三服务商（2026-11-07）
 

@@ -118,14 +118,26 @@ CloudAiPayload cloudAiPayload(const CloudAiConfig &c,const CloudAiRequest &r){
     return {s("/images/generations"),body};
 }
 static CloudAiServiceFailure serviceFailure(int status,const QByteArray &bytes,const QByteArray &key,const QByteArray &requestBody){
-    CloudAiServiceFailure result{QStringLiteral("请求失败（HTTP %1），未自动重试。").arg(status),{}};
+    CloudAiServiceFailure result{status>=200&&status<300?QStringLiteral("服务返回业务错误，未自动重试。"):QStringLiteral("请求失败（HTTP %1），未自动重试。").arg(status),{}};
     if(status==401||status==403)result.summary=QStringLiteral("认证失败或模型无权限（HTTP %1）。").arg(status);
     if(status==429)result.summary=QStringLiteral("服务限流或额度不足（HTTP 429），未自动重试。");
     if(status==404)result.summary=QStringLiteral("接口或模型不存在（HTTP 404）；服务可能不支持此接口。");
     if(bytes.size()>256*1024)return result;
-    const auto root=QJsonDocument::fromJson(bytes).object();auto error=root.value(s("error")).toObject();if(error.isEmpty())error=root.value(s("Response")).toObject().value(s("Error")).toObject();
-    auto code=error.value(s("code")).toString(error.value(s("Code")).toString());if(!QRegularExpression(s("^[A-Za-z0-9_.-]{1,128}$")).match(code).hasMatch())code.clear();
-    if(code.startsWith(s("sk-"))||code.startsWith(s("ark-"))||(!key.isEmpty()&&code.contains(QString::fromUtf8(key))))code.clear();if(!code.isEmpty())result.summary+=s(" ")+code;
+    const auto safeToken=[&](QString value,int limit){
+        value=value.trimmed();
+        if(value.isEmpty()||value.size()>limit||!QRegularExpression(s("^[A-Za-z0-9_.:-]{1,128}$")).match(value).hasMatch())return QString();
+        if(value.startsWith(s("sk-"))||value.startsWith(s("ark-"))||(!key.isEmpty()&&value.contains(QString::fromUtf8(key))))return QString();
+        return value;
+    };
+    const auto root=QJsonDocument::fromJson(bytes).object();
+    const auto responseObj=root.value(s("Response")).toObject();
+    auto error=root.value(s("error")).toObject();
+    if(error.isEmpty())error=responseObj.value(s("Error")).toObject();
+    auto code=safeToken(error.value(s("code")).toString(error.value(s("Code")).toString(root.value(s("code")).toString())),128);
+    if(!code.isEmpty())result.summary+=s(" ")+code;
+    const auto param=safeToken(error.value(s("param")).toString(),64);
+    const auto type=safeToken(error.value(s("type")).toString(),64);
+    const auto reqId=safeToken(root.value(s("request_id")).toString(responseObj.value(s("RequestId")).toString(error.value(s("request_id")).toString())),64);
     auto message=error.value(s("message")).toString(error.value(s("Message")).toString());if(message.isEmpty())message=root.value(s("message")).toString();
     if(!key.isEmpty())message.replace(QString::fromUtf8(key),QStringLiteral("[密钥已隐藏]"));
     message.replace(QRegularExpression(s("Bearer\\s+[A-Za-z0-9._~+/=-]+"),QRegularExpression::CaseInsensitiveOption),QStringLiteral("[密钥已隐藏]"));
@@ -134,7 +146,13 @@ static CloudAiServiceFailure serviceFailure(int status,const QByteArray &bytes,c
     message.replace(QRegularExpression(s("(?:https?://|data:image/)[^\\s\\\"<>]+")),QStringLiteral("[图片或地址已隐藏]"));
     message.replace(QRegularExpression(s("(?:sk-|ark-)[A-Za-z0-9_-]{12,}")),QStringLiteral("[密钥已隐藏]"));
     message.replace(QRegularExpression(s("[A-Za-z0-9+/=_-]{96,}")),QStringLiteral("[长数据已隐藏]"));
-    result.detail=message.simplified().left(900);return result;
+    QStringList extras;
+    if(!param.isEmpty())extras<<QStringLiteral("param=%1").arg(param);
+    if(!type.isEmpty()&&type!=code)extras<<QStringLiteral("type=%1").arg(type);
+    if(!reqId.isEmpty())extras<<QStringLiteral("request_id=%1").arg(reqId);
+    QString detail=message.simplified();
+    if(!extras.isEmpty())detail=(detail.isEmpty()?QString():detail+s(" "))+s("(")+extras.join(s(", "))+s(")");
+    result.detail=detail.left(900);return result;
 }
 static QByteArray request(const QUrl &url,const QByteArray &key,const QByteArray &body,const std::function<bool()> &cancelled,qint64 limit,int timeout){
     check(cancelled);QNetworkAccessManager manager;QNetworkRequest req(url);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
@@ -156,9 +174,12 @@ static QByteArray request(const QUrl &url,const QByteArray &key,const QByteArray
 void testCloudAiConnection(const CloudAiConfig &c,const QByteArray &key,const std::function<bool()> &cancelled,bool allowLoopback){validateCloudAiConfig(c,allowLoopback);if(key.isEmpty())fail(QStringLiteral("请先填写 API Key"));auto base=c.endpoint;while(base.endsWith(QLatin1Char('/')))base.chop(1);const auto bytes=request(QUrl(base+s("/models")),key,{},cancelled,2*1024*1024,15000);const auto json=QJsonDocument::fromJson(bytes);if(!json.isObject()||!json.object().value(s("data")).isArray())fail(QStringLiteral("接口返回了非标准模型列表，无法确认可用性。"));}
 QByteArray generateCloudAi(const CloudAiConfig &c,const QByteArray &key,const CloudAiRequest &r,const std::function<bool()> &cancelled,bool allowLoopback){
     validateCloudAiConfig(c,allowLoopback);if(key.isEmpty())fail(QStringLiteral("请先到首选项 → AI 服务配置 API Key"));const auto payload=cloudAiPayload(c,r);auto base=c.endpoint;while(base.endsWith(QLatin1Char('/')))base.chop(1);
-    auto bytes=request(QUrl(base+payload.path),key,QJsonDocument(payload.body).toJson(QJsonDocument::Compact),cancelled,48LL*1024*1024,300000);check(cancelled);auto json=QJsonDocument::fromJson(bytes);bytes.clear();if(!json.isObject())fail(QStringLiteral("服务返回了无效数据"));const auto object=json.object();
+    const auto requestBody=QJsonDocument(payload.body).toJson(QJsonDocument::Compact);
+    auto bytes=request(QUrl(base+payload.path),key,requestBody,cancelled,48LL*1024*1024,300000);check(cancelled);auto json=QJsonDocument::fromJson(bytes);if(!json.isObject())fail(QStringLiteral("服务返回了无效数据"));const auto object=json.object();
+    if(object.value(s("error")).isObject()||object.value(s("Response")).toObject().value(s("Error")).isObject())throw CloudAiServiceError(serviceFailure(200,bytes,key,requestBody));
+    bytes.clear();
     const auto first=object.value(s("data")).toArray().at(0).toObject();const auto encoded=first.value(s("b64_json")).toString();if(!encoded.isEmpty()){const auto result=QByteArray::fromBase64Encoding(encoded.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);if(!result||result.decoded.size()>32*1024*1024)fail(QStringLiteral("服务返回的图片无效或过大"));return result.decoded;}
-    auto url=first.value(s("url")).toString();if(c.provider==s("hunyuan")&&c.model==s("hy-image-v3.5-preview"))url=object.value(s("choices")).toArray().at(0).toObject().value(s("delta")).toObject().value(s("image")).toObject().value(s("url")).toString();
+    auto url=first.value(s("url")).toString();if(c.provider==s("hunyuan")&&c.model==s("hy-image-v3.5-preview")){const auto choice=object.value(s("choices")).toArray().at(0).toObject();url=choice.value(s("delta")).toObject().value(s("image")).toObject().value(s("url")).toString();if(url.isEmpty())url=choice.value(s("message")).toObject().value(s("image")).toObject().value(s("url")).toString();}
     const QUrl download(url);const bool local=allowLoopback&&download.scheme()==s("http")&&(download.host()==s("127.0.0.1")||download.host()==s("::1"));if(!download.isValid()||download.host().isEmpty()||(!local&&(download.scheme()!=s("https")||isRestrictedHost(download.host())))||!download.userInfo().isEmpty())fail(QStringLiteral("服务未返回有效的图片地址"));
     // Image CDN requests intentionally carry no API credential.
     return request(download,{},{},cancelled,32LL*1024*1024,60000);

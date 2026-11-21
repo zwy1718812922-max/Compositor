@@ -45,7 +45,11 @@ CloudAiPanel::CloudAiPanel(QSettings *settings,Scheduler *scheduler,std::shared_
     outpaintExpandCanvas_=new QCheckBox(QStringLiteral("同步扩展画布尺寸（单步可撤销）"),outpaintBox_);outpaintExpandCanvas_->setObjectName(s("cloud-ai-outpaint-expand-canvas"));outpaintExpandCanvas_->setChecked(settings_->value(s("cloudAi/outpaint/expandCanvas"),true).toBool());
     connect(outpaintExpandCanvas_,&QCheckBox::toggled,this,[this](bool checked){settings_->setValue(s("cloudAi/outpaint/expandCanvas"),checked);refreshTarget(view_);});
     outpaintLayout->addWidget(outpaintExpandCanvas_);outpaintBox_->hide();layout->addWidget(outpaintBox_);
-    label(QStringLiteral("处理要求"));prompt_=new QPlainTextEdit(this);prompt_->setObjectName(s("cloud-ai-prompt"));prompt_->setPlaceholderText(QStringLiteral("描述想生成的内容，或当前素材需要怎样修改…"));prompt_->setMinimumHeight(110);prompt_->setMaximumHeight(240);layout->addWidget(prompt_);
+    label(QStringLiteral("处理要求"));
+    promptHistory_=new QComboBox(this);promptHistory_->setObjectName(s("cloud-ai-prompt-history"));promptHistory_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);promptHistory_->setMinimumContentsLength(12);layout->addWidget(promptHistory_);
+    connect(promptHistory_,&QComboBox::activated,this,[this](int index){if(index<=0)return;const auto text=promptHistory_->itemData(index).toString();if(!text.isEmpty()){prompt_->setPlainText(text);prompt_->setFocus();}const QSignalBlocker block(promptHistory_);promptHistory_->setCurrentIndex(0);});
+    prompt_=new QPlainTextEdit(this);prompt_->setObjectName(s("cloud-ai-prompt"));prompt_->setPlaceholderText(QStringLiteral("描述想生成的内容，或当前素材需要怎样修改…"));prompt_->setMinimumHeight(110);prompt_->setMaximumHeight(240);layout->addWidget(prompt_);
+    reloadPromptHistory();
     qualityLabel_=label(QStringLiteral("质量档位"));quality_=new QComboBox(this);quality_->setObjectName(s("cloud-ai-quality"));layout->addWidget(quality_);
     complexityLabel_=label(QStringLiteral("复杂度（规划程度）"));complexity_=new QComboBox(this);complexity_->setObjectName(s("cloud-ai-complexity"));complexity_->addItem(QStringLiteral("低 · 简单局部修改"),s("low"));complexity_->addItem(QStringLiteral("中 · 常规处理"),s("medium"));complexity_->addItem(QStringLiteral("高 · 复杂构图、密集文字"),s("high"));layout->addWidget(complexity_);optionHint_=label({});optionHint_->setObjectName(s("cloud-ai-option-hint"));
     backgroundLabel_=label(QStringLiteral("输出背景"));background_=new QComboBox(this);background_->setObjectName(s("cloud-ai-background"));background_->addItem(QStringLiteral("自动"),s("auto"));background_->addItem(QStringLiteral("透明背景 · PNG"),s("transparent"));background_->addItem(QStringLiteral("不透明背景"),s("opaque"));layout->addWidget(background_);backgroundHint_=label({});backgroundHint_->setObjectName(s("cloud-ai-background-hint"));
@@ -109,7 +113,26 @@ void CloudAiPanel::refreshTarget(CanvasView *view){
     }catch(const std::exception &e){validSize=false;sizeHint_->setText(outpaint?QString::fromUtf8(e.what()):QStringLiteral("选择有效素材和选区后自动匹配生成尺寸。"));}
     generate_->setEnabled(view&&validSize&&outpaintValid&&!busy_&&(!task_||task_->result.isNull())&&(!local||!view->document()->sessionSelection.isEmpty()));
 }
-void CloudAiPanel::setBusy(bool busy){busy_=busy;provider_->setEnabled(!busy);model_->setEnabled(!busy);quality_->setEnabled(!busy);complexity_->setEnabled(!busy);background_->setEnabled(!busy);aspect_->setEnabled(!busy);mode_->setEnabled(!busy);size_->setEnabled(!busy);prompt_->setEnabled(!busy);if(outpaintBox_)outpaintBox_->setEnabled(!busy);cancel_->setVisible(busy);cancel_->setEnabled(busy);refreshTarget(view_);}
+void CloudAiPanel::setBusy(bool busy){busy_=busy;provider_->setEnabled(!busy);model_->setEnabled(!busy);quality_->setEnabled(!busy);complexity_->setEnabled(!busy);background_->setEnabled(!busy);aspect_->setEnabled(!busy);mode_->setEnabled(!busy);size_->setEnabled(!busy);prompt_->setEnabled(!busy);if(promptHistory_)promptHistory_->setEnabled(!busy&&promptHistory_->count()>1);if(outpaintBox_)outpaintBox_->setEnabled(!busy);cancel_->setVisible(busy);cancel_->setEnabled(busy);refreshTarget(view_);}
+void CloudAiPanel::reloadPromptHistory(){
+    if(!promptHistory_)return;
+    const QSignalBlocker block(promptHistory_);promptHistory_->clear();
+    const auto saved=settings_->value(s("cloudAi/promptHistory")).toStringList();
+    QStringList cleaned;
+    for(const auto &entry:saved){const auto trimmed=entry.trimmed();if(!trimmed.isEmpty()&&trimmed.size()<=8000&&!cleaned.contains(trimmed))cleaned.append(trimmed);if(cleaned.size()>=10)break;}
+    promptHistory_->addItem(cleaned.isEmpty()?QStringLiteral("暂无最近提示词"):QStringLiteral("最近提示词（%1）…").arg(cleaned.size()),QString());
+    for(const auto &entry:cleaned){const auto summary=entry.simplified();promptHistory_->addItem(summary.size()>48?summary.left(47)+QStringLiteral("…"):summary,entry);}
+    promptHistory_->setCurrentIndex(0);
+    promptHistory_->setEnabled(!busy_&&cleaned.size()>0);
+}
+void CloudAiPanel::recordPromptHistory(const QString &prompt){
+    const auto trimmed=prompt.trimmed();if(trimmed.isEmpty()||trimmed.size()>8000)return;
+    auto entries=settings_->value(s("cloudAi/promptHistory")).toStringList();
+    QStringList updated{trimmed};
+    for(const auto &entry:entries){const auto t=entry.trimmed();if(!t.isEmpty()&&t.size()<=8000&&!updated.contains(t))updated.append(t);if(updated.size()>=10)break;}
+    settings_->setValue(s("cloudAi/promptHistory"),updated);
+    reloadPromptHistory();
+}
 void CloudAiPanel::start(){if(busy_||!view_||stopping_)return;
     std::shared_ptr<QByteArray> sharedKey;
     try{
@@ -119,6 +142,7 @@ void CloudAiPanel::start(){if(busy_||!view_||stopping_)return;
     if(mode_->currentIndex()!=0){task->sourceId=task->source.activeId();sourceLayer=task->source.find(task->sourceId);if(!sourceLayer||sourceLayer->type()!=s("raster")||layerLocked(task->source,*sourceLayer)||!layerVisible(task->source,*sourceLayer))throw std::runtime_error(QStringLiteral("请选择可见、未锁定的普通图像图层。智能对象请先栅格化副本。").toUtf8().constData());if(task->source.selectedLayers.size()>1)throw std::runtime_error(QStringLiteral("改图时请只选择一个图像图层。").toUtf8().constData());}
     task->local=mode_->currentIndex()==2;if(task->local){task->selection=doc->sessionSelection;if(task->selection.isEmpty())throw std::runtime_error(QStringLiteral("请先圈选要修改的区域。").toUtf8().constData());}
     task->outpaint=mode_->currentIndex()==3;if(task->outpaint){task->outpaintMargins=outpaintMargins();task->expandCanvas=outpaintExpandCanvas_&&outpaintExpandCanvas_->isChecked();cloudAiOutpaintSize(*sourceLayer,task->outpaintMargins);}
+    recordPromptHistory(prompt);
     task_=task;recover_->hide();discard_->hide();setBusy(true);status_->setText(QStringLiteral("正在准备参考图像…"));const QPointer<CloudAiPanel> guard(this);
     // Stage 1: prepare/encode on Scheduler with bounded memory; release before network wait.
     const QSize prepSize=sourceLayer?(task->outpaint?cloudAiOutpaintSize(*sourceLayer,task->outpaintMargins):sourceLayer->pixels.size()):QSize();

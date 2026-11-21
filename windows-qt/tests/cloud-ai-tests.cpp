@@ -360,6 +360,101 @@ private slots:
         QCOMPARE(uiDoc->snapshot().layers.back().pixels.pixel(2,2),QColor(210,130,40,255));
         QVERIFY(uiDoc->undo());QCOMPARE(uiDoc->snapshot().size(),QSize(64,48));QCOMPARE(uiDoc->snapshot().layers.size(),size_t(1));
     }
+    void providerContractsAndPromptHistory(){
+        // 1. Ark Seedream 5.0 Lite HTTP 400 detailed redacted error contract (code + param + request_id).
+        MockServer server;QVERIFY(server.isListening());
+        const QByteArray key("ark-secret-demo-key-999");const QString prompt=QStringLiteral("私密提示词绝不能出现在报错里");
+        server.response=[&](const QByteArray &req){
+            if(req.startsWith("GET /img"))return MockServer::ok(png());
+            if(req.startsWith("POST /images/generations")&&req.contains("doubao-seedream"))return MockServer::ok(QJsonDocument(QJsonObject{{s("request_id"),s("req-ark-400-abc")},{s("error"),QJsonObject{{s("code"),s("InvalidParameter")},{s("type"),s("BadRequest")},{s("param"),s("output_format")},{s("message"),s("Unsupported output_format for ")+prompt+s(" Bearer ")+QString::fromLatin1(key)+s(" https://internal.example/secret.png")}}}}).toJson(),400);
+            if(req.startsWith("POST /wand/hunyuan-image/v3-generation"))return MockServer::ok(QJsonDocument(QJsonObject{{s("Response"),QJsonObject{{s("RequestId"),s("req-hy-v3-777")},{s("Error"),QJsonObject{{s("Code"),s("FailedOperation.ImageAuditFailed")},{s("Message"),s("Audit rejected ")+prompt}}}}}}).toJson(),200);
+            if(req.startsWith("POST /wand/hunyuan-image/v35-generation"))return MockServer::ok(QJsonDocument(QJsonObject{{s("choices"),QJsonArray{QJsonObject{{s("message"),QJsonObject{{s("image"),QJsonObject{{s("url"),server.base()+s("/img")}}}}}}}}}).toJson(),200);
+            return MockServer::ok(QJsonDocument(QJsonObject{{s("error"),QJsonObject{{s("code"),s("invalid_value")},{s("type"),s("invalid_request_error")},{s("param"),s("background")},{s("message"),s("Invalid background value")}}}}).toJson(),400);
+        };
+        auto ark=defaultCloudAiConfig(s("ark"));ark.endpoint=server.base();
+        try{generateCloudAi(ark,key,{prompt,{2048,2048},{},{}},{},true);QFAIL("Expected Ark 400");}
+        catch(const CloudAiServiceError &e){
+            QVERIFY(e.failure.summary.contains(s("400"))&&e.failure.summary.contains(s("InvalidParameter")));
+            QVERIFY(e.failure.detail.contains(s("param=output_format")));
+            QVERIFY(e.failure.detail.contains(s("request_id=req-ark-400-abc")));
+            QVERIFY(!e.failure.detail.contains(prompt));
+            QVERIFY(!e.failure.detail.contains(QString::fromLatin1(key)));
+            QVERIFY(!e.failure.detail.contains(s("internal.example")));
+        }
+        // 2. Tencent Hunyuan v3 HTTP 200 embedded Response.Error + v3.5 message.image.url fallback.
+        auto hy=defaultCloudAiConfig(s("hunyuan"));hy.endpoint=server.base();hy.model=s("hy-image-v3");
+        try{generateCloudAi(hy,key,{prompt,{1024,1024},{},{}},{},true);QFAIL("Expected Hunyuan business error");}
+        catch(const CloudAiServiceError &e){
+            QVERIFY(e.failure.summary.contains(s("FailedOperation.ImageAuditFailed")));
+            QVERIFY(e.failure.detail.contains(s("request_id=req-hy-v3-777")));
+            QVERIFY(!e.failure.detail.contains(prompt));
+        }
+        hy.model=s("hy-image-v3.5-preview");
+        QCOMPARE(generateCloudAi(hy,key,{prompt,{2048,2048},{},{}},{},true),png());
+        // 3. OpenAI error param/type contract.
+        auto openai=defaultCloudAiConfig(s("openai"));openai.endpoint=server.base();openai.model=s("gpt-image-2.6-sunburst");
+        try{generateCloudAi(openai,key,{prompt,{1024,1024},{},{},{},s("high"),s("medium"),s("transparent")},{},true);QFAIL("Expected OpenAI 400");}
+        catch(const CloudAiServiceError &e){
+            QVERIFY(e.failure.summary.contains(s("invalid_value")));
+            QVERIFY(e.failure.detail.contains(s("param=background")));
+            QVERIFY(e.failure.detail.contains(s("type=invalid_request_error")));
+        }
+        // 4. Prompt history: max 10 unique newest-first, persisted in QSettings (text only), retained on failure/cancel.
+        QTemporaryDir dir;QSettings settings(dir.filePath(s("history.ini")),QSettings::IniFormat);
+        Scheduler jobs;auto pool=std::make_shared<PagePool>();
+        auto doc=std::make_shared<Document>(blankDocument({64,64},pool));CanvasView view(doc);
+        auto failFlag=std::make_shared<std::atomic_bool>(false);
+        auto release=std::make_shared<std::atomic_bool>(true);
+        auto service=backend();
+        service->generate=[failFlag,release](const CloudAiConfig &,const QByteArray &,const CloudAiRequest &,const std::function<bool()> &cancelled){
+            while(!release->load()){if(cancelled())throw std::runtime_error("Cancelled");QThread::msleep(5);}
+            if(failFlag->load())throw CloudAiServiceError({QStringLiteral("请求失败（HTTP 400）"),QStringLiteral("模拟参数错误")});
+            return png();
+        };
+        {
+            CloudAiPanel panel(&settings,&jobs,pool,nullptr,service);panel.refreshTarget(&view);
+            auto *history=panel.findChild<QComboBox *>(s("cloud-ai-prompt-history"));
+            auto *edit=panel.findChild<QPlainTextEdit *>(s("cloud-ai-prompt"));
+            auto *go=panel.findChild<QPushButton *>(s("cloud-ai-generate"));
+            QVERIFY(history&&edit&&go);QVERIFY(!history->isEnabled());
+            for(int i=1;i<=12;++i){
+                edit->setPlainText(QStringLiteral("历史提示词 #%1").arg(i));
+                go->click();QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);
+            }
+            // Repeat an older prompt (#5) -> moves to top without duplicating.
+            edit->setPlainText(QStringLiteral("历史提示词 #5"));go->click();
+            QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);
+            const auto stored=settings.value(s("cloudAi/promptHistory")).toStringList();
+            QCOMPARE(stored.size(),10);
+            QCOMPARE(stored[0],QStringLiteral("历史提示词 #5"));
+            QCOMPARE(stored[1],QStringLiteral("历史提示词 #12"));
+            QCOMPARE(stored.count(QStringLiteral("历史提示词 #5")),1);
+            QVERIFY(!stored.contains(QStringLiteral("历史提示词 #1")));
+            QVERIFY(!stored.contains(QStringLiteral("历史提示词 #2")));
+            QCOMPARE(history->count(),11);QVERIFY(history->isEnabled());
+            // Selecting from history fills prompt and resets dropdown to index 0.
+            emit history->activated(2);
+            QCOMPARE(edit->toPlainText(),QStringLiteral("历史提示词 #12"));
+            QCOMPARE(history->currentIndex(),0);
+            // Failure preserves current prompt and provider/model options.
+            failFlag->store(true);
+            edit->setPlainText(QStringLiteral("失败后必须保留此提示词"));
+            go->click();QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);
+            QCOMPARE(edit->toPlainText(),QStringLiteral("失败后必须保留此提示词"));
+            // Cancellation preserves current prompt.
+            failFlag->store(false);release->store(false);
+            edit->setPlainText(QStringLiteral("取消后也必须保留此提示词"));
+            go->click();panel.findChild<QPushButton *>(s("cloud-ai-cancel"))->click();
+            release->store(true);QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);
+            QCOMPARE(edit->toPlainText(),QStringLiteral("取消后也必须保留此提示词"));
+        }
+        // Fresh panel restores saved history from QSettings.
+        CloudAiPanel reopened(&settings,&jobs,pool,nullptr,service);
+        auto *reopenedHistory=reopened.findChild<QComboBox *>(s("cloud-ai-prompt-history"));
+        QVERIFY(reopenedHistory&&reopenedHistory->isEnabled());
+        QCOMPARE(reopenedHistory->count(),11);
+        QCOMPARE(reopenedHistory->itemData(1).toString(),QStringLiteral("取消后也必须保留此提示词"));
+    }
 };
 QTEST_MAIN(CloudAiTests)
 #include "cloud-ai-tests.moc"

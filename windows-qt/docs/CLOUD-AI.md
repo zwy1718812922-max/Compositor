@@ -37,7 +37,7 @@ For Seedream 5.0 Lite, both `doubao-seedream-5-0-260128` and the explicit Lite a
 
 The documented Lite output range is 3,686,400–16,777,216 pixels, aspect ratio 1:16–16:1. A 1920-square output satisfies the lower bound, so the reported HTTP 400 cannot be diagnosed from size alone. The size planner prefers the conventional 2048-square budget for small requested sizes while keeping the documented validity limits. The Lite panel removes misleading sub-2K long-edge choices.
 
-HTTP failures retain a safe status/code summary. A bounded, credential/prompt-redacted provider explanation is delivered only in memory to the requesting panel, not through scheduler diagnostic logging. Failed requests are not automatically repeated. The previously reported 400 root cause remains unverified until a new provider explanation is available.
+HTTP failures (as well as HTTP 200 responses containing an `error` or `Response.Error` payload) retain a safe status/code summary plus redacted `param`, `type`, and `request_id` diagnostics delivered only in memory to the requesting panel, not through scheduler diagnostic logging. Failed requests are not automatically repeated. The panel stores up to the 10 most recent unique prompt texts locally in `QSettings` (`cloudAi/promptHistory`, text only — never API keys or images) for quick reuse, and failure or cancellation never clears the current prompt or model options. Live paid verification for Ark Lite / Hunyuan / OpenAI remains opt-in per explicit user authorization.
 
 
 ### Layer placement (0.18.29)
