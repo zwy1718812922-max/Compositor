@@ -218,7 +218,7 @@
 - [x] **Step 2.1**：补齐 P0–P2 与 21 项复审核心回归单测
 - [x] **Step 2.2**：仓库卫生与 `DEVELOPMENT_CONTEXT.md` 同步
 - [x] **Step 3.1**：Cloud AI 网络等待与 384 MiB 内存预算解耦
-- [ ] **Step 3.2**：Cloud AI 智能扩图（Outpainting）模式
+- [x] **Step 3.2**：Cloud AI 智能扩图（Outpainting）模式
 - [ ] **Step 3.3**：三服务商实网联调闭环 & 提示词历史
 - [ ] **Step 4.1**：大笔径（256px–512px）污点修复性能加速
 - [ ] **Step 4.2**：多选图层对齐与等距分布工具

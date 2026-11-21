@@ -8,6 +8,7 @@
 #include "ui/panel-workspace.h"
 #include <DockWidget.h>
 #include <QBuffer>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QDialog>
@@ -20,6 +21,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -261,6 +263,102 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,3000);
         QVERIFY(cancelTimer.elapsed()<2000);
         QCOMPARE(jobs.reserved(),qint64(0));QCOMPARE(doc->snapshot().layers.size(),size_t(1));QVERIFY(!doc->dirty());
+    }
+    void outpaintPreservesOriginalPixelsAndExpandsCanvas(){
+        auto pool=std::make_shared<PagePool>();
+        auto state=blankDocument({64,48},pool);
+        QImage original(64,48,QImage::Format_RGBA8888);
+        for(int y=0;y<48;++y)for(int x=0;x<64;++x)original.setPixelColor(x,y,QColor((x*3+y)%256,(x+y*5)%256,(x*7+y*2)%256,(x+y)%4?255:140));
+        state.layers.front().pixels=TiledImage::fromImage(original,pool);
+        const auto &layer=state.layers.front();
+        // Validation guards: zero, negative, >2048, and >16MP rejected without downsampling.
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,cloudAiOutpaintSize(layer,{0,0,0,0}));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,cloudAiOutpaintSize(layer,{-4,0,0,0}));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,cloudAiOutpaintSize(layer,{2049,0,0,0}));
+        Layer huge{baseLayer(s("raster"),s("huge")),TiledImage(4096,4096,pool),{}};
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,cloudAiOutpaintSize(huge,{16,0,0,0}));
+        // 1. Four-side expansion with canvas sync + byte-exact interior preservation + single undo.
+        const CloudAiOutpaintMargins m4{16,12,20,8};
+        const auto edit4=prepareCloudAiOutpaint(QStringLiteral("延续背景风景"),{1024,1024},layer,m4);
+        QCOMPARE(edit4.expandedSize,QSize(100,68));
+        QVERIFY(!edit4.request.png.isEmpty()&&!edit4.request.regionGuidePng.isEmpty());
+        const QImage guide=QImage::fromData(edit4.request.regionGuidePng,"PNG");
+        QCOMPARE(guide.size(),edit4.paddedSize);
+        QCOMPARE(qRed(guide.pixel(edit4.contentRect.x()+2,edit4.contentRect.y()+2)),255);
+        QCOMPARE(qRed(guide.pixel(edit4.contentRect.x()+m4.left+2,edit4.contentRect.y()+m4.top+2)),0);
+        QImage generated(edit4.paddedSize,QImage::Format_RGBA8888);generated.fill(QColor(25,180,90,255));
+        const auto out4=completeCloudAiOutpaint(layer,edit4,TiledImage::fromImage(generated,pool));
+        QCOMPARE(out4.size(),QSize(100,68));
+        QCOMPARE(out4.region(QRect(m4.left,m4.top,64,48)),original);
+        QCOMPARE(out4.pixel(2,2),QColor(25,180,90,255));
+        QCOMPARE(out4.pixel(98,66),QColor(25,180,90,255));
+        Document doc(state);
+        const auto id4=insertCloudAiOutpaintLayer(doc,state,doc.visualRevision(),layer.id(),out4,m4,true);
+        QCOMPARE(doc.snapshot().size(),QSize(100,68));
+        QCOMPARE(doc.snapshot().layers.size(),size_t(2));
+        QCOMPARE(doc.snapshot().find(id4)->properties.value(s("x")).toDouble(),0.);
+        QCOMPARE(doc.snapshot().find(id4)->properties.value(s("y")).toDouble(),0.);
+        QCOMPARE(doc.snapshot().find(layer.id())->properties.value(s("x")).toDouble(),16.);
+        QCOMPARE(doc.snapshot().find(layer.id())->properties.value(s("y")).toDouble(),12.);
+        QVERIFY(!doc.snapshot().find(layer.id())->properties.value(s("visible")).toBool());
+        QVERIFY(doc.undo());
+        QCOMPARE(doc.snapshot().size(),QSize(64,48));
+        QCOMPARE(doc.snapshot().layers.size(),size_t(1));
+        QCOMPARE(doc.snapshot().find(layer.id())->properties.value(s("x")).toDouble(),0.);
+        QCOMPARE(doc.snapshot().find(layer.id())->properties.value(s("y")).toDouble(),0.);
+        QVERIFY(doc.snapshot().find(layer.id())->properties.value(s("visible")).toBool());
+        // 2. Single-side expansion without canvas expansion on a transformed layer preserves exact world alignment.
+        auto rotatedState=state;auto &rotLayer=rotatedState.layers.front();
+        rotLayer.properties[s("x")]=10.5;rotLayer.properties[s("y")]=5.25;rotLayer.properties[s("rotation")]=20.;rotLayer.properties[s("scale")]=1.2;
+        const CloudAiOutpaintMargins m1{0,0,32,0};
+        const auto edit1=prepareCloudAiOutpaint(QStringLiteral("向右延展"),{1024,1024},rotLayer,m1);
+        QImage gen1(edit1.paddedSize,QImage::Format_RGBA8888);gen1.fill(QColor(80,60,210,255));
+        const auto out1=completeCloudAiOutpaint(rotLayer,edit1,TiledImage::fromImage(gen1,pool));
+        QCOMPARE(out1.size(),QSize(96,48));QCOMPARE(out1.region(QRect(0,0,64,48)),original);
+        Document rotDoc(rotatedState);
+        const auto id1=insertCloudAiOutpaintLayer(rotDoc,rotatedState,rotDoc.visualRevision(),rotLayer.id(),out1,m1,false);
+        QCOMPARE(rotDoc.snapshot().size(),QSize(64,48));
+        const auto oldWorld=layerTransform(rotLayer.properties).map(QPointF(10,10));
+        const auto newWorld=layerTransform(rotDoc.snapshot().find(id1)->properties).map(QPointF(10+m1.left,10+m1.top));
+        QVERIFY(QLineF(oldWorld,newWorld).length()<1e-6);
+        QVERIFY(rotDoc.undo());QCOMPARE(rotDoc.snapshot().layers.size(),size_t(1));
+        // 3. Stale document outpaint inserts hidden without mutating canvas size.
+        Document staleDoc(state);const auto rev=staleDoc.visualRevision();
+        staleDoc.edit(s("move"),[&](Snapshot &st){st.find(layer.id())->properties[s("x")]=5.;});
+        const auto staleId=insertCloudAiOutpaintLayer(staleDoc,state,rev,layer.id(),out4,m4,true);
+        QCOMPARE(staleDoc.snapshot().size(),QSize(64,48));
+        QVERIFY(!staleDoc.snapshot().find(staleId)->properties.value(s("visible")).toBool());
+        QVERIFY(staleDoc.snapshot().find(layer.id())->properties.value(s("visible")).toBool());
+        // 4. Panel UI end-to-end integration for Outpainting mode.
+        QTemporaryDir dir;QSettings settings(dir.filePath(s("outpaint.ini")),QSettings::IniFormat);
+        Scheduler jobs;auto uiDoc=std::make_shared<Document>(state);CanvasView view(uiDoc);
+        auto service=backend();
+        service->generate=[](const CloudAiConfig &,const QByteArray &,const CloudAiRequest &req,const std::function<bool()> &){
+            if(req.regionGuidePng.isEmpty())throw std::runtime_error("Missing outpaint guide");
+            QImage res(req.inputSize,QImage::Format_RGBA8888);res.fill(QColor(210,130,40,255));
+            QByteArray bytes;QBuffer buf(&bytes);buf.open(QIODevice::WriteOnly);res.save(&buf,"PNG");return bytes;
+        };
+        CloudAiPanel panel(&settings,&jobs,pool,nullptr,service);panel.refreshTarget(&view);
+        auto *mode=panel.findChild<QComboBox *>(s("cloud-ai-mode"));QCOMPARE(mode->count(),4);
+        auto *box=panel.findChild<QWidget *>(s("cloud-ai-outpaint-box"));QVERIFY(box&&box->isHidden());
+        mode->setCurrentIndex(3);QVERIFY(!box->isHidden());
+        auto *left=panel.findChild<QSpinBox *>(s("cloud-ai-outpaint-left"));
+        auto *top=panel.findChild<QSpinBox *>(s("cloud-ai-outpaint-top"));
+        auto *right=panel.findChild<QSpinBox *>(s("cloud-ai-outpaint-right"));
+        auto *bottom=panel.findChild<QSpinBox *>(s("cloud-ai-outpaint-bottom"));
+        auto *expand=panel.findChild<QCheckBox *>(s("cloud-ai-outpaint-expand-canvas"));
+        QVERIFY(left&&top&&right&&bottom&&expand);
+        left->setValue(0);top->setValue(0);right->setValue(0);bottom->setValue(0);
+        QVERIFY(!panel.findChild<QPushButton *>(s("cloud-ai-generate"))->isEnabled());
+        left->setValue(16);top->setValue(8);right->setValue(16);bottom->setValue(8);expand->setChecked(true);
+        QVERIFY(panel.findChild<QPushButton *>(s("cloud-ai-generate"))->isEnabled());
+        start(panel);
+        QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);
+        QCOMPARE(uiDoc->snapshot().size(),QSize(96,64));
+        QCOMPARE(uiDoc->snapshot().layers.size(),size_t(2));
+        QCOMPARE(uiDoc->snapshot().layers.back().pixels.region(QRect(16,8,64,48)),original);
+        QCOMPARE(uiDoc->snapshot().layers.back().pixels.pixel(2,2),QColor(210,130,40,255));
+        QVERIFY(uiDoc->undo());QCOMPARE(uiDoc->snapshot().size(),QSize(64,48));QCOMPARE(uiDoc->snapshot().layers.size(),size_t(1));
     }
 };
 QTEST_MAIN(CloudAiTests)
