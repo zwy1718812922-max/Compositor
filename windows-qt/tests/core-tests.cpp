@@ -1115,6 +1115,32 @@ Start-Sleep -Seconds 120
         QVERIFY(!canAlignLayers(doc.snapshot(),LayerAlignment::Left));
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,alignLayers(doc,LayerAlignment::Left));
     }
+    void psdExportIssuesListsLayersAndReasons() {
+        auto pool=std::make_shared<PagePool>();
+        auto clean=blankDocument({64,48},pool);
+        QVERIFY(PsdStore::exportIssues(clean).empty());
+        QVERIFY(PsdStore::exportWarnings(clean).isEmpty());
+        // Add a filtered raster layer, a vector shape layer, and a pattern fill layer.
+        Layer filtered{baseLayer(QStringLiteral("raster"),QStringLiteral("模糊主图")),TiledImage(32,32,pool),{}};
+        filtered.properties[QStringLiteral("filters")]=QJsonArray{QJsonObject{{QStringLiteral("id"),QStringLiteral("f1")},{QStringLiteral("kind"),QStringLiteral("gaussian")},{QStringLiteral("enabled"),true},{QStringLiteral("strength"),1.},{QStringLiteral("values"),QJsonObject{{QStringLiteral("radius"),3.}}}}};
+        const auto filteredId=filtered.id();clean.layers.push_back(filtered);
+        const auto shapeId=createShape(clean,QStringLiteral("rect"),{4,4},{40,30},QStringLiteral("#336699"),1);
+        clean.find(shapeId)->properties[QStringLiteral("name")]=QStringLiteral("矢量按钮");
+        Layer patternFill{baseLayer(QStringLiteral("fill"),QStringLiteral("纹理底图")),{},{}};
+        patternFill.properties[QStringLiteral("width")]=64;patternFill.properties[QStringLiteral("height")]=48;
+        patternFill.properties[QStringLiteral("fill")]=QJsonObject{{QStringLiteral("kind"),QStringLiteral("pattern")},{QStringLiteral("color"),QStringLiteral("#222222")},{QStringLiteral("color2"),QStringLiteral("#eeeeee")},{QStringLiteral("angle"),0},{QStringLiteral("pattern"),QStringLiteral("checker")},{QStringLiteral("scale"),100},{QStringLiteral("alpha"),1.}};
+        const auto fillId=patternFill.id();clean.layers.push_back(patternFill);
+        const auto issues=PsdStore::exportIssues(clean);
+        QCOMPARE(issues.size(),size_t(3));
+        // Top-to-bottom order matches the Layers panel.
+        QCOMPARE(issues[0].layerId,fillId);QCOMPARE(issues[0].layerName,QStringLiteral("纹理底图"));
+        QCOMPARE(issues[1].layerId,shapeId);QCOMPARE(issues[1].layerName,QStringLiteral("矢量按钮"));QCOMPARE(issues[1].category,QStringLiteral("矢量形状"));
+        QCOMPARE(issues[2].layerId,filteredId);QCOMPARE(issues[2].layerName,QStringLiteral("模糊主图"));QCOMPARE(issues[2].category,QStringLiteral("滤镜栈"));QVERIFY(issues[2].reason.contains(QStringLiteral("gaussian")));
+        const auto warnings=PsdStore::exportWarnings(clean);
+        QCOMPARE(warnings.size(),3);
+        QVERIFY(warnings.join(QLatin1Char('\n')).contains(QStringLiteral("模糊主图")));
+        QVERIFY(warnings.join(QLatin1Char('\n')).contains(QStringLiteral("矢量按钮")));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

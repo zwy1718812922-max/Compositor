@@ -133,7 +133,51 @@ PsdImport PsdStore::load(const QString &path,std::shared_ptr<PagePool> pool,cons
     snapshot.properties[s("activeId")]=snapshot.layers.back().id();validateMetadata(ProjectStore::metadata(snapshot));result.warnings.removeDuplicates();report(100);return result;
 }
 
-QStringList PsdStore::exportWarnings(const Snapshot &snapshot){validateMetadata(ProjectStore::metadata(snapshot));QStringList warnings;for(const auto &layer:snapshot.layers)exportMetadata(exportLayer(layer,warnings),snapshot.properties.value(s("resolution")).toDouble(300),warnings);warnings.removeDuplicates();return warnings;}
+std::vector<PsdExportIssue> PsdStore::exportIssues(const Snapshot &snapshot){
+    validateMetadata(ProjectStore::metadata(snapshot));
+    std::vector<PsdExportIssue> issues;
+    if(snapshot.properties.value(s("colorMode")).toString()==s("CMYK")){
+        issues.push_back({{},QStringLiteral("整个文档"),QStringLiteral("色彩模式"),QStringLiteral("CMYK 文档导出为 PSD 时会转换为 8 位 sRGB。")});
+    }
+    const double dpi=snapshot.properties.value(s("resolution")).toDouble(300);
+    // Iterate top-to-bottom to match the Layers panel order.
+    for(auto it=snapshot.layers.rbegin();it!=snapshot.layers.rend();++it){
+        const auto &layer=*it;const auto &p=layer.properties;
+        const QString id=layer.id(),name=p.value(s("name")).toString(QStringLiteral("未命名图层"));
+        const QString blend=p.value(s("blend")).toString(layer.type()==s("group")?s("pass-through"):s("source-over"));
+        bool blendSupported=false;for(auto key:{"norm","pass","mul ","scrn","over","dark","lite","diff","sLit","hLit"})if(blendName(key)==blend){blendSupported=true;break;}
+        if(!blendSupported)issues.push_back({id,name,QStringLiteral("混合模式"),QStringLiteral("混合模式 “%1” 在当前 PSD 导出中不受支持。").arg(blend)});
+        if(layer.type()==s("shape"))issues.push_back({id,name,QStringLiteral("矢量形状"),QStringLiteral("形状与曲线将栅格化为像素图层；原生 .ccompx 保留矢量编辑能力。")});
+        if(p.contains(s("cornerRadii")))issues.push_back({id,name,QStringLiteral("圆角裁剪"),QStringLiteral("图层圆角将烘焙到像素边缘。")});
+        QStringList activeFilters;
+        for(const auto &entry:p.value(s("filters")).toArray()){const auto f=entry.toObject();if(f.value(s("enabled")).toBool(true)&&f.value(s("strength")).toDouble(1)>0)activeFilters.append(f.value(s("kind")).toString());}
+        if(!activeFilters.isEmpty()){activeFilters.removeDuplicates();issues.push_back({id,name,QStringLiteral("滤镜栈"),QStringLiteral("已启用的滤镜（%1）将烘焙到像素，导出后无法再调参数。").arg(activeFilters.join(QStringLiteral("、")))});}
+        if(layer.type()==s("fill")){
+            const auto fill=p.value(s("fill")).toObject();
+            if(fill.value(s("kind"))==s("gradient")){
+                const auto g=fill.value(s("gradient")).toObject();
+                const auto stops=g.value(s("stops")).toArray();
+                if((!g.value(s("type")).toString().isEmpty()&&g.value(s("type")).toString()!=s("linear"))||stops.size()>2){
+                    issues.push_back({id,name,QStringLiteral("渐变填充"),QStringLiteral("多色标或非线性渐变填充在 PSD 中会简化为双色线性渐变。")});
+                }
+            }
+        }
+        QStringList styleWarnings,metaWarnings;
+        const auto prepared=exportLayer(layer,styleWarnings);
+        for(const auto &w:styleWarnings)issues.push_back({id,name,QStringLiteral("图层样式"),w});
+        exportMetadata(prepared,dpi,metaWarnings);
+        for(const auto &w:metaWarnings)issues.push_back({id,name,layer.type()==s("fill")?QStringLiteral("填充图层"):layer.type()==s("text")?QStringLiteral("文字图层"):QStringLiteral("图层元数据"),w});
+    }
+    return issues;
+}
+QStringList PsdStore::exportWarnings(const Snapshot &snapshot){
+    QStringList warnings;
+    for(const auto &issue:exportIssues(snapshot)){
+        const QString text=issue.reason.contains(QStringLiteral("「"))?issue.reason:QStringLiteral("「%1」%2：%3").arg(issue.layerName,issue.category,issue.reason);
+        warnings.append(text);
+    }
+    warnings.removeDuplicates();return warnings;
+}
 
 QStringList PsdStore::save(const QString &path,const Snapshot &snapshot,const std::function<bool()> &cancelRequest,const WriteTicket &requestedTicket){
     const FilterRenderSession filterSession;

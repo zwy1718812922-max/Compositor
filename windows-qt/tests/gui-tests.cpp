@@ -933,6 +933,34 @@ private slots:
         doc->edit(QStringLiteral("Lock"),[&](Snapshot &st){st.find(b)->properties[QStringLiteral("locked")]=true;});window.refresh();
         QVERIFY(!alignLeft->isEnabled());QVERIFY(!distH->isEnabled());
     }
+    void psdExportIssuesDialogLocatesLayer(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({128,96},pool);
+        const auto baseId=scene.layers.front().id();
+        Layer filtered{baseLayer(QStringLiteral("raster"),QStringLiteral("待调整模糊层")),TiledImage(48,48,pool),{}};
+        filtered.properties[QStringLiteral("filters")]=QJsonArray{QJsonObject{{QStringLiteral("id"),QStringLiteral("f1")},{QStringLiteral("kind"),QStringLiteral("gaussian")},{QStringLiteral("enabled"),true},{QStringLiteral("strength"),1.},{QStringLiteral("values"),QJsonObject{{QStringLiteral("radius"),2.5}}}}};
+        const auto filteredId=filtered.id();scene.layers.push_back(filtered);
+        scene.properties[QStringLiteral("activeId")]=baseId;scene.selectedLayers={baseId};
+        window.addDocument(scene,false);auto doc=window.canvas()->document();
+        QCOMPARE(doc->snapshot().activeId(),baseId);
+        bool inspected=false;
+        QTimer::singleShot(0,&window,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog&&dialog->objectName()==QStringLiteral("psd-export-issues-dialog"));
+            auto *table=dialog->findChild<QTableWidget *>(QStringLiteral("psd-export-issues-table"));
+            auto *locate=dialog->findChild<QPushButton *>(QStringLiteral("psd-export-locate-layer"));
+            QVERIFY(table&&locate);
+            QCOMPARE(table->rowCount(),1);
+            QCOMPARE(table->item(0,0)->text(),QStringLiteral("待调整模糊层"));
+            QCOMPARE(table->item(0,1)->text(),QStringLiteral("滤镜栈"));
+            QVERIFY(locate->isEnabled());
+            inspected=true;
+            locate->click();
+        });
+        window.findChild<QAction *>(QStringLiteral("exportPsd"))->trigger();
+        QVERIFY(inspected);
+        QCOMPARE(doc->snapshot().activeId(),filteredId);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

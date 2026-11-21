@@ -22,7 +22,7 @@ class GpuGuiTests : public QObject {
     }
 private slots:
     void blurPreviewsMatchCpu(){
-        for(const auto &kind:{s("gaussian"),s("box")}){auto doc=document();doc->edit(s("Blur"),[&](Snapshot &state){state.properties[s("width")]=300;state.properties[s("height")]=220;state.layers.back().properties[s("x")]=7;state.layers.back().properties[s("y")]=9;state.layers.back().properties[s("filters")]=QJsonArray{QJsonObject{{s("kind"),kind},{s("enabled"),true},{s("strength"),.73},{s("values"),QJsonObject{{s("radius"),3.2}}}}};});QVERIFY(GpuCompositor::supports(doc->snapshot()));CanvasView gpu(doc);prepare(gpu);qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));}
+        for(const auto &kind:{s("gaussian"),s("box")}){auto doc=document();doc->edit(s("Blur"),[&](Snapshot &state){state.properties[s("width")]=300;state.properties[s("height")]=220;state.layers.back().properties[s("x")]=7;state.layers.back().properties[s("y")]=9;state.layers.back().properties[s("filters")]=QJsonArray{QJsonObject{{s("kind"),kind},{s("enabled"),true},{s("strength"),.73},{s("values"),QJsonObject{{s("radius"),3.2}}}}};});QVERIFY(GpuCompositor::supports(doc->snapshot()));CanvasView gpu(doc);prepare(gpu);qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),gpu.devicePixelRatioF()==1?s("gpu"):s("cpu-presented"));}
     }
     void scaledAndHighDpiPresentation(){
         auto doc=document();CanvasView gpu(doc);prepare(gpu);qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);
@@ -31,7 +31,7 @@ private slots:
     void adjustmentPreviewsMatchCpu(){
         for(const auto &kind:{s("brightness"),s("curves"),s("hue")}){
             auto doc=document();doc->edit(s("Adjustment"),[&](Snapshot &state){Layer layer{baseLayer(s("adjustment"),kind),{},{}};QJsonObject values;if(kind==s("brightness"))values={{s("brightness"),25},{s("contrast"),18}};if(kind==s("hue"))values={{s("hue"),37},{s("saturation"),22},{s("lightness"),-13}};if(kind==s("curves"))values={{s("amount"),0},{s("points"),QJsonObject{{s("rgb"),QJsonArray{QJsonArray{0,0},QJsonArray{80,105},QJsonArray{255,255}}},{s("red"),QJsonArray{QJsonArray{0,4},QJsonArray{255,240}}}}}};layer.properties[s("adjustment")]=QJsonObject{{s("kind"),kind},{s("values"),values}};layer.properties[s("opacity")]=.7;state.layers.push_back(layer);});
-            QVERIFY(GpuCompositor::supports(doc->snapshot()));CanvasView gpu(doc);prepare(gpu);qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
+            QVERIFY(GpuCompositor::supports(doc->snapshot()));CanvasView gpu(doc);prepare(gpu);qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),gpu.devicePixelRatioF()==1?s("gpu"):s("cpu-presented"));
         }
     }
     void hardwarePresentationFallbackAndOwnership(){
@@ -40,12 +40,12 @@ private slots:
             qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);QCOMPARE(cpu.renderBackend(),s("cpu"));compare(gpu,cpu);
             doc->edit(s("Pixel COW"),[](Snapshot &snapshot){snapshot.layers.back().pixels.setPixel(71,81,Qt::red);});compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
             doc->edit(s("Unsupported transform"),[](Snapshot &snapshot){snapshot.layers.back().properties[s("rotation")]=17;});compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("cpu-presented"));QVERIFY(doc->undo());compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
-            gpu.fit();cpu.fit();compare(gpu,cpu,5);QCOMPARE(gpu.renderBackend(),s("gpu"));gpu.actualSize();cpu.actualSize();compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
+            gpu.fit();cpu.fit();compare(gpu,cpu,5);{const auto fitPan=-gpu.documentPoint(QPointF())*gpu.zoom()*gpu.devicePixelRatioF();const bool fitAligned=std::abs(fitPan.x()-std::round(fitPan.x()))<1e-6&&std::abs(fitPan.y()-std::round(fitPan.y()))<1e-6;QCOMPARE(gpu.renderBackend(),gpu.devicePixelRatioF()==1||fitAligned?s("gpu"):s("cpu-presented"));}gpu.actualSize();cpu.actualSize();compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
             gpu.hide();cpu.hide();QTest::qWait(20);gpu.show();cpu.show();compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
             QWidget other;other.resize(640,480);gpu.setParent(&other);gpu.show();other.show();QVERIFY(QTest::qWaitForWindowExposed(&other));gpu.update();QTRY_COMPARE(gpu.renderBackend(),s("gpu"));compare(gpu,cpu);gpu.setParent(nullptr);gpu.show();QTest::qWait(30);
         }
         QCOMPARE(GpuCompositor::allocatedBytes(),qint64(0));
-        for(int i=0;i<4;++i){auto doc=document();{CanvasView first(doc),second(doc);prepare(first);prepare(second);QTRY_COMPARE(first.renderBackend(),s("gpu"));QTRY_COMPARE(second.renderBackend(),s("gpu"));if(first.devicePixelRatioF()==1)QVERIFY(GpuCompositor::allocatedBytes()>0);}QCOMPARE(GpuCompositor::allocatedBytes(),qint64(0));}
+        for(int i=0;i<4;++i){auto doc=document();{CanvasView first(doc),second(doc);prepare(first);prepare(second);QTRY_COMPARE(first.renderBackend(),s("gpu"));QTRY_COMPARE(second.renderBackend(),s("gpu"));QVERIFY(GpuCompositor::allocatedBytes()>0);}QCOMPARE(GpuCompositor::allocatedBytes(),qint64(0));}
     }
 };
 QTEST_MAIN(GpuGuiTests)

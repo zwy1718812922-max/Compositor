@@ -1,7 +1,7 @@
 # Prism Photo Studio 开发交接
 更新：2026-11-22，Asia/Singapore。用于新对话接续；下列历史验证不是本次重新执行的测试。
 
-## 最新接续：0.18.32 审查加固、阶段一与阶段二收尾（2026-11-22）
+## 最新接续：0.18.32 审查加固、阶段一至阶段四收尾（2026-11-22）
 
 本节覆盖下方历史记录中的当前版本与代码状态。工作区仍为 `E:/Compositor-qt`，分支 `codex/qt-native-migration`，工程格式仍 `v19`（未改 macOS `ProjectManifest.current`）。
 - **版本与本地安装**：Windows 原生版当前为 **v0.18.32**，本地 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native` 已通过 NSIS 静默安装覆盖并完成 SHA-256 与 `--diagnostics`（RC=0）校验；未触碰 `CompositorZH-Lite`、用户工程或用户设置。
@@ -18,8 +18,12 @@
 - **阶段三已完成（3 个独立提交）**：
   - `83c45ec`（Step 3.1）：Cloud AI 拆为三段流水线（准备阶段受管预算 → 网络等待独立线程 0 字节占用 Scheduler → 解码落页受管预算），等待期间并发 384 MiB 后台任务无阻塞。
   - `d1b6f72`（Step 3.2）：新增“智能扩图（Outpainting）”模式（四边 0–2048 px 独立配置、黑白扩图范围示意、原图区域逐字节 100% 保留、可选同步扩展画布且整体单步撤销）。
-  - Step 3.3：强化火山/混元/OpenAI 错误契约（支持 HTTP 200 嵌套 `Response.Error`/`error`、脱敏透出 `param`/`type`/`request_id`、`v3.5` `message.image.url` 兜底）并新增本地最近 10 条提示词历史（仅文本，失败/取消不清空输入；实网付费冒烟严格等待用户单次显式授权）。
-- **下一步**：继续推进路线图 **阶段四（大笔径污点修复提速、多选图层对齐分布、高 DPI GPU 与 PSD 降级提示）**，或按需将最新阶段一～三成果重打包覆盖本地安装。
+  - `9df13da`（Step 3.3）：强化火山/混元/OpenAI 错误契约（支持 HTTP 200 嵌套 `Response.Error`/`error`、脱敏透出 `param`/`type`/`request_id`、`v3.5` `message.image.url` 兜底）并新增本地最近 10 条提示词历史（仅文本，失败/取消不清空输入；实网付费冒烟严格等待用户单次显式授权）。
+- **阶段四已完成（3 个独立提交）**：
+  - `aae90ec`（Step 4.1）：大笔径（256px–512px）污点修复提速（2× 下采样粗匹配 + 原分辨率局部细化、16×16 超级网格分组、平铺 2D `cellGrid`、`tryDonor` 无分支快路径与持久化 `std::barrier` 多线程红黑 SOR）；512px 突发输入 `peakWorkMs` **571.2ms → 139.1ms（4.1×）**、`finishMs` **1062.0ms → 315.6ms（3.4×）**、`displayedMs` **1187.0ms → 378.3ms（3.1×）**，精度回归误差零退化且逐比特决定性（`text_color_interaction_tests` 21/21 全绿）。
+  - `ac4e243`（Step 4.2）：多选图层对齐与等距分布收拢至领域命令 `alignLayers` / `canAlignLayers`（左/中/右、顶/中/底、真正包围盒间距等距分布、单图层对齐选区/画布、锁定子树保护、零位移不记撤销、移动工具栏动态启用状态及 `图层 → 对齐与分布` 子菜单）。
+  - Step 4.3：高 DPI（100% / 125% / 150% / 200%）GPU 合成对齐与回退收口（`actualSize()` 物理像素对齐、`DPR > 1` 受管预览安全回退 CPU、`gpu_gui_tests` 四档 DPI 全部 6/6 且显存归零；同步修正 `ZoomPresentation::build` 大图增量更新按自然 512 块裁剪以保证与整图重算 0 像素差异，`zoom_presentation_tests` 8/8 与 `brush_tests` 11/11 全绿）；新增结构化 `PsdStore::exportIssues()` 与带“图层 / 类型 / 降级说明”表格及“定位选中图层”跳转功能的 PSD 导出降级弹窗。
+- **下一步**：继续推进路线图 **阶段五（一键发布与隐私审计脚本 `release-check.py`）**，或按需将最新阶段一～四成果重打包覆盖本地安装。
 
 ## 待开发需求 API 图像处理三服务商（2026-11-07）
 

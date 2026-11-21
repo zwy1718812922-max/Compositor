@@ -171,7 +171,9 @@ protected:
         // until the short resize timer settles; keep edits and zoom responsive.
         if(changed||(scene.size()!=physical&&!owner->surfaceResizeTimer_.isActive())){
             if(scene.size()!=physical||scene.devicePixelRatioF()!=ratio){scene=QImage(physical,QImage::Format_ARGB32_Premultiplied);scene.setDevicePixelRatio(ratio);setProperty("bufferAllocations",property("bufferAllocations").toInt()+1);}
-            const auto &snapshot=owner->document_->snapshot();const auto physicalPan=owner->pan_*ratio;const bool aligned=std::abs(physicalPan.x()-std::round(physicalPan.x()))<1e-6&&std::abs(physicalPan.y()-std::round(physicalPan.y()))<1e-6;bool eligible=owner->tool!=s("brush")&&owner->tool!=s("eraser")&&!owner->retouchTool()&&!owner->zoomPresentation_&&!owner->interacting()&&owner->zoom_>=.5&&(ratio==1||aligned)&&GpuCompositor::supports(snapshot,owner->zoom_);
+            const auto &snapshot=owner->document_->snapshot();const auto physicalPan=owner->pan_*ratio;const bool aligned=std::abs(physicalPan.x()-std::round(physicalPan.x()))<1e-6&&std::abs(physicalPan.y()-std::round(physicalPan.y()))<1e-6;
+            const bool managed=owner->managedPreviewNeeded();
+            bool eligible=owner->tool!=s("brush")&&owner->tool!=s("eraser")&&!owner->retouchTool()&&!owner->zoomPresentation_&&!owner->interacting()&&owner->zoom_>=.5&&(ratio==1||(aligned&&!managed))&&GpuCompositor::supports(snapshot,owner->zoom_);
             if(eligible)for(const auto &layer:snapshot.layers){const auto t=layerTransform(layer.properties);eligible&=t.m11()==1&&t.m22()==1&&t.m12()==0&&t.m21()==0&&t.dx()==std::floor(t.dx())&&t.dy()==std::floor(t.dy());}
             QPainter content(&scene);owner->paintCanvas(content,!eligible,false);backend=s("cpu-presented");
             if(eligible){const auto visible=owner->visibleDocumentRegion();try{if(!visible.isEmpty())content.drawImage(owner->pan_+QPointF(visible.topLeft())*owner->zoom_,gpuImage(snapshot,visible,owner->zoom_));backend=s("gpu");}catch(const std::exception &error){setProperty("gpuFailure",QString::fromUtf8(error.what()));owner->paintCanvas(content,true,false);}}
@@ -214,8 +216,29 @@ struct CanvasView::ZoomPresentation {
                 dirtyClip=damage.intersected(QRect({},size));
                 if(!dirtyClip.isEmpty()){QPainter patch(&result->levels.front());patch.setCompositionMode(QPainter::CompositionMode_Source);patch.drawImage(dirtyClip.topLeft(),pixels.region(dirtyClip).convertToFormat(QImage::Format_ARGB32_Premultiplied));}
             }else{
-                dirtyClip=QRectF(damage.left()*result->baseScale,damage.top()*result->baseScale,damage.width()*result->baseScale,damage.height()*result->baseScale).adjusted(-2,-2,2,2).toAlignedRect().intersected(QRect({},baseSize));
-                if(!dirtyClip.isEmpty()){const PixelReadScope readScope(true);Snapshot flat;flat.properties=blankDocument(size,std::make_shared<PagePool>()).properties;flat.layers={Layer{baseLayer(s("raster"),s("Display")),pixels,{}}};QPainter patch(&result->levels.front());patch.setCompositionMode(QPainter::CompositionMode_Source);patch.drawImage(dirtyClip.topLeft(),compositor::render(flat,QRect({},size),result->baseScale,false,false,false,dirtyClip));}
+                dirtyClip=damage.intersected(QRect({},size));
+                if(!dirtyClip.isEmpty()){
+                    const PixelReadScope readScope(true);
+                    const int halo=std::min(16384,int(std::ceil(2./result->baseScale))+2);
+                    const QRect affected=dirtyClip.adjusted(-halo,-halo,halo,halo).intersected(QRect({},size));
+                    QPainter patch(&result->levels.front());
+                    patch.setRenderHint(QPainter::Antialiasing);
+                    patch.setRenderHint(QPainter::SmoothPixmapTransform);
+                    patch.scale(result->baseScale,result->baseScale);
+                    for(int y=affected.top()/512*512;y<=affected.bottom();y+=512)for(int x=affected.left()/512*512;x<=affected.right();x+=512){
+                        if(cancelled&&cancelled())throw std::runtime_error("Preview cancelled");
+                        const QRect part=QRect(x,y,512,512).intersected(QRect({},size)),padded=part.adjusted(-halo,-halo,halo,halo).intersected(QRect({},size));
+                        patch.save();const auto restoreTile=qScopeGuard([&]{patch.restore();});
+                        patch.setRenderHint(QPainter::Antialiasing,false);
+                        auto clip=QRectF(part);if(part.left()==0)clip.setLeft(clip.left()-halo);if(part.top()==0)clip.setTop(clip.top()-halo);if(part.right()==size.width()-1)clip.setRight(clip.right()+halo);if(part.bottom()==size.height()-1)clip.setBottom(clip.bottom()+halo);
+                        patch.setClipRect(clip,Qt::IntersectClip);
+                        patch.setCompositionMode(QPainter::CompositionMode_Source);
+                        patch.fillRect(clip,Qt::transparent);
+                        patch.setCompositionMode(QPainter::CompositionMode_SourceOver);
+                        patch.setRenderHint(QPainter::Antialiasing,true);
+                        patch.drawImage(padded.topLeft(),pixels.region(padded));
+                    }
+                }
             }
         }else if(result->baseScale==1)result->levels.push_back(pixels.region(QRect({},size)).convertToFormat(QImage::Format_ARGB32_Premultiplied));
         else{const PixelReadScope readScope(true);Snapshot flat;flat.properties=blankDocument(size,std::make_shared<PagePool>()).properties;flat.layers={Layer{baseLayer(s("raster"),s("Display")),pixels,{}}};result->levels.push_back(compositor::render(flat,QRect({},size),result->baseScale,false));}
@@ -480,7 +503,7 @@ void CanvasView::fit() {
     if(scheduler&&managedPreviewNeeded()&&(!zoomPresentation_||!effectsVisual_||*effectsVisual_!=document_->visualRevision())&&!property("initializingPreview").toBool()){requestSharpCamera(zoom,pan);update();return;}
     cancelSharpCamera();zoom_=zoom;pan_=pan;syncTextEditor();refreshPreview();if(viewportChanged)viewportChanged();
 }
-void CanvasView::actualSize() { const QPointF pan(qRound(pan_.x()),qRound(pan_.y()));if(scheduler&&managedPreviewNeeded()&&(!zoomPresentation_||!effectsVisual_||*effectsVisual_!=document_->visualRevision())&&!property("initializingPreview").toBool()){requestSharpCamera(1,pan);update();return;}cancelSharpCamera();zoom_=1;pan_=pan;syncTextEditor();refreshPreview();if(viewportChanged)viewportChanged(); }
+void CanvasView::actualSize() { const double dpr=std::max(1.,devicePixelRatioF());const QPointF pan(std::round(pan_.x()*dpr)/dpr,std::round(pan_.y()*dpr)/dpr);if(scheduler&&managedPreviewNeeded()&&(!zoomPresentation_||!effectsVisual_||*effectsVisual_!=document_->visualRevision())&&!property("initializingPreview").toBool()){requestSharpCamera(1,pan);update();return;}cancelSharpCamera();zoom_=1;pan_=pan;syncTextEditor();refreshPreview();if(viewportChanged)viewportChanged(); }
 QPointF CanvasView::documentPoint(QPointF screen) const { return (screen-pan_)/zoom_; }
 void CanvasView::paintEvent(QPaintEvent *) {
     syncTextEditor();
