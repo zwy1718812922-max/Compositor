@@ -2,18 +2,29 @@
 #include "domain/cloud-ai-commands.h"
 #include "domain/layer-commands.h"
 #include <QComboBox>
+#include <QFutureWatcher>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QSignalBlocker>
+#include <QtConcurrent>
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <optional>
 #include <QVBoxLayout>
 #include <stdexcept>
 namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
-struct CloudAiPanel::Task {QPointer<CanvasView> view;Snapshot source;quint64 revision=0;QString sourceId;Selection selection;bool local=false;TiledImage result;bool cancelled=false;};
+namespace {
+struct PreparedCloudAi {CloudAiEdit edit;CloudAiRequest request;};
+struct NetworkCloudAiOutcome {QByteArray bytes;QString error;std::optional<CloudAiServiceFailure> serviceFailure;bool cancelled=false;};
+}
+struct CloudAiPanel::Task {QPointer<CanvasView> view;Snapshot source;quint64 revision=0;QString sourceId;Selection selection;bool local=false;CloudAiEdit edit;CloudAiRequest request;TiledImage result;std::shared_ptr<std::atomic_bool> cancelled=std::make_shared<std::atomic_bool>(false);};
 CloudAiPanel::CloudAiPanel(QSettings *settings,Scheduler *scheduler,std::shared_ptr<PagePool> pool,QWidget *parent,std::shared_ptr<CloudAiBackend> backend):QWidget(parent),settings_(settings),scheduler_(scheduler),pool_(std::move(pool)),backend_(std::move(backend)){
+    networkPool_.setMaxThreadCount(1);
     setObjectName(s("cloud-ai-panel"));auto *layout=new QVBoxLayout(this);layout->setContentsMargins(10,8,10,10);layout->setSpacing(7);auto *settingsButton=new QPushButton(QStringLiteral("⚙ API 设置…"),this);settingsButton->setObjectName(s("cloud-ai-settings"));layout->addWidget(settingsButton);connect(settingsButton,&QPushButton::clicked,this,[this]{if(configure)configure();});
     auto label=[&](const QString &text){auto *item=new QLabel(text,this);item->setWordWrap(true);item->setTextFormat(Qt::PlainText);layout->addWidget(item);return item;};
     label(QStringLiteral("服务商"));provider_=new QComboBox(this);provider_->setObjectName(s("cloud-ai-provider"));provider_->addItem(QStringLiteral("火山方舟"),s("ark"));provider_->addItem(QStringLiteral("腾讯混元"),s("hunyuan"));provider_->addItem(s("OpenAI"),s("openai"));provider_->setCurrentIndex(std::max(0,provider_->findData(settings_->value(s("cloudAi/provider"),s("ark")))));layout->addWidget(provider_);label(QStringLiteral("模型"));model_=new QComboBox(this);model_->setObjectName(s("cloud-ai-model"));model_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);model_->setMinimumContentsLength(12);layout->addWidget(model_);
@@ -27,10 +38,10 @@ CloudAiPanel::CloudAiPanel(QSettings *settings,Scheduler *scheduler,std::shared_
     generate_=new QPushButton(QStringLiteral("生成到新图层"),this);generate_->setObjectName(s("cloud-ai-generate"));layout->addWidget(generate_);cancel_=new QPushButton(QStringLiteral("取消任务"),this);cancel_->setObjectName(s("cloud-ai-cancel"));layout->addWidget(cancel_);cancel_->hide();status_=label(QStringLiteral("完成后直接新增图层，可撤销。"));status_->setObjectName(s("cloud-ai-status"));recover_=new QPushButton(QStringLiteral("将已生成结果作为新工程打开"),this);layout->addWidget(recover_);recover_->hide();discard_=new QPushButton(QStringLiteral("丢弃已生成结果"),this);discard_->setObjectName(s("cloud-ai-discard"));layout->addWidget(discard_);discard_->hide();layout->addStretch();
     connect(model_,&QComboBox::currentIndexChanged,this,[this]{auto config=selectedConfig();saveCloudAiConfig(*settings_,config);updateModelOptions();});
     for(auto *control:{quality_,complexity_,background_,aspect_,size_})connect(control,&QComboBox::currentIndexChanged,this,[this]{saveOptions();refreshTarget(view_);});
-    connect(provider_,&QComboBox::currentIndexChanged,this,[this]{settings_->setValue(s("cloudAi/provider"),provider_->currentData());reloadConfig();});connect(mode_,&QComboBox::currentIndexChanged,this,[this]{refreshTarget(view_);});connect(generate_,&QPushButton::clicked,this,[this]{start();});connect(cancel_,&QPushButton::clicked,this,[this]{if(task_)task_->cancelled=true;status_->setText(QStringLiteral("正在取消；服务端可能仍处理并计费。"));cancel_->setEnabled(false);if(job_)scheduler_->cancel(job_);else{task_.reset();setBusy(false);}});connect(recover_,&QPushButton::clicked,this,[this]{if(task_&&!task_->result.isNull()&&openResult){try{openResult(task_->result);}catch(const std::exception &e){status_->setText(QString::fromUtf8(e.what()));return;}task_.reset();recover_->hide();discard_->hide();status_->setText(QStringLiteral("结果已作为新工程打开。"));refreshTarget(view_);}});connect(discard_,&QPushButton::clicked,this,[this]{task_.reset();recover_->hide();discard_->hide();status_->setText(QStringLiteral("已丢弃未应用的生成结果。"));refreshTarget(view_);});reloadConfig();
+    connect(provider_,&QComboBox::currentIndexChanged,this,[this]{settings_->setValue(s("cloudAi/provider"),provider_->currentData());reloadConfig();});connect(mode_,&QComboBox::currentIndexChanged,this,[this]{refreshTarget(view_);});connect(generate_,&QPushButton::clicked,this,[this]{start();});connect(cancel_,&QPushButton::clicked,this,[this]{if(task_)task_->cancelled->store(true);status_->setText(QStringLiteral("正在取消；服务端可能仍处理并计费。"));cancel_->setEnabled(false);if(job_)scheduler_->cancel(job_);else if(!networkWatcher_){task_.reset();setBusy(false);}});connect(recover_,&QPushButton::clicked,this,[this]{if(task_&&!task_->result.isNull()&&openResult){try{openResult(task_->result);}catch(const std::exception &e){status_->setText(QString::fromUtf8(e.what()));return;}task_.reset();recover_->hide();discard_->hide();status_->setText(QStringLiteral("结果已作为新工程打开。"));refreshTarget(view_);}});connect(discard_,&QPushButton::clicked,this,[this]{task_.reset();recover_->hide();discard_->hide();status_->setText(QStringLiteral("已丢弃未应用的生成结果。"));refreshTarget(view_);});reloadConfig();
 }
-CloudAiPanel::~CloudAiPanel(){shutdown();}
-void CloudAiPanel::shutdown(){if(stopping_)return;stopping_=true;if(task_)task_->cancelled=true;if(job_)scheduler_->cancel(job_);configure={};changed={};openResult={};}
+CloudAiPanel::~CloudAiPanel(){shutdown();networkPool_.waitForDone();}
+void CloudAiPanel::shutdown(){if(stopping_)return;stopping_=true;if(task_)task_->cancelled->store(true);if(job_)scheduler_->cancel(job_);configure={};changed={};openResult={};}
 CloudAiConfig CloudAiPanel::selectedConfig()const{auto config=loadCloudAiConfig(*settings_,provider_->currentData().toString());if(model_->currentIndex()>=0)config.model=model_->currentData().toString();return config;}
 void CloudAiPanel::reloadConfig(){
     const auto config=loadCloudAiConfig(*settings_,provider_->currentData().toString());const QSignalBlocker block(model_);model_->clear();
@@ -72,14 +83,94 @@ void CloudAiPanel::refreshTarget(CanvasView *view){
     generate_->setEnabled(view&&validSize&&!busy_&&(!task_||task_->result.isNull())&&(!local||!view->document()->sessionSelection.isEmpty()));
 }
 void CloudAiPanel::setBusy(bool busy){busy_=busy;provider_->setEnabled(!busy);model_->setEnabled(!busy);quality_->setEnabled(!busy);complexity_->setEnabled(!busy);background_->setEnabled(!busy);aspect_->setEnabled(!busy);mode_->setEnabled(!busy);size_->setEnabled(!busy);prompt_->setEnabled(!busy);cancel_->setVisible(busy);cancel_->setEnabled(busy);refreshTarget(view_);}
-void CloudAiPanel::start(){if(busy_||!view_||stopping_)return;try{
-    const auto doc=view_->document();if(doc->inTransaction()||view_->textEditor())throw std::runtime_error(QStringLiteral("请先完成当前画布操作。").toUtf8().constData());const auto config=selectedConfig();validateCloudAiConfig(config);const auto key=backend_->credential(cloudAiCredentialTarget(settings_->fileName(),config));if(key.isEmpty())throw std::runtime_error(QStringLiteral("请先在“首选项 → AI 服务”配置 API Key。").toUtf8().constData());const auto prompt=prompt_->toPlainText().trimmed();const auto size=selectedSize();const auto quality=quality_->currentData().toString(),complexity=cloudAiSupportsComplexity(config)?complexity_->currentData().toString():QString();const auto background=cloudAiSupportsBackground(config)?background_->currentData().toString():QString();cloudAiPayload(config,{prompt,size,{},{},{},quality,complexity,background});
-    auto task=std::make_shared<Task>();task->view=view_;task->source=doc->snapshot();task->revision=doc->visualRevision();if(mode_->currentIndex()!=0){task->sourceId=task->source.activeId();const auto *layer=task->source.find(task->sourceId);if(!layer||layer->type()!=s("raster")||layerLocked(task->source,*layer)||!layerVisible(task->source,*layer))throw std::runtime_error(QStringLiteral("请选择可见、未锁定的普通图像图层。智能对象请先栅格化副本。").toUtf8().constData());if(task->source.selectedLayers.size()>1)throw std::runtime_error(QStringLiteral("改图时请只选择一个图像图层。").toUtf8().constData());}
+void CloudAiPanel::start(){if(busy_||!view_||stopping_)return;
+    std::shared_ptr<QByteArray> sharedKey;
+    try{
+    const auto doc=view_->document();if(doc->inTransaction()||view_->textEditor())throw std::runtime_error(QStringLiteral("请先完成当前画布操作。").toUtf8().constData());const auto config=selectedConfig();validateCloudAiConfig(config);sharedKey=std::make_shared<QByteArray>(backend_->credential(cloudAiCredentialTarget(settings_->fileName(),config)));if(sharedKey->isEmpty())throw std::runtime_error(QStringLiteral("请先在“首选项 → AI 服务”配置 API Key。").toUtf8().constData());const auto prompt=prompt_->toPlainText().trimmed();const auto size=selectedSize();const auto quality=quality_->currentData().toString(),complexity=cloudAiSupportsComplexity(config)?complexity_->currentData().toString():QString();const auto background=cloudAiSupportsBackground(config)?background_->currentData().toString():QString();cloudAiPayload(config,{prompt,size,{},{},{},quality,complexity,background});
+    auto task=std::make_shared<Task>();task->view=view_;task->source=doc->snapshot();task->revision=doc->visualRevision();
+    const Layer *sourceLayer=nullptr;
+    if(mode_->currentIndex()!=0){task->sourceId=task->source.activeId();sourceLayer=task->source.find(task->sourceId);if(!sourceLayer||sourceLayer->type()!=s("raster")||layerLocked(task->source,*sourceLayer)||!layerVisible(task->source,*sourceLayer))throw std::runtime_error(QStringLiteral("请选择可见、未锁定的普通图像图层。智能对象请先栅格化副本。").toUtf8().constData());if(task->source.selectedLayers.size()>1)throw std::runtime_error(QStringLiteral("改图时请只选择一个图像图层。").toUtf8().constData());}
     task->local=mode_->currentIndex()==2;if(task->local){task->selection=doc->sessionSelection;if(task->selection.isEmpty())throw std::runtime_error(QStringLiteral("请先圈选要修改的区域。").toUtf8().constData());}
-    task_=task;recover_->hide();discard_->hide();setBusy(true);status_->setText(QStringLiteral("正在准备并请求生成…可继续编辑或切换工程。"));const QPointer<CloudAiPanel> guard(this);const auto pool=pool_;const auto backend=backend_;
-    job_=scheduler_->submit(s("cloud-ai"),QStringLiteral("AI 图像处理"),384LL*1024*1024,[task,config,key,prompt,size,pool,backend,quality,complexity,background](const Scheduler::Cancellation &cancel)->QVariant{const auto cancelled=[cancel]{return cancel->load();};const auto *source=task->sourceId.isEmpty()?nullptr:task->source.find(task->sourceId);CloudAiEdit edit;CloudAiRequest request;if(source){edit=prepareCloudAiEdit(prompt,size,*source,task->local?&task->selection:nullptr,cancelled);request=edit.request;}else request=prepareCloudAiRequest(prompt,size,nullptr,cancelled);request.quality=quality;request.complexity=complexity;request.background=background;QByteArray bytes;try{bytes=backend->generate(config,key,request,cancelled);}catch(const CloudAiServiceError &error){return QVariant::fromValue(error.failure);}auto pixels=decodeCloudAiImage(bytes,pool,cancelled);if(source)pixels=completeCloudAiEdit(*source,edit,pixels,cancelled);return QVariant::fromValue(pixels);},[guard,task](const Scheduler::Result &result){if(!guard||guard->stopping_)return;guard->job_=0;if(result.cancelled||task->cancelled){guard->task_.reset();guard->setBusy(false);guard->status_->setText(QStringLiteral("已取消，未添加图层。服务端计费以服务商记录为准。"));return;}if(!result.error.isEmpty()){guard->task_.reset();guard->setBusy(false);guard->status_->setText(result.error);return;}if(result.value.canConvert<CloudAiServiceFailure>()){const auto failure=result.value.value<CloudAiServiceFailure>();guard->task_.reset();guard->setBusy(false);guard->status_->setText(failure.summary+(failure.detail.isEmpty()?QString():QStringLiteral("\n服务商说明：")+failure.detail));return;}task->result=result.value.value<TiledImage>();guard->finish(task);});
-}catch(const std::exception &e){task_.reset();setBusy(false);status_->setText(QString::fromUtf8(e.what()));}}
-void CloudAiPanel::finish(const std::shared_ptr<Task> &task){if(stopping_||task->cancelled||task_!=task)return;if(task->view&&(task->view->document()->inTransaction()||task->view->textEditor())){status_->setText(QStringLiteral("已生成，等待当前画布操作结束后添加图层…"));QTimer::singleShot(100,this,[this,task]{finish(task);});return;}try{
+    task_=task;recover_->hide();discard_->hide();setBusy(true);status_->setText(QStringLiteral("正在准备参考图像…"));const QPointer<CloudAiPanel> guard(this);
+    // Stage 1: prepare/encode on Scheduler with bounded memory; release before network wait.
+    const qint64 prepBudget=sourceLayer?std::clamp(qint64(sourceLayer->pixels.width())*sourceLayer->pixels.height()*12,16LL*1024*1024,192LL*1024*1024):16LL*1024*1024;
+    job_=scheduler_->submit(s("cloud-ai"),QStringLiteral("AI 图像准备"),prepBudget,[task,prompt,size,quality,complexity,background](const Scheduler::Cancellation &cancel)->QVariant{
+        const auto cancelled=[cancel,token=task->cancelled]{return cancel->load()||token->load();};
+        const auto *source=task->sourceId.isEmpty()?nullptr:task->source.find(task->sourceId);
+        PreparedCloudAi prepared;
+        if(source){prepared.edit=prepareCloudAiEdit(prompt,size,*source,task->local?&task->selection:nullptr,cancelled);prepared.request=prepared.edit.request;}
+        else prepared.request=prepareCloudAiRequest(prompt,size,nullptr,cancelled);
+        prepared.request.quality=quality;prepared.request.complexity=complexity;prepared.request.background=background;
+        return QVariant::fromValue(prepared);
+    },[guard,task,config,sharedKey](const Scheduler::Result &result){
+        auto wipeIfDone=qScopeGuard([sharedKey]{sharedKey->fill('\0');});
+        if(!guard||guard->stopping_)return;
+        guard->job_=0;
+        if(result.cancelled||task->cancelled->load()){guard->task_.reset();guard->setBusy(false);guard->status_->setText(QStringLiteral("已取消，未发送请求，未添加图层。"));return;}
+        if(!result.error.isEmpty()){guard->task_.reset();guard->setBusy(false);guard->status_->setText(result.error);return;}
+        const auto prepared=result.value.value<PreparedCloudAi>();
+        task->edit=prepared.edit;task->request=prepared.request;
+        wipeIfDone.dismiss();
+        guard->startNetwork(task,config,sharedKey);
+    });
+}catch(const std::exception &e){if(sharedKey)sharedKey->fill('\0');task_.reset();setBusy(false);status_->setText(QString::fromUtf8(e.what()));}}
+void CloudAiPanel::startNetwork(const std::shared_ptr<Task> &task,const CloudAiConfig &config,std::shared_ptr<QByteArray> sharedKey){
+    // Stage 2: network I/O runs off Scheduler (0 bytes reserved), never blocking canvas work.
+    if(stopping_||task->cancelled->load()||task_!=task){if(sharedKey)sharedKey->fill('\0');return;}
+    status_->setText(QStringLiteral("正在请求服务商生成…（不占用画布后台内存，可继续编辑或切换工程）"));
+    auto *watcher=new QFutureWatcher<NetworkCloudAiOutcome>(this);
+    networkWatcher_=watcher;
+    const QPointer<CloudAiPanel> guard(this);
+    const auto backend=backend_;const auto request=task->request;const auto cancelToken=task->cancelled;
+    connect(watcher,&QFutureWatcher<NetworkCloudAiOutcome>::finished,this,[guard,watcher,task]{
+        const auto outcome=watcher->result();
+        watcher->deleteLater();
+        if(!guard)return;
+        if(guard->networkWatcher_==watcher)guard->networkWatcher_=nullptr;
+        if(guard->stopping_||guard->task_!=task)return;
+        if(task->cancelled->load()||outcome.cancelled){guard->task_.reset();guard->setBusy(false);guard->status_->setText(QStringLiteral("已取消，未添加图层。服务端计费以服务商记录为准。"));return;}
+        if(outcome.serviceFailure){const auto &failure=*outcome.serviceFailure;guard->task_.reset();guard->setBusy(false);guard->status_->setText(failure.summary+(failure.detail.isEmpty()?QString():QStringLiteral("\n服务商说明：")+failure.detail));return;}
+        if(!outcome.error.isEmpty()){guard->task_.reset();guard->setBusy(false);guard->status_->setText(outcome.error);return;}
+        guard->startDecode(task,outcome.bytes);
+    });
+    watcher->setFuture(QtConcurrent::run(&networkPool_,[config,sharedKey,request,backend,cancelToken]() -> NetworkCloudAiOutcome{
+        const auto wipe=qScopeGuard([sharedKey]{if(sharedKey)sharedKey->fill('\0');});
+        NetworkCloudAiOutcome outcome;
+        const auto cancelled=[cancelToken]{return cancelToken->load();};
+        if(cancelled()){outcome.cancelled=true;return outcome;}
+        try{outcome.bytes=backend->generate(config,*sharedKey,request,cancelled);}
+        catch(const CloudAiServiceError &error){outcome.serviceFailure=error.failure;}
+        catch(const std::exception &error){outcome.error=QString::fromUtf8(error.what());}
+        catch(...){outcome.error=QStringLiteral("网络请求发生未知错误，未自动重试。");}
+        outcome.cancelled=cancelled();
+        return outcome;
+    }));
+}
+void CloudAiPanel::startDecode(const std::shared_ptr<Task> &task,QByteArray bytes){
+    // Stage 3: decode and tile back on Scheduler with bounded decode budget.
+    if(stopping_||task->cancelled->load()||task_!=task)return;
+    status_->setText(QStringLiteral("正在解码结果并生成图层…"));
+    const QPointer<CloudAiPanel> guard(this);
+    const auto pool=pool_;
+    const qint64 decodeBudget=std::clamp(qint64(task->request.size.width())*task->request.size.height()*12,64LL*1024*1024,256LL*1024*1024);
+    try{
+        job_=scheduler_->submit(s("cloud-ai"),QStringLiteral("AI 图像解码"),decodeBudget,[task,bytes=std::move(bytes),pool](const Scheduler::Cancellation &cancel)->QVariant{
+            const auto cancelled=[cancel,token=task->cancelled]{return cancel->load()||token->load();};
+            auto pixels=decodeCloudAiImage(bytes,pool,cancelled);
+            const auto *source=task->sourceId.isEmpty()?nullptr:task->source.find(task->sourceId);
+            if(source)pixels=completeCloudAiEdit(*source,task->edit,pixels,cancelled);
+            return QVariant::fromValue(pixels);
+        },[guard,task](const Scheduler::Result &result){
+            if(!guard||guard->stopping_)return;
+            guard->job_=0;
+            if(result.cancelled||task->cancelled->load()){guard->task_.reset();guard->setBusy(false);guard->status_->setText(QStringLiteral("已取消，未添加图层。服务端计费以服务商记录为准。"));return;}
+            if(!result.error.isEmpty()){guard->task_.reset();guard->setBusy(false);guard->status_->setText(result.error);return;}
+            task->result=result.value.value<TiledImage>();
+            guard->finish(task);
+        });
+    }catch(const std::exception &e){task_.reset();setBusy(false);status_->setText(QString::fromUtf8(e.what()));}
+}
+void CloudAiPanel::finish(const std::shared_ptr<Task> &task){if(stopping_||task->cancelled->load()||task_!=task)return;if(task->view&&(task->view->document()->inTransaction()||task->view->textEditor())){status_->setText(QStringLiteral("已生成，等待当前画布操作结束后添加图层…"));QTimer::singleShot(100,this,[this,task]{finish(task);});return;}try{
     if(!task->view)throw std::runtime_error(QStringLiteral("原工程已关闭。生成结果已保留，可点击下方按钮作为新工程打开。").toUtf8().constData());const bool stale=!task->sourceId.isEmpty()&&task->view->document()->visualRevision()!=task->revision;insertCloudAiLayer(*task->view->document(),task->source,task->revision,task->sourceId,task->result);task->view->update();task_.reset();setBusy(false);status_->setText(stale?QStringLiteral("源工程已变化：结果已添加为隐藏图层，标记为“基于先前版本”。"):QStringLiteral("已添加 AI 新图层，可撤销。"));if(changed)changed();
 }catch(const std::exception &e){setBusy(false);recover_->show();discard_->show();status_->setText(QString::fromUtf8(e.what()));}}
 }

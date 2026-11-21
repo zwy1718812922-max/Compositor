@@ -2,7 +2,8 @@
 #include "canvas-view.h"
 #include "platform/cloud-ai.h"
 #include <QSettings>
-class QComboBox;class QLabel;class QPlainTextEdit;class QPushButton;
+#include <QThreadPool>
+class QComboBox;class QFutureWatcherBase;class QLabel;class QPlainTextEdit;class QPushButton;
 namespace compositor {
 struct CloudAiBackend {
     std::function<QByteArray(const QString &)> credential=readCloudAiCredential;
@@ -15,15 +16,21 @@ public:
     void refreshTarget(CanvasView *view);
     void reloadConfig();
     void shutdown();
+    bool busy()const{return busy_;}
     std::function<void()> configure,changed;
     std::function<void(TiledImage)> openResult;
 private:
     struct Task;
     QSettings *settings_;Scheduler *scheduler_;std::shared_ptr<PagePool> pool_;
     std::shared_ptr<CloudAiBackend> backend_;
+    QThreadPool networkPool_;
+    QPointer<QFutureWatcherBase> networkWatcher_;
     QPointer<CanvasView> view_;QComboBox *provider_,*model_,*mode_,*size_,*aspect_,*quality_,*complexity_,*background_;QLabel *scope_,*status_,*qualityLabel_,*complexityLabel_,*backgroundLabel_,*backgroundHint_,*optionHint_,*sizeHint_;QPlainTextEdit *prompt_;QPushButton *generate_,*cancel_,*recover_,*discard_;
     quint64 job_=0;bool busy_=false,stopping_=false;std::shared_ptr<Task> task_;
-    void start();void finish(const std::shared_ptr<Task> &task);void setBusy(bool busy);
+    void start();
+    void startNetwork(const std::shared_ptr<Task> &task,const CloudAiConfig &config,std::shared_ptr<QByteArray> sharedKey);
+    void startDecode(const std::shared_ptr<Task> &task,QByteArray bytes);
+    void finish(const std::shared_ptr<Task> &task);void setBusy(bool busy);
     CloudAiConfig selectedConfig()const;
     QSize selectedSize()const;
     void updateModelOptions();void saveOptions();

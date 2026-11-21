@@ -122,7 +122,7 @@ private slots:
     void arkCompatibleSizeAndSafeServiceError(){
         auto config=defaultCloudAiConfig(s("ark"));QCOMPARE(cloudAiOutputSize(config,{1024,1024},1024),QSize(2048,2048));MockServer server;config.endpoint=server.base();const QByteArray key("ark-synthetic-private-credential");const QString prompt=QStringLiteral("私密测试内容请勿记录");server.response=[&](const QByteArray &){return MockServer::ok(QJsonDocument(QJsonObject{{s("error"),QJsonObject{{s("code"),s("InvalidParameter.Size")},{s("message"),s("The size must be at least 2048. ")+prompt+s(" ")+QString::fromLatin1(key)}}}}).toJson(),400);};
         try{generateCloudAi(config,key,{prompt,{2048,2048},{},{}},{},true);QFAIL("Expected service rejection");}catch(const CloudAiServiceError &error){QVERIFY(error.failure.summary.contains(s("400")));QVERIFY(error.failure.summary.contains(s("InvalidParameter.Size")));QVERIFY(error.failure.detail.contains(s("2048")));QVERIFY(!error.failure.detail.contains(prompt));QVERIFY(!error.failure.detail.contains(QString::fromLatin1(key)));QVERIFY(!QByteArray(error.what()).contains("2048"));}QCOMPARE(server.requests.size(),1);
-        QTemporaryDir dir;QSettings settings(dir.filePath(s("test.ini")),QSettings::IniFormat);Scheduler jobs;auto pool=std::make_shared<PagePool>();auto doc=std::make_shared<Document>(blankDocument({64,64},pool));CanvasView view(doc);auto service=backend();service->generate=[](const CloudAiConfig &,const QByteArray &,const CloudAiRequest &,const std::function<bool()> &)->QByteArray{throw CloudAiServiceError({QStringLiteral("请求失败（HTTP 400）"),QStringLiteral("模拟服务说明：size 参数被拒绝")});};CloudAiPanel panel(&settings,&jobs,pool,nullptr,service);panel.refreshTarget(&view);start(panel);QTRY_COMPARE_WITH_TIMEOUT(jobs.pending(),0,5000);QVERIFY(panel.findChild<QLabel *>(s("cloud-ai-status"))->text().contains(QStringLiteral("size 参数被拒绝")));QCOMPARE(doc->snapshot().layers.size(),size_t(1));
+        QTemporaryDir dir;QSettings settings(dir.filePath(s("test.ini")),QSettings::IniFormat);Scheduler jobs;auto pool=std::make_shared<PagePool>();auto doc=std::make_shared<Document>(blankDocument({64,64},pool));CanvasView view(doc);auto service=backend();service->generate=[](const CloudAiConfig &,const QByteArray &,const CloudAiRequest &,const std::function<bool()> &)->QByteArray{throw CloudAiServiceError({QStringLiteral("请求失败（HTTP 400）"),QStringLiteral("模拟服务说明：size 参数被拒绝")});};CloudAiPanel panel(&settings,&jobs,pool,nullptr,service);panel.refreshTarget(&view);start(panel);QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);QVERIFY(panel.findChild<QLabel *>(s("cloud-ai-status"))->text().contains(QStringLiteral("size 参数被拒绝")));QCOMPARE(doc->snapshot().layers.size(),size_t(1));
     }
     void transparentPngSurvivesEditAndLayerInsertion(){
         auto pool=std::make_shared<PagePool>();QImage image(32,24,QImage::Format_RGBA8888);image.fill(Qt::transparent);for(int y=8;y<16;++y)for(int x=8;x<24;++x)image.setPixelColor(x,y,QColor(30,100,220,128));image.setPixelColor(16,12,QColor(30,100,220,255));QByteArray bytes;QBuffer buffer(&bytes);buffer.open(QIODevice::WriteOnly);QVERIFY(image.save(&buffer,"PNG"));buffer.close();const auto decoded=decodeCloudAiImage(bytes,pool);QCOMPARE(decoded.pixel(0,0).alpha(),0);QCOMPARE(decoded.pixel(9,9).alpha(),128);QCOMPARE(decoded.pixel(16,12).alpha(),255);
@@ -159,11 +159,11 @@ private slots:
     }
     void panelDocumentBindingAndCancel(){
         QTemporaryDir dir;QSettings settings(dir.filePath(s("test.ini")),QSettings::IniFormat);Scheduler jobs;auto pool=std::make_shared<PagePool>();auto a=std::make_shared<Document>(blankDocument({64,64},pool)),b=std::make_shared<Document>(blankDocument({64,64},pool));CanvasView first(a),second(b);auto release=std::make_shared<std::atomic_bool>(false);CloudAiPanel panel(&settings,&jobs,pool,nullptr,backend(release));panel.refreshTarget(&first);start(panel);panel.refreshTarget(&second);release->store(true);QTRY_COMPARE_WITH_TIMEOUT(a->snapshot().layers.size(),size_t(2),5000);QCOMPARE(b->snapshot().layers.size(),size_t(1));QVERIFY(a->undo());
-        release->store(false);panel.refreshTarget(&first);start(panel);panel.findChild<QPushButton *>(s("cloud-ai-cancel"))->click();release->store(true);QTRY_COMPARE_WITH_TIMEOUT(jobs.pending(),0,5000);QCOMPARE(a->snapshot().layers.size(),size_t(1));
-        release->store(false);start(panel);auto *edit=panel.findChild<QPlainTextEdit *>(s("cloud-ai-prompt"));QVERIFY(!edit->isEnabled());a->begin(s("drag"));release->store(true);QTRY_COMPARE_WITH_TIMEOUT(jobs.pending(),0,5000);QCOMPARE(a->snapshot().layers.size(),size_t(1));a->cancel();QTRY_COMPARE_WITH_TIMEOUT(a->snapshot().layers.size(),size_t(2),5000);
+        release->store(false);panel.refreshTarget(&first);start(panel);panel.findChild<QPushButton *>(s("cloud-ai-cancel"))->click();release->store(true);QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);QCOMPARE(a->snapshot().layers.size(),size_t(1));
+        release->store(false);start(panel);auto *edit=panel.findChild<QPlainTextEdit *>(s("cloud-ai-prompt"));QVERIFY(!edit->isEnabled());a->begin(s("drag"));release->store(true);QTRY_VERIFY_WITH_TIMEOUT(panel.findChild<QLabel *>(s("cloud-ai-status"))->text().contains(QStringLiteral("等待当前画布操作")),5000);QCOMPARE(a->snapshot().layers.size(),size_t(1));a->cancel();QTRY_COMPARE_WITH_TIMEOUT(a->snapshot().layers.size(),size_t(2),5000);
     }
     void closedDocumentAndShutdown(){
-        QTemporaryDir dir;QSettings settings(dir.filePath(s("test.ini")),QSettings::IniFormat);Scheduler jobs;auto pool=std::make_shared<PagePool>();auto doc=std::make_shared<Document>(blankDocument({64,64},pool));auto *view=new CanvasView(doc);auto release=std::make_shared<std::atomic_bool>(false);CloudAiPanel panel(&settings,&jobs,pool,nullptr,backend(release));panel.refreshTarget(view);start(panel);delete view;release->store(true);QTRY_COMPARE_WITH_TIMEOUT(jobs.pending(),0,5000);QCOMPARE(doc->snapshot().layers.size(),size_t(1));QVERIFY(!panel.findChild<QPushButton *>(s("cloud-ai-generate"))->isEnabled());
+        QTemporaryDir dir;QSettings settings(dir.filePath(s("test.ini")),QSettings::IniFormat);Scheduler jobs;auto pool=std::make_shared<PagePool>();auto doc=std::make_shared<Document>(blankDocument({64,64},pool));auto *view=new CanvasView(doc);auto release=std::make_shared<std::atomic_bool>(false);CloudAiPanel panel(&settings,&jobs,pool,nullptr,backend(release));panel.refreshTarget(view);start(panel);delete view;release->store(true);QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);QCOMPARE(doc->snapshot().layers.size(),size_t(1));QVERIFY(!panel.findChild<QPushButton *>(s("cloud-ai-generate"))->isEnabled());
         CanvasView next(doc);panel.refreshTarget(&next);TiledImage recovered;panel.openResult=[&](TiledImage result){recovered=result;};for(auto *button:panel.findChildren<QPushButton *>())if(button->text().contains(QStringLiteral("作为新工程")))button->click();QVERIFY(!recovered.isNull());release->store(false);start(panel);panel.shutdown();release->store(true);QTRY_COMPARE_WITH_TIMEOUT(jobs.pending(),0,5000);QCOMPARE(doc->snapshot().layers.size(),size_t(1));
     }
     void verticalPanelAndSettings(){
@@ -208,6 +208,59 @@ private slots:
         bool warned=false;QTimer::singleShot(0,&ui,[&]{if(auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget())){warned=true;box->accept();}});
         QVERIFY(!ui.save());QVERIFY(warned);
         QVERIFY(!settings.allKeys().contains(s("cloudAi/ark/endpoint")));
+    }
+    void networkWaitReleasesSchedulerBudget(){
+        // Hold real loopback HTTP response open and verify Scheduler has 0 bytes reserved
+        // and runs a concurrent 384 MiB job immediately while waiting on the provider.
+        QTcpServer server;QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        QList<QPointer<QTcpSocket>> held;
+        QObject::connect(&server,&QTcpServer::newConnection,&server,[&]{
+            while(server.hasPendingConnections()){
+                auto *socket=server.nextPendingConnection();auto buf=std::make_shared<QByteArray>();
+                QObject::connect(socket,&QTcpSocket::readyRead,socket,[&,socket,buf]{
+                    *buf+=socket->readAll();const auto split=buf->indexOf("\r\n\r\n");if(split<0)return;
+                    int length=0;for(const auto &line:buf->left(split).split('\n'))if(line.toLower().startsWith("content-length:"))length=line.mid(15).trimmed().toInt();
+                    if(buf->size()<split+4+length||socket->property("held").toBool())return;
+                    socket->setProperty("held",true);held.append(socket);
+                });
+                QObject::connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);
+            }
+        });
+        QTemporaryDir dir;QSettings settings(dir.filePath(s("decouple.ini")),QSettings::IniFormat);
+        Scheduler jobs(nullptr,1,512LL*1024*1024);auto pool=std::make_shared<PagePool>();
+        auto doc=std::make_shared<Document>(blankDocument({64,64},pool));CanvasView view(doc);
+        auto service=std::make_shared<CloudAiBackend>();
+        service->credential=[](const QString &){return QByteArray("synthetic-test-key");};
+        const QString endpoint=s("http://127.0.0.1:")+QString::number(server.serverPort());
+        service->generate=[endpoint](CloudAiConfig config,const QByteArray &key,const CloudAiRequest &req,const std::function<bool()> &cancelled){
+            config.endpoint=endpoint;return generateCloudAi(config,key,req,cancelled,true);
+        };
+        CloudAiPanel panel(&settings,&jobs,pool,nullptr,service);panel.refreshTarget(&view);
+        start(panel);
+        QTRY_COMPARE_WITH_TIMEOUT(held.size(),1,5000);
+        QVERIFY(panel.busy());
+        QCOMPARE(jobs.pending(),0);
+        QCOMPARE(jobs.reserved(),qint64(0));
+        // A 384 MiB job on the single-worker 512 MiB Scheduler must complete immediately while HTTP waits.
+        bool concurrentDone=false;
+        jobs.submit(s("other"),s("Concurrent heavy work"),384LL*1024*1024,[](const Scheduler::Cancellation &)->QVariant{return 7;},[&](const Scheduler::Result &r){QVERIFY(!r.cancelled&&r.error.isEmpty());concurrentDone=r.value.toInt()==7;});
+        QTRY_VERIFY_WITH_TIMEOUT(concurrentDone,5000);
+        QVERIFY(panel.busy());QCOMPARE(jobs.reserved(),qint64(0));
+        // Release the HTTP response -> Stage 3 decodes and inserts the layer cleanly.
+        const auto body=QJsonDocument(QJsonObject{{s("data"),QJsonArray{QJsonObject{{s("b64_json"),QString::fromLatin1(png().toBase64())}}}}}).toJson();
+        QVERIFY(held[0]);held[0]->write(MockServer::ok(body));held[0]->disconnectFromHost();
+        QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);
+        QCOMPARE(jobs.reserved(),qint64(0));QCOMPARE(doc->snapshot().layers.size(),size_t(2));
+        QVERIFY(doc->undo());QCOMPARE(doc->snapshot().layers.size(),size_t(1));
+        // Cancelling during Stage 2 network wait aborts promptly without inserting a layer.
+        start(panel);
+        QTRY_COMPARE_WITH_TIMEOUT(held.size(),2,5000);
+        QVERIFY(panel.busy());QCOMPARE(jobs.reserved(),qint64(0));
+        QElapsedTimer cancelTimer;cancelTimer.start();
+        panel.findChild<QPushButton *>(s("cloud-ai-cancel"))->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,3000);
+        QVERIFY(cancelTimer.elapsed()<2000);
+        QCOMPARE(jobs.reserved(),qint64(0));QCOMPARE(doc->snapshot().layers.size(),size_t(1));QVERIFY(!doc->dirty());
     }
 };
 QTEST_MAIN(CloudAiTests)
