@@ -11,6 +11,8 @@
 #include "persistence/project-store.h"
 #include "interop/psd-store.h"
 #include "interop/smart-object.h"
+#include "interop/smart-warp.h"
+#include "render/tone-curve.h"
 #include <QTemporaryFile>
 #include "interop/psd-binary.h"
 #include "render/canvas-blur.h"
@@ -986,6 +988,73 @@ Start-Sleep -Seconds 120
         QTemporaryDir directory;auto pool=std::make_shared<PagePool>();auto snapshot=blankDocument({32,32},pool);const auto path=directory.filePath(QStringLiteral("shared.ccompx"));ProjectStore::save(path,snapshot);const auto old=ProjectStore::beginWrite(path),latest=ProjectStore::beginWrite(path);QVERIFY(!old.current());QVERIFY(latest.current());
         snapshot.layers[0].pixels.setPixel(1,1,Qt::green);ProjectStore::save(path,snapshot,false,{},latest);QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto preserved=file.readAll();file.close();
         auto obsolete=snapshot;obsolete.layers[0].pixels.setPixel(1,1,Qt::red);QVERIFY_THROWS_EXCEPTION(std::runtime_error,ProjectStore::save(path,obsolete,false,{},old));file.open(QIODevice::ReadOnly);QCOMPARE(file.readAll(),preserved);file.close();QCOMPARE(ProjectStore::load(path,pool).layers[0].pixels.pixel(1,1),QColor(Qt::green));
+    }
+    void hardeningBoundaryRegressions() {
+        // 1. ToneCurve: unsorted, duplicate x, all-equal x, and NaN/Inf inputs.
+        const double nan=std::numeric_limits<double>::quiet_NaN(),inf=std::numeric_limits<double>::infinity();
+        const QJsonArray unsortedBad{QJsonArray{255.,240.},QJsonArray{128.,180.},QJsonArray{0.,10.},QJsonArray{nan,50.},QJsonArray{50.,inf},QJsonArray{-inf,20.}};
+        const QJsonArray withDupX{QJsonArray{255.,240.},QJsonArray{128.,180.},QJsonArray{128.,180.},QJsonArray{0.,10.},QJsonArray{nan,50.}};
+        const QJsonArray clean{QJsonArray{0.,10.},QJsonArray{128.,180.},QJsonArray{255.,240.}};
+        for(bool smooth:{false,true}){
+            ToneCurve a(unsortedBad,smooth),b(clean,smooth),dup(withDupX,smooth),sameX(QJsonArray{QJsonArray{100.,20.},QJsonArray{100.,200.}},smooth);
+            double prevDup=-1.;
+            for(int v=0;v<=255;v+=17){
+                const double av=a(v),bv=b(v),dv=dup(v),sv=sameX(v);
+                QVERIFY(std::isfinite(av)&&av>=0.&&av<=255.);QVERIFY(std::isfinite(dv)&&dv>=0.&&dv<=255.);QVERIFY(std::isfinite(sv)&&sv>=0.&&sv<=255.);
+                QVERIFY(std::abs(av-bv)<=1e-6);QVERIFY(dv>=prevDup-1e-9);prevDup=dv;
+            }
+            QCOMPARE(dup(0.),10.);QCOMPARE(dup(128.),180.);QCOMPARE(dup(255.),240.);
+        }
+        // 2. Median filter radius bounds & filterHalo consistency.
+        QImage sample(12,10,QImage::Format_RGBA8888);
+        for(int y=0;y<sample.height();++y)for(int x=0;x<sample.width();++x)sample.setPixelColor(x,y,QColor((x*23)%256,(y*29)%256,((x+y)*17)%256,255));
+        const auto medianFilter=[](double r){return QJsonObject{{QStringLiteral("kind"),QStringLiteral("median")},{QStringLiteral("enabled"),true},{QStringLiteral("strength"),1.},{QStringLiteral("values"),QJsonObject{{QStringLiteral("radius"),r}}}};};
+        for(double r:{0.,-5.}){
+            const auto f=medianFilter(r);QCOMPARE(filterHalo(f),0);QCOMPARE(filterImage(sample,f),sample);
+        }
+        const auto nanMedian=medianFilter(nan),oneMedian=medianFilter(1.);
+        QCOMPARE(filterHalo(nanMedian),1);QCOMPARE(filterImage(sample,nanMedian),filterImage(sample,oneMedian));
+        const auto huge=medianFilter(1000.),clamped=medianFilter(100.);
+        QCOMPARE(filterHalo(huge),100);QCOMPARE(filterImage(sample,huge),filterImage(sample,clamped));
+        // 3. renderSmartWarp: singular projective midpoint & extreme out-of-bounds quad clipping.
+        auto pool=std::make_shared<PagePool>();QImage tileImg(16,16,QImage::Format_RGBA8888);tileImg.fill(QColor(40,120,200,255));auto source=TiledImage::fromImage(tileImg,pool);
+        const auto makeWarp=[](const QJsonArray &quad){
+            QJsonObject bounds{{QStringLiteral("Left"),0.},{QStringLiteral("Top "),0.},{QStringLiteral("Rght"),16.},{QStringLiteral("Btom"),16.}};
+            QJsonObject warp{{QStringLiteral("bounds"),bounds},{QStringLiteral("warpStyle"),QStringLiteral("warpNone")}};
+            return QJsonObject{{QStringLiteral("descriptor"),QJsonObject{{QStringLiteral("warp"),warp}}},{QStringLiteral("quad"),quad}};
+        };
+        // Bow-tie quad swaps bottom corners so projective w crosses zero at midpoint.
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,renderSmartWarp(source,makeWarp(QJsonArray{0.,0.,16.,0.,0.,16.,16.,16.}),{16,16},pool));
+        // Extreme coordinates far outside cacheSize clip cleanly without integer overflow or crash.
+        const auto farOut=renderSmartWarp(source,makeWarp(QJsonArray{1e6,1e6,1e6+32.,1e6,1e6+32.,1e6+32.,1e6,1e6+32.}),{32,32},pool);
+        QCOMPARE(farOut.size(),QSize(32,32));QCOMPARE(farOut.pixel(0,0).alpha(),0);
+        // 4. ColorProfile::digest() isolates same-name distinct CMYK ICC profiles.
+        const auto buildSyntheticCmykIcc=[](const QByteArray &descText,quint8 lutSeed){
+            auto u32=[](quint32 v){QByteArray b(4,'\0');b[0]=char((v>>24)&255);b[1]=char((v>>16)&255);b[2]=char((v>>8)&255);b[3]=char(v&255);return b;};
+            auto pad4=[](QByteArray b){while(b.size()%4)b.append('\0');return b;};
+            QByteArray desc("desc\0\0\0\0",8);desc+=u32(quint32(descText.size()+1))+descText+'\0'+QByteArray(12,'\0');desc=pad4(desc);
+            QByteArray wtpt("XYZ \0\0\0\0",8);wtpt+=u32(0x0000F6D6)+u32(0x00010000)+u32(0x0000D32D);
+            auto mft1=[&](quint8 inCh,quint8 outCh,int clutBytes){
+                QByteArray t("mft1\0\0\0\0",8);t.append(char(inCh));t.append(char(outCh));t.append(char(2));t.append('\0');
+                for(int r=0;r<3;++r)for(int c=0;c<3;++c)t+=u32(r==c?0x00010000:0);
+                for(int ch=0;ch<inCh;++ch)for(int i=0;i<256;++i)t.append(char(i));
+                for(int i=0;i<clutBytes;++i)t.append(char((i*17+lutSeed)&255));
+                for(int ch=0;ch<outCh;++ch)for(int i=0;i<256;++i)t.append(char(i));
+                return pad4(t);
+            };
+            QByteArray a2b0=mft1(4,3,16*3),b2a0=mft1(3,4,8*4);
+            struct Tag{const char *sig;QByteArray data;};std::vector<Tag> tags{{"desc",desc},{"wtpt",wtpt},{"A2B0",a2b0},{"B2A0",b2a0}};
+            QByteArray header(128,'\0');header.replace(8,4,u32(0x02100000));header.replace(12,4,"prtr");header.replace(16,4,"CMYK");header.replace(20,4,"XYZ ");header.replace(36,4,"acsp");
+            header.replace(68,4,u32(0x0000F6D6));header.replace(72,4,u32(0x00010000));header.replace(76,4,u32(0x0000D32D));
+            QByteArray table=u32(quint32(tags.size()));quint32 offset=128+4+quint32(tags.size())*12;QByteArray body;
+            for(const auto &tag:tags){table.append(tag.sig,4);table+=u32(offset);table+=u32(quint32(tag.data.size()));body+=tag.data;offset+=quint32(tag.data.size());}
+            QByteArray icc=header+table+body;icc.replace(0,4,u32(quint32(icc.size())));return icc;
+        };
+        const auto iccA=buildSyntheticCmykIcc("Same CMYK Profile",11),iccB=buildSyntheticCmykIcc("Same CMYK Profile",97);
+        const auto profA=ColorProfile::create(iccA),profA2=ColorProfile::create(iccA),profB=ColorProfile::create(iccB);
+        QCOMPARE(profA.get(),profA2.get());QVERIFY(profA.get()!=profB.get());
+        QCOMPARE(profA->name(),profB->name());QCOMPARE(profA->name(),QStringLiteral("Same CMYK Profile"));
+        QVERIFY(!profA->digest().isEmpty());QVERIFY(profA->digest()!=profB->digest());
     }
 };
 QTEST_GUILESS_MAIN(CoreTests)

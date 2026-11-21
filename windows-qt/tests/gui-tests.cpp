@@ -864,6 +864,35 @@ private slots:
         QTimer::singleShot(0,&parent,[&]{auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());QVERIFY(dialog);dialog->findChild<QDoubleSpinBox *>(QStringLiteral("parameter-brightness"))->setValue(33);document->cancel();document->begin(QStringLiteral("foreign"));document->preview([](Snapshot &snapshot){snapshot.layers[0].properties[QStringLiteral("name")]=QStringLiteral("Foreign transaction");});dialog->accept();});QVERIFY(!editRasterAdjustment(&parent,document,{},scheduler,QStringLiteral("brightness"),definition,[]{}));QVERIFY(document->inTransaction());QCOMPARE(document->snapshot().layers[0].properties.value(QStringLiteral("name")).toString(),QStringLiteral("Foreign transaction"));document->cancel();QCOMPARE(document->snapshot().layers[0].pixels.contentIdentity(),identity);
         auto *owner=new QWidget;QPointer<QWidget> guard=owner;QTimer::singleShot(0,owner,[&]{auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());QVERIFY(dialog);dialog->findChild<QDoubleSpinBox *>(QStringLiteral("parameter-brightness"))->setValue(45);delete owner;});QVERIFY(!editRasterAdjustment(owner,document,{},scheduler,QStringLiteral("brightness"),definition,[]{}));QVERIFY(!guard);QVERIFY(!document->inTransaction());QVERIFY(!document->dirty());release.release();unblock.dismiss();QTRY_COMPARE_WITH_TIMEOUT(scheduler.pending(),0,10000);QCOMPARE(scheduler.reserved(),qint64(0));QCOMPARE(document->snapshot().layers[0].pixels.contentIdentity(),identity);
     }
+    void closedDocumentBlocksLateAsyncAndDeformationReentry(){
+        // 1. Closing a document while an async job is queued blocks late completion from mutating it.
+        QTemporaryDir profile,files;MainWindow window(nullptr,profile.path());window.show();
+        auto snapshot=blankDocument({128,96},std::make_shared<PagePool>());snapshot.layers[0].pixels.setPixel(4,4,Qt::red);
+        window.addDocument(snapshot,false);auto *view=window.canvas();auto doc=view->document();auto scheduler=view->scheduler;QVERIFY(scheduler);
+        QImage imported(32,32,QImage::Format_RGBA8888);imported.fill(Qt::green);const auto pngPath=files.filePath(QStringLiteral("late.png"));QVERIFY(imported.save(pngPath,"PNG"));
+        QSemaphore entered,release;const auto blocker=scheduler->submit(QStringLiteral("block"),QStringLiteral("block"),512LL*1024*1024,[&](const auto &)->QVariant{entered.release();release.acquire();return true;},[](const auto &){});
+        QVERIFY(entered.tryAcquire(1,10000));auto unblock=qScopeGuard([&]{release.release();scheduler->cancel(blocker);});
+        window.importImagePaths({pngPath});QVERIFY(scheduler->pending()>=2);
+        auto *closeAction=window.findChild<QAction *>(QStringLiteral("close"));QVERIFY(closeAction);closeAction->trigger();QCOMPARE(window.canvas(),nullptr);
+        release.release();unblock.dismiss();QTRY_COMPARE_WITH_TIMEOUT(scheduler->pending(),0,10000);QCOMPARE(scheduler->reserved(),qint64(0));
+        QCOMPARE(doc->snapshot().layers.size(),size_t(1));QVERIFY(!doc->dirty());QCOMPARE(window.canvas(),nullptr);
+        // 2. Deformation commit reentrancy and cancel safety.
+        auto deformPool=std::make_shared<PagePool>();auto deformSnapshot=blankDocument({720,480},deformPool);
+        QImage hiRes(720,480,QImage::Format_RGBA8888);hiRes.fill(QColor(30,90,180,255));deformSnapshot.layers[0].pixels=TiledImage::fromImage(hiRes,deformPool);
+        auto deformDoc=std::make_shared<Document>(deformSnapshot);
+        const auto beforeHash=deformDoc->snapshot().layers[0].pixels.pixelHash();
+        CanvasView deformView(deformDoc);deformView.resize(640,480);deformView.show();
+        deformView.setTransformMode(QStringLiteral("distort"));QVERIFY(deformDoc->inTransaction());
+        deformView.applyTransformValues(10,5,100,100,0);
+        deformView.cancelGesture();QVERIFY(!deformDoc->inTransaction());QVERIFY(!deformDoc->dirty());QCOMPARE(deformDoc->snapshot().layers[0].pixels.pixelHash(),beforeHash);
+        deformView.setTransformMode(QStringLiteral("distort"));deformView.applyTransformValues(12,8,100,100,0);
+        deformView.finishTransformSession();QVERIFY(!deformDoc->inTransaction());QVERIFY(deformDoc->dirty());
+        const auto committedSize=deformDoc->snapshot().layers[0].pixels.size();
+        QVERIFY2(committedSize.width()>640,qPrintable(QStringLiteral("Deformation committed preview size %1x%2 instead of full resolution").arg(committedSize.width()).arg(committedSize.height())));
+        const auto committedHash=deformDoc->snapshot().layers[0].pixels.pixelHash();
+        deformView.finishTransformSession();deformView.cancelGesture();
+        QCOMPARE(deformDoc->snapshot().layers[0].pixels.pixelHash(),committedHash);QVERIFY(deformDoc->undo());QCOMPARE(deformDoc->snapshot().layers[0].pixels.pixelHash(),beforeHash);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

@@ -90,7 +90,7 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
 int filterHalo(const QJsonObject &filter) {
     const auto kind=filter.value(s("kind")).toString(); const auto p=filter.value(s("values")).toObject(); const double r=parameter(p,"radius");
     if(kind==s("gaussian") || kind==s("usm") || kind==s("highpass"))return r?3*std::max(1,int(std::round(std::sqrt(4*r*r+1)/2-.5))):0;
-    if(kind==s("median"))return std::isfinite(r)?int(std::ceil(std::clamp(r,0.,100.))):0;
+    if(kind==s("median")){const double mr=parameter(p,"radius",1);return std::isfinite(mr)?int(std::ceil(std::clamp(mr,0.,100.))):1;}
     if(kind==s("box") || kind==s("surface") || kind==s("motion"))return int(std::ceil(r));
     return 0;
 }

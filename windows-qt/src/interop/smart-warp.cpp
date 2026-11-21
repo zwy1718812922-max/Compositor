@@ -25,14 +25,18 @@ struct Surface {
     QTransform placement;QRectF bounds;std::vector<QPointF> controls;
     std::vector<double> xs{0,1},ys{0,1};int columns=0,rows=0,uOrder=4,vOrder=4;
     bool cylinder=false;double cylinderTop=0,cylinderBottom=0;
+    QPointF project(QPointF p)const{
+        if(placement.type()==QTransform::TxProject){const double w=placement.m13()*p.x()+placement.m23()*p.y()+placement.m33();require(std::isfinite(w)&&std::abs(w)>1e-9,"Projective smart object warp is singular");}
+        const auto out=placement.map(p);require(std::isfinite(out.x())&&std::isfinite(out.y()),"Projective smart object warp is singular");return out;
+    }
     QPointF at(double u,double v)const{
-        if(cylinder){const double theta=(u-.5)*std::numbers::pi,x=.5+.5*std::sin(theta),amplitude=cylinderTop*(1-v)+cylinderBottom*v,minTop=std::max(0.,cylinderTop)/2,maxBottom=std::max(0.,cylinderBottom)/2;const double span=bounds.height()+minTop+maxBottom;const double y=(v*bounds.height()+amplitude*(std::cos(theta)-.5)+minTop)/span;return placement.map(QPointF(bounds.x()+x*bounds.width(),bounds.y()+y*bounds.height()));}
-        if(controls.empty())return placement.map(QPointF(bounds.x()+u*bounds.width(),bounds.y()+v*bounds.height()));
+        if(cylinder){const double theta=(u-.5)*std::numbers::pi,x=.5+.5*std::sin(theta),amplitude=cylinderTop*(1-v)+cylinderBottom*v,minTop=std::max(0.,cylinderTop)/2,maxBottom=std::max(0.,cylinderBottom)/2;const double span=bounds.height()+minTop+maxBottom;const double y=(v*bounds.height()+amplitude*(std::cos(theta)-.5)+minTop)/span;return project(QPointF(bounds.x()+x*bounds.width(),bounds.y()+y*bounds.height()));}
+        if(controls.empty())return project(QPointF(bounds.x()+u*bounds.width(),bounds.y()+v*bounds.height()));
         const int col=std::clamp(int(std::upper_bound(xs.begin(),xs.end(),u)-xs.begin())-1,0,int(xs.size())-2),row=std::clamp(int(std::upper_bound(ys.begin(),ys.end(),v)-ys.begin())-1,0,int(ys.size())-2);
         const double a=(u-xs[col])/(xs[col+1]-xs[col]),b=(v-ys[row])/(ys[row+1]-ys[row]);
         const auto basis=[](int order,double t){std::array<double,4> w{};w[0]=1;for(int n=1;n<order;++n){w[n]=t*w[n-1];for(int k=n-1;k>0;--k)w[k]=w[k]*(1-t)+w[k-1]*t;w[0]*=1-t;}return w;};
         const auto bx=basis(uOrder,a),by=basis(vOrder,b);QPointF point;
-        for(int y=0;y<vOrder;++y)for(int x=0;x<uOrder;++x){const auto index=size_t(row*(vOrder-1)+y)*size_t(columns)+size_t(col*(uOrder-1)+x);require(index<controls.size(),"Invalid warp control index");point+=controls[index]*bx[x]*by[y];}return placement.map(point);
+        for(int y=0;y<vOrder;++y)for(int x=0;x<uOrder;++x){const auto index=size_t(row*(vOrder-1)+y)*size_t(columns)+size_t(col*(uOrder-1)+x);require(index<controls.size(),"Invalid warp control index");point+=controls[index]*bx[x]*by[y];}return project(point);
     }
 };
 Surface surface(const QJsonObject &object){

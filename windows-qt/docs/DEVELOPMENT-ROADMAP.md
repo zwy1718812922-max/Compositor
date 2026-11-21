@@ -215,7 +215,7 @@
 - [x] **Step 1.2**：超大画布（>24M 像素）增量 Mip 与画笔起笔稳定性
 - [x] **Step 1.3**：静态 `effectCache` 释放边界 & 受管预览排队去重
 - [x] **Step 1.4**：消除 `QPainter` 保存状态未配对警告
-- [ ] **Step 2.1**：补齐 P0–P2 与 21 项复审核心回归单测
+- [x] **Step 2.1**：补齐 P0–P2 与 21 项复审核心回归单测
 - [ ] **Step 2.2**：仓库卫生与 `DEVELOPMENT_CONTEXT.md` 同步
 - [ ] **Step 3.1**：Cloud AI 网络等待与 384 MiB 内存预算解耦
 - [ ] **Step 3.2**：Cloud AI 智能扩图（Outpainting）模式

@@ -78,6 +78,31 @@ private slots:
         QSKIP("Windows minidumps");
 #endif
     }
+    void repeatedLifecycleWithConcurrentLogging(){
+        QTemporaryDir profile;QVERIFY(profile.isValid());
+        std::atomic_bool stop{false};
+        std::vector<std::thread> writers;
+        for(int t=0;t<3;++t)writers.emplace_back([&stop,t]{
+            int n=0;while(!stop.load(std::memory_order_relaxed)){RuntimeDiagnostics::record("info","lifecycle.tick",QString::number(t*10000+(++n)));if((n&31)==0)std::this_thread::yield();}
+        });
+        QStringList created;
+        for(int cycle=0;cycle<5;++cycle){
+            RuntimeDiagnostics diagnostics(profile.path());QVERIFY(diagnostics.available());
+            created<<diagnostics.directory();
+            QCOMPARE(RuntimeDiagnostics::currentDirectory(),diagnostics.directory());
+            RuntimeDiagnostics::record("info","lifecycle.cycle",QString::number(cycle));
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        stop.store(true,std::memory_order_relaxed);
+        for(auto &w:writers)w.join();
+        QVERIFY(RuntimeDiagnostics::currentDirectory().isEmpty());
+        for(const auto &dir:created){
+            QVERIFY(!QFile::exists(QDir(dir).filePath(QStringLiteral("running"))));
+            const auto bytes=read(QDir(dir).filePath(QStringLiteral("run.jsonl")));
+            QVERIFY(bytes.contains("session.start"));QVERIFY(bytes.contains("session.end"));
+            for(const auto &line:bytes.split('\n')){if(line.isEmpty())continue;QJsonParseError err;QJsonDocument::fromJson(line,&err);QCOMPARE(err.error,QJsonParseError::NoError);}
+        }
+    }
 };
 
 int main(int argc,char **argv){

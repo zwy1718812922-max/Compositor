@@ -67,6 +67,31 @@ private slots:
         QTemporaryDir profile;QProcess child;child.start(QCoreApplication::applicationDirPath()+s("/recovery_fixture.exe"),{profile.path()});QVERIFY(child.waitForStarted());QVERIFY(child.waitForFinished(10000));QCOMPARE(child.exitCode(),23);RecoveryStore store(profile.path());auto candidates=store.candidates();QCOMPARE(candidates.size(),size_t(1));const auto latest=candidates[0].path;
         {QFile damage(latest);QVERIFY(damage.open(QIODevice::WriteOnly|QIODevice::Truncate));QCOMPARE(damage.write("torn"),qint64(4));}candidates=store.candidates();QCOMPARE(candidates.size(),size_t(1));QVERIFY(candidates[0].previousGeneration);auto pool=std::make_shared<PagePool>();const auto recovered=store.recover(candidates[0],pool);QCOMPARE(recovered.layers[0].pixels.pixel(1,1),QColor(Qt::red));store.releaseRecovered(candidates[0],false);
     }
+    void recoveryRejectsExternalRootAndSymlinks(){
+        QTemporaryDir profile,external;auto pool=std::make_shared<PagePool>();const auto original=fixture(pool);
+        const auto extPath=external.filePath(s("escaped.ccompx"));ProjectStore::save(extPath,original);
+        Document doc(original,true);
+        {RecoveryStore writer(profile.path());writer.checkpoint(doc.id(),original,writer.epoch(doc.id()));}
+        RecoveryStore store(profile.path());const auto candidates=store.candidates();QCOMPARE(candidates.size(),size_t(1));
+        auto escapedSession=candidates[0];escapedSession.session=external.path();escapedSession.path=extPath;
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,store.recover(escapedSession,pool));
+        auto escapedPath=candidates[0];escapedPath.path=extPath;
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,store.recover(escapedPath,pool));
+        auto badId=candidates[0];badId.document=s("../escape");
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,store.recover(badId,pool));
+        const auto linkPath=QDir(candidates[0].session).filePath(s("symlink-escape.lnk"));
+        if(QFile::link(extPath,linkPath)){
+            auto symCandidate=candidates[0];symCandidate.path=linkPath;
+            QVERIFY(QFileInfo(linkPath).isSymLink());
+            QVERIFY_THROWS_EXCEPTION(std::runtime_error,store.recover(symCandidate,pool));
+        }
+        QTemporaryDir otherProfile;RecoveryStore otherStore(otherProfile.path());
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,otherStore.recover(candidates[0],pool));
+        auto missingSession=candidates[0];missingSession.session=QDir(profile.path()).filePath(s("Recovery/does-not-exist"));missingSession.path=QDir(missingSession.session).filePath(s("missing.ccompx"));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,store.recover(missingSession,pool));
+        const auto blockedRoot=otherProfile.filePath(s("blocked-file"));{QFile f(blockedRoot);QVERIFY(f.open(QIODevice::WriteOnly));f.write("x");}
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,RecoveryStore{blockedRoot});
+    }
 };
 QTEST_GUILESS_MAIN(StorageFaultTests)
 #include "storage-fault-tests.moc"

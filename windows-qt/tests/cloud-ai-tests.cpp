@@ -17,6 +17,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTcpServer>
@@ -182,6 +183,31 @@ private slots:
         QTemporaryDir dir;MainWindow window(nullptr,dir.path());window.addDocument(blankDocument({640,480},std::make_shared<PagePool>()),false);window.resize(1280,800);window.show();auto *button=window.findChild<QPushButton *>(s("cloud-ai-settings"));QVERIFY(button);bool inspected=false;
         QTimer::singleShot(50,&window,[&]{auto *dialog=window.findChild<QDialog *>(s("preferences-dialog"));QVERIFY(dialog);auto *services=dialog->findChild<QWidget *>(s("ai-service-settings"));QVERIFY(services);auto *key=dialog->findChild<QLineEdit *>(s("ark-ai-key"));QVERIFY(key);QVERIFY(key->isVisible());QCOMPARE(key->echoMode(),QLineEdit::Password);key->setText(s("cancelled-synthetic-key"));capture(*dialog,s("preferences-ai-tab"));inspected=true;dialog->reject();});button->click();QVERIFY(inspected);QSettings settings(dir.filePath(s("native-settings.ini")),QSettings::IniFormat);QVERIFY(!settings.allKeys().contains(s("cloudAi/ark/endpoint")));
         QTimer::singleShot(50,&window,[&]{auto *dialog=window.findChild<QDialog *>(s("preferences-dialog"));QVERIFY(dialog);dialog->findChild<QLineEdit *>(s("ark-ai-model"))->setText(s("doubao-seedream-5-0-260128"));dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();});button->click();settings.sync();QCOMPARE(loadCloudAiConfig(settings,s("ark")).model,s("doubao-seedream-5-0-260128"));for(const auto &name:settings.allKeys())if(name.startsWith(s("cloudAi/")))QVERIFY(!name.contains(s("key"),Qt::CaseInsensitive));window.hide();
+    }
+    void bearerRedactionAndCredentialValidation(){
+        MockServer server;QVERIFY(server.isListening());auto config=defaultCloudAiConfig(s("ark"));config.endpoint=server.base();
+        server.response=[](const QByteArray &){return MockServer::ok(QJsonDocument(QJsonObject{{s("error"),QJsonObject{{s("code"),s("Unauthorized")},{s("message"),s("Rejected bearer lowerSecretToken123 and BeArEr mixedSecretToken456 and BEARER upperSecretToken789")}}}}).toJson(),401);};
+        try{generateCloudAi(config,QByteArray("valid-test-key"),{QStringLiteral("测试"),{2048,2048},{},{}},{},true);QFAIL("Expected 401 failure");}
+        catch(const CloudAiServiceError &error){
+            QVERIFY(error.failure.summary.contains(s("401")));
+            QVERIFY(!error.failure.detail.contains(s("lowerSecretToken123")));
+            QVERIFY(!error.failure.detail.contains(s("mixedSecretToken456")));
+            QVERIFY(!error.failure.detail.contains(s("upperSecretToken789")));
+        }
+        QCOMPARE(server.requests.size(),1);
+        const auto target=cloudAiCredentialTarget(s("isolated-validation-profile"),config);
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,writeCloudAiCredential(target,QByteArray()));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,writeCloudAiCredential(target,QByteArray(2561,'a')));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,writeCloudAiCredential(target,QByteArray("bad\nkey")));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,writeCloudAiCredential(target,QByteArray("bad\rkey")));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,writeCloudAiCredential(target,QByteArray("bad key")));
+        QTemporaryDir dir;QSettings settings(dir.filePath(s("ai-validation.ini")),QSettings::IniFormat);
+        AiServiceSettings ui(&settings);auto *key=ui.findChild<QLineEdit *>(s("ark-ai-key"));QVERIFY(key);
+        QCOMPARE(key->maxLength(),2560);
+        key->setText(s("invalid key with spaces"));
+        bool warned=false;QTimer::singleShot(0,&ui,[&]{if(auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget())){warned=true;box->accept();}});
+        QVERIFY(!ui.save());QVERIFY(warned);
+        QVERIFY(!settings.allKeys().contains(s("cloudAi/ark/endpoint")));
     }
 };
 QTEST_MAIN(CloudAiTests)
