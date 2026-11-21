@@ -3,6 +3,7 @@
 #include "domain/layer-commands.h"
 #include "domain/affine.h"
 #include "render/text-layout.h"
+#include "render/cancellation.h"
 #include "raster/deformation.h"
 #include "raster/spot-heal.h"
 #include "persistence/project-store.h"
@@ -52,6 +53,41 @@ private slots:
             QCOMPARE(restored.pixel(20,20),clean.pixel(20,20));
             stroke.add({165,160},{295,160},24,24,1,clean.rect());QVERIFY(stroke.render([&](QRect area){return damaged.copy(area);},clean.rect()).bounds.isEmpty());
         }
+    }
+    void spotHealingLargeBrushQualityAndDeterminism(){
+        QImage clean(1280,960,QImage::Format_ARGB32);
+        for(int y=0;y<clean.height();++y){
+            auto *row=reinterpret_cast<QRgb *>(clean.scanLine(y));
+            for(int x=0;x<clean.width();++x){
+                const double tex=14*std::sin(x*6.283185307/32)+10*std::cos(y*6.283185307/32);
+                const int base=115+x/24+y/24;
+                row[x]=qRgb(std::clamp(qRound(base+tex),0,255),std::clamp(qRound(base+tex+8),0,255),std::clamp(qRound(base+tex-10),0,255));
+            }
+        }
+        auto damaged=clean.copy();{QPainter painter(&damaged);painter.setPen(Qt::NoPen);painter.setBrush(QColor(15,15,15));painter.drawEllipse(QPoint(640,480),90,90);}
+        const auto runStroke=[&]{
+            SpotHealStroke stroke;stroke.add({620,480},{660,480},256,256,1,clean.rect());
+            return stroke.render([&](QRect area){return damaged.copy(area);},clean.rect());
+        };
+        QElapsedTimer timer;timer.start();
+        const auto first=runStroke();
+        const double ms=timer.nsecsElapsed()/1e6;
+        const auto second=runStroke();
+        QVERIFY(!first.pixels.isNull());
+        QCOMPARE(first.bounds,second.bounds);
+        QCOMPARE(first.pixels,second.pixels);
+        auto restored=damaged.copy();{QPainter painter(&restored);painter.drawImage(first.bounds.topLeft(),first.pixels);}
+        double before=0,after=0;int count=0;
+        for(int y=410;y<=550;++y)for(int x=570;x<=710;++x){
+            const auto target=clean.pixelColor(x,y),bad=damaged.pixelColor(x,y),good=restored.pixelColor(x,y);
+            before+=std::abs(target.red()-bad.red());after+=std::abs(target.red()-good.red());++count;
+        }
+        qInfo()<<"SPOT_LARGE_256 beforeMAE"<<before/count<<"afterMAE"<<after/count<<"ms"<<ms<<"patches"<<first.matched;
+        QVERIFY2(after<before*.25,qPrintable(QStringLiteral("256px before %1 after %2").arg(before/count).arg(after/count)));
+        // Verify cancellation inside large-brush render throws promptly.
+        SpotHealStroke cancelledStroke;cancelledStroke.add({620,480},{660,480},256,256,1,clean.rect());
+        int checks=0;RenderCancellationScope scope([&]{return ++checks>2;});
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,cancelledStroke.render([&](QRect area){return damaged.copy(area);},clean.rect()));
     }
     void retouchBracketSizeShortcuts(){
         auto document=std::make_shared<Document>(blankDocument({240,180},std::make_shared<PagePool>()));CanvasView view(document);view.resize(500,400);view.show();view.setFocus();
