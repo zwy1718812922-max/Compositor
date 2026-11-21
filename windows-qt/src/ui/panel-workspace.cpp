@@ -85,6 +85,7 @@ PanelWorkspace::PanelWorkspace(QMainWindow *window,QSettings *settings):CDockMan
     connect(&saveTimer_,&QTimer::timeout,this,&PanelWorkspace::saveCurrent);
     connect(&decorateTimer_,&QTimer::timeout,this,&PanelWorkspace::decorate);
     connect(this,&CDockManager::dockAreaCreated,this,[this](ads::CDockAreaWidget *area){decorateArea(area);scheduleSave();});
+    connect(this,&CDockManager::floatingWidgetCreated,this,[this](ads::CFloatingDockContainer *floating){if(!floating||!parentWidget())return;for(auto *action:parentWidget()->actions())if(action&&!action->shortcuts().isEmpty()&&!floating->actions().contains(action))floating->addAction(action);});
     connect(this,&CDockManager::stateRestored,this,[this]{decorateTimer_.start();});
     qApp->installEventFilter(this);
 }
@@ -209,6 +210,7 @@ void PanelWorkspace::initialize(QMenu *menu){
         const QHash<QString,QString> keys{{s("brush-dock"),s("F5")},{s("layers-dock"),s("F7")},{s("information-dock"),s("F8")}};
         if(keys.contains(id)){dock->toggleViewAction()->setShortcut(QKeySequence(keys.value(id)));parentWidget()->addAction(dock->toggleViewAction());}
     }
+    if(parentWidget())for(auto *floating:floatingWidgets())for(auto *action:parentWidget()->actions())if(action&&!action->shortcuts().isEmpty()&&!floating->actions().contains(action))floating->addAction(action);
     menu->addSeparator();workspaceMenu_=menu->addMenu(QStringLiteral("工作区"));workspaceMenu_->setObjectName(s("panel-workspaces-menu"));updateWorkspaceMenu();
     auto *reset=menu->addAction(QStringLiteral("重置面板布局"),this,&PanelWorkspace::resetLayout);reset->setObjectName(s("resetPanelWorkspace"));
     menu->addAction(QStringLiteral("找回屏幕外的浮动面板"),this,&PanelWorkspace::recoverFloatingWindows);
