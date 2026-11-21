@@ -23,6 +23,9 @@ static QString s(const char *value){return QString::fromLatin1(value);}
 static thread_local bool presentationCacheActive=false;
 struct SourceSurfaceCapture {const Snapshot *owner=nullptr;SourcePresentationStats *stats=nullptr;qint64 bytes=0;};
 static thread_local SourceSurfaceCapture *sourceSurfaceCapture=nullptr;
+static QMutex effectCacheMutex;
+static QCache<QByteArray,TiledImage> effectPageCache(96*1024*1024);
+void clearEffectCache(){QMutexLocker guard(&effectCacheMutex);effectPageCache.clear();}
 static bool hasEffects(const Layer &layer){return effectsEnabled(layer.properties);}
 bool layerIsRendered(const Snapshot &snapshot,const Layer &layer){
     const Layer *current=&layer;QSet<QString> seen;
@@ -190,14 +193,14 @@ TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<
         auto bounds=surfaceBounds(prepared,owner);
         // Match the existing editor's bounded local surfaces and its document fallback.
         if(bounds.isEmpty()||bounds.width()>16384||bounds.height()>16384||qint64(bounds.width())*bounds.height()>32LL*1024*1024)bounds=QRect({},snapshot.size());
-        const auto effectKey=presentationIdentity(raw)+QJsonDocument(owner.properties).toJson(QJsonDocument::Compact)+QByteArray(":")+QByteArray::number(pool?pool->storageIdentity():0,16);static QMutex effectMutex;static QCache<QByteArray,TiledImage> effectCache(96*1024*1024);TiledImage effected;{QMutexLocker guard(&effectMutex);if(presentationCacheActive)if(auto *cached=effectCache.object(effectKey))effected=*cached;}
+        const auto effectKey=presentationIdentity(raw)+QJsonDocument(owner.properties).toJson(QJsonDocument::Compact)+QByteArray(":")+QByteArray::number(pool?pool->storageIdentity():0,16);TiledImage effected;{QMutexLocker guard(&effectCacheMutex);if(presentationCacheActive)if(auto *cached=effectPageCache.object(effectKey))effected=*cached;}
         if(effected.isNull()){
         QElapsedTimer stageTimer;stageTimer.start();const int halo=maskHalo(raw);TiledImage pixels(bounds.width(),bounds.height(),pool);
         for(int y=0;y<bounds.height();y+=512)for(int x=0;x<bounds.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},bounds.size()));const auto region=part.translated(bounds.topLeft()).adjusted(-halo,-halo,halo,halo);pixels.replaceRegion(part.topLeft(),render(raw,region,1,false).copy(halo,halo,part.width(),part.height()));}
         if(sourceSurfaceCapture&&sourceSurfaceCapture->owner==&snapshot)sourceSurfaceCapture->stats->rawLayersMs+=stageTimer.nsecsElapsed()/1e6;stageTimer.restart();
         effected=applyEffectsTiled(pixels,owner.properties,pool,bounds.topLeft(),cancelled,owner.attachments);
         if(sourceSurfaceCapture&&sourceSurfaceCapture->owner==&snapshot)sourceSurfaceCapture->stats->effectsMs+=stageTimer.nsecsElapsed()/1e6;
-        const qint64 cost=qint64(effected.width())*effected.height()*4;if(presentationCacheActive&&cost<=96LL*1024*1024){QMutexLocker guard(&effectMutex);effectCache.insert(effectKey,new TiledImage(effected),int(cost));}
+        const qint64 cost=qint64(effected.width())*effected.height()*4;if(presentationCacheActive&&cost<=96LL*1024*1024){QMutexLocker guard(&effectCacheMutex);effectPageCache.insert(effectKey,new TiledImage(effected),int(cost));}
         }
         // Reuse the exact already-rendered effect pages for the first move;
         // do not recompute the same shadow in the final native warm-up pass.

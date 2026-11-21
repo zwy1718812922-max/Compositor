@@ -98,6 +98,7 @@ MainWindow::~MainWindow(){
     if(inspector_){inspector_->changed={};inspector_->scrubChanged={};inspector_->error={};inspector_->coordinatesShifted={};inspector_->foreground={};inspector_->resetDefaults={};delete inspector_;inspector_=nullptr;}
     if(maskInspector_){maskInspector_->changed={};maskInspector_->error={};delete maskInspector_;maskInspector_=nullptr;}
     if(tabs_){QObject::disconnect(tabs_,nullptr,this,nullptr);for(int i=0;i<tabs_->count();++i)if(auto *view=dynamic_cast<CanvasView *>(tabs_->widget(i))){view->changed={};view->viewportChanged={};view->colorChosen={};view->toolColorsCommitted={};view->scheduler=nullptr;closingDocuments_.insert(view->document()->id());jobs_.cancelOwner(view->document()->id());}if(centralWidget()==tabs_)takeCentralWidget();delete tabs_;tabs_=nullptr;}
+    clearEffectCache();
 }
 CanvasView *MainWindow::canvas() const { return tabs_?dynamic_cast<CanvasView *>(tabs_->currentWidget()):nullptr; }
 void MainWindow::run(const std::function<void()> &callback) {
@@ -471,7 +472,7 @@ void MainWindow::closeDocument(int index) {
     }
     closeAfterSave_.remove(owner);closingDocuments_.insert(owner);importQueue_.remove(owner);jobs_.cancelOwner(owner);recovery_->discardOwned(owner);
     if(recoveredSources_.contains(owner))recovery_->releaseRecovered(recoveredSources_.take(owner),true);
-    smartSessions_.remove(owner);defaultsSeen_.remove(owner);tabs_->removeTab(index);view->deleteLater();refresh();
+    smartSessions_.remove(owner);defaultsSeen_.remove(owner);tabs_->removeTab(index);view->deleteLater();if(tabs_->count()==0)clearEffectCache();refresh();
 }
 void MainWindow::checkpoint(){
     for(int i=0;i<tabs_->count();++i){auto *view=dynamic_cast<CanvasView *>(tabs_->widget(i));if(!view)continue;auto document=view->document();const auto owner=document->id();

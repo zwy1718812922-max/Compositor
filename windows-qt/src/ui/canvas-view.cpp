@@ -430,7 +430,9 @@ QImage CanvasView::contentPreview(QRect rectangle,double scale){
     if(!std::isfinite(scale)||scale<=0)throw std::runtime_error("Invalid preview scale");
     if(rectangle.isEmpty())return {};
     if(!managedPreviewNeeded())return compositor::render(document_->snapshot(),rectangle,scale);
-    if(zoomPresentation_&&effectsVisual_&&*effectsVisual_==document_->visualRevision())return cachedEffectsPreview(rectangle,scale);
+    const bool useSourceCache=scale==1||hasLayerEffects(document_->snapshot());
+    if(useSourceCache&&zoomPresentation_&&effectsVisual_&&*effectsVisual_==document_->visualRevision())return cachedEffectsPreview(rectangle,scale);
+    if(useSourceCache&&effectsJob_&&effectsRequested_&&*effectsRequested_==document_->visualRevision()&&effectsRequestedRegion_.contains(rectangle))throw std::runtime_error("Image preview is being updated");
     // Explicit preview consumers may request an offscreen region or a density
     // different from the visible camera. Keep that work separate from repaint.
     requestFramePreview(1,rectangle,scale);const auto &state=framePreviews_[1];
