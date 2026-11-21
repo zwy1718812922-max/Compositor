@@ -38,5 +38,5 @@ def stage_runtime(executable, destination, root, log_directory):
     records = []
     for file in sorted(versions[-1].glob('*.dll')):
         shutil.copy2(file, destination / file.name)
-        records.append({'name': file.name, 'source': str(file), 'sha256': digest(file)})
+        records.append({'name': file.name, 'sha256': digest(file)})
     return records

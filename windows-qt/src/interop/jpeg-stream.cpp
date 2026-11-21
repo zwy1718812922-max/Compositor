@@ -1,5 +1,6 @@
 #include "jpeg-stream.h"
 #include "jpeg-encoder.h"
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <memory>
@@ -16,7 +17,7 @@ void writeJpeg(QIODevice &device,QSize size,const std::function<QImage(int)> &ro
     const auto require=[&](int success){if(success)return;if(output.failure)std::rethrow_exception(output.failure);throw std::runtime_error(compositor_jpeg_error(encoder.get()));};
     require(compositor_jpeg_start(encoder.get(),unsigned(size.width()),unsigned(size.height()),quality,unsigned(std::floor(resolution+.5)),reinterpret_cast<const unsigned char *>(icc.constData()),unsigned(icc.size()),write,&output));
     std::vector<unsigned char> rgb(size_t(size.width())*3);
-    for(int y=0;y<size.height();++y){check();const auto image=row(y).convertToFormat(QImage::Format_RGBA8888_Premultiplied);if(image.width()!=size.width()||image.height()!=1)throw std::runtime_error("JPEG row has unexpected dimensions");const auto *pixels=image.constScanLine(0);for(int x=0;x<size.width();++x)for(int channel=0;channel<3;++channel)rgb[size_t(x)*3+channel]=pixels[x*4+channel]+255-pixels[x*4+3];require(compositor_jpeg_row(encoder.get(),rgb.data()));}
+    for(int y=0;y<size.height();++y){check();const auto image=row(y).convertToFormat(QImage::Format_RGBA8888_Premultiplied);if(image.width()!=size.width()||image.height()!=1)throw std::runtime_error("JPEG row has unexpected dimensions");const auto *pixels=image.constScanLine(0);for(int x=0;x<size.width();++x)for(int channel=0;channel<3;++channel)rgb[size_t(x)*3+channel]=static_cast<unsigned char>(std::clamp(int(pixels[x*4+channel])+255-int(pixels[x*4+3]),0,255));require(compositor_jpeg_row(encoder.get(),rgb.data()));}
     check();require(compositor_jpeg_finish(encoder.get()));check();
 }
 }

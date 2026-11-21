@@ -18,6 +18,7 @@ namespace compositor {
 class TranslationPlan;
 class CanvasSurface;
 class CanvasTextSurface;
+class RetouchSampler;
 class CanvasView : public QWidget {
 public:
     double wheelZoomStep=1.08;
@@ -94,7 +95,7 @@ public:
     void previewDeformation(bool final=false);
     void paintDeformation(QPainter &painter);
     QString transformMode=QStringLiteral("free");
-    bool transformSelectionOnly_=false,deformationDragging_=false,pivotDragging_=false;
+    bool transformSelectionOnly_=false,deformationDragging_=false,pivotDragging_=false,finalizingDeformation_=false;
     std::optional<QPointF> transformPivot_;
     int deformationHandle_=-1;
     QPolygonF deformationControls_,deformationDragControls_;
@@ -125,6 +126,7 @@ public:
     QString retouchScope=QStringLiteral("below");
     std::optional<QPointF> retouchSource_,retouchOffset_;
     std::optional<Snapshot> retouchBaseline_;
+    std::shared_ptr<RetouchSampler> retouchSampler_;
     QString retouchLayer_;
     QPointF retouchLast_;
     bool manualSelectionTool()const;

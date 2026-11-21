@@ -11,6 +11,7 @@
 #include <QSysInfo>
 #include <QThread>
 #include <QUuid>
+#include <atomic>
 #include <cstdio>
 #include <exception>
 #include <mutex>
@@ -25,7 +26,7 @@ namespace {
 std::mutex logMutex;
 QFile *logFile=nullptr;
 QString sessionDirectory;
-QtMessageHandler previousHandler=nullptr;
+std::atomic<QtMessageHandler> previousHandler{nullptr};
 constexpr qint64 maxLogBytes=2*1024*1024;
 constexpr int retainedSessions=20;
 
@@ -40,8 +41,8 @@ struct CrashWriter {
     wchar_t reportPath[32768]{},dumpPath[32768]{};
     char version[128]{};
     EXCEPTION_POINTERS *exception=nullptr;
-    DWORD faultThread=0;
-    volatile LONG handling=0,stopping=0;
+    DWORD workerThread=0;
+    volatile LONG faultThread=0,handling=0,stopping=0,active=0;
 };
 CrashWriter crash;
 
@@ -55,7 +56,7 @@ DWORD WINAPI crashWorker(void *) {
     const auto file=CreateFileW(crash.dumpPath,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     BOOL success=FALSE;DWORD error=GetLastError();
     if(file!=INVALID_HANDLE_VALUE){
-        MINIDUMP_EXCEPTION_INFORMATION info{crash.faultThread,crash.exception,FALSE};
+        MINIDUMP_EXCEPTION_INFORMATION info{DWORD(InterlockedCompareExchange(&crash.faultThread,0,0)),crash.exception,FALSE};
         if(crash.dump){success=crash.dump(GetCurrentProcess(),GetCurrentProcessId(),file,MiniDumpNormal,&info,nullptr,nullptr);error=success?0:GetLastError();}
         else error=ERROR_PROC_NOT_FOUND;
         FlushFileBuffers(file);CloseHandle(file);
@@ -67,11 +68,15 @@ DWORD WINAPI crashWorker(void *) {
     SetEvent(crash.done);return 0;
 }
 LONG WINAPI unhandledException(EXCEPTION_POINTERS *exception) {
-    if(InterlockedCompareExchange(&crash.handling,1,0))return EXCEPTION_EXECUTE_HANDLER;
-    crash.exception=exception;crash.faultThread=GetCurrentThreadId();
+    const DWORD currentThread=GetCurrentThreadId();
+    if(InterlockedCompareExchange(&crash.handling,1,0)){
+        if(!InterlockedCompareExchange(&crash.stopping,0,0)&&currentThread!=DWORD(InterlockedCompareExchange(&crash.faultThread,0,0))&&currentThread!=crash.workerThread&&crash.done)WaitForSingleObject(crash.done,8000);
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+    crash.exception=exception;InterlockedExchange(&crash.faultThread,LONG(currentThread));
     SYSTEMTIME time{};GetSystemTime(&time);
     char report[1024]{};
-    sprintf_s(report,"Prism Photo Studio crash\r\nversion=%s\r\nutc=%04u-%02u-%02uT%02u:%02u:%02uZ\r\npid=%lu\r\nthread=%lu\r\nexception=0x%08lX\r\naddress=%p\r\nminidump=requested (best effort)\r\n",crash.version,time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,GetCurrentProcessId(),crash.faultThread,exception->ExceptionRecord->ExceptionCode,exception->ExceptionRecord->ExceptionAddress);
+    sprintf_s(report,"Prism Photo Studio crash\r\nversion=%s\r\nutc=%04u-%02u-%02uT%02u:%02u:%02uZ\r\npid=%lu\r\nthread=%lu\r\nexception=0x%08lX\r\naddress=%p\r\nminidump=requested (best effort)\r\n",crash.version,time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,GetCurrentProcessId(),currentThread,exception->ExceptionRecord->ExceptionCode,exception->ExceptionRecord->ExceptionAddress);
     const auto file=CreateFileW(crash.reportPath,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     writeBytes(file,report);if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);
     SetEvent(crash.request);
@@ -102,24 +107,27 @@ bool startCrashWriter(const QString &directory) {
     wcscpy_s(crash.reportPath,reinterpret_cast<const wchar_t *>(report.utf16()));
     wcscpy_s(crash.dumpPath,reinterpret_cast<const wchar_t *>(dump.utf16()));
     const auto version=QCoreApplication::applicationVersion().toUtf8();strncpy_s(crash.version,version.constData(),_TRUNCATE);
-    crash.handling=0;crash.stopping=0;
+    crash.faultThread=0;crash.workerThread=0;crash.handling=0;crash.stopping=0;crash.active=0;
     crash.library=LoadLibraryExW(L"dbghelp.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(crash.library)crash.dump=reinterpret_cast<decltype(crash.dump)>(GetProcAddress(crash.library,"MiniDumpWriteDump"));
     crash.request=CreateEventW(nullptr,TRUE,FALSE,nullptr);crash.done=CreateEventW(nullptr,TRUE,FALSE,nullptr);
-    if(crash.request&&crash.done)crash.thread=CreateThread(nullptr,0,crashWorker,nullptr,0,nullptr);
+    if(crash.request&&crash.done)crash.thread=CreateThread(nullptr,0,crashWorker,nullptr,0,&crash.workerThread);
     if(!crash.thread){
         if(crash.request)CloseHandle(crash.request);if(crash.done)CloseHandle(crash.done);
-        if(crash.library)FreeLibrary(crash.library);crash.library=nullptr;crash.dump=nullptr;crash.thread=nullptr;return false;
+        if(crash.library)FreeLibrary(crash.library);crash.request=nullptr;crash.done=nullptr;crash.library=nullptr;crash.dump=nullptr;crash.thread=nullptr;crash.workerThread=0;return false;
     }
     ULONG stackReserve=64*1024;SetThreadStackGuarantee(&stackReserve);
     crash.previous=SetUnhandledExceptionFilter(unhandledException);
     crash.previousTerminate=std::set_terminate(fatalException);
+    InterlockedExchange(&crash.active,1);
     return true;
 }
 void stopCrashWriter() {
+    InterlockedExchange(&crash.active,0);
     SetUnhandledExceptionFilter(crash.previous);std::set_terminate(crash.previousTerminate);
+    if(InterlockedCompareExchange(&crash.handling,1,0)){if(crash.done)WaitForSingleObject(crash.done,8000);return;}
     InterlockedExchange(&crash.stopping,1);SetEvent(crash.request);WaitForSingleObject(crash.thread,INFINITE);
-    CloseHandle(crash.thread);CloseHandle(crash.request);CloseHandle(crash.done);crash.thread=nullptr;
+    CloseHandle(crash.thread);CloseHandle(crash.request);CloseHandle(crash.done);crash.thread=nullptr;crash.request=nullptr;crash.done=nullptr;crash.workerThread=0;
     if(crash.library)FreeLibrary(crash.library);crash.library=nullptr;crash.dump=nullptr;
 }
 #endif
@@ -127,10 +135,10 @@ void stopCrashWriter() {
 void qtMessage(QtMsgType type,const QMessageLogContext &context,const QString &message) {
     const char *level=type==QtWarningMsg?"warning":type==QtCriticalMsg||type==QtFatalMsg?"error":"info";
     if(type!=QtDebugMsg)RuntimeDiagnostics::record(level,type==QtFatalMsg?"qt.fatal":"qt.message",message,{{QStringLiteral("category"),QString::fromUtf8(context.category?context.category:"")}});
-    if(previousHandler)previousHandler(type,context,message);
+    if(auto previous=previousHandler.load())previous(type,context,message);
     else {const auto bytes=message.toLocal8Bit();std::fprintf(stderr,"%s\n",bytes.constData());}
 #ifdef Q_OS_WIN
-    if(type==QtFatalMsg&&crash.thread)fatalException();
+    if(type==QtFatalMsg&&InterlockedCompareExchange(&crash.active,0,0)&&!InterlockedCompareExchange(&crash.stopping,0,0))fatalException();
 #endif
 }
 }
@@ -183,10 +191,10 @@ RuntimeDiagnostics::RuntimeDiagnostics(const QString &profile):state_(std::make_
 RuntimeDiagnostics::~RuntimeDiagnostics() {
     if(!state_->active)return;
     record("info","session.end");
+    qInstallMessageHandler(previousHandler.load());
 #ifdef Q_OS_WIN
     if(state_->crashReady)stopCrashWriter();
 #endif
-    qInstallMessageHandler(previousHandler);
     {std::lock_guard guard(logMutex);logFile=nullptr;sessionDirectory.clear();state_->file.close();}
     QFile::remove(QDir(state_->directory).filePath(QStringLiteral("running")));
 }
@@ -206,9 +214,9 @@ void RuntimeDiagnostics::record(const char *level,const char *event,const QStrin
         if(bytes.size()>16*1024)return;
         if(logFile->size()+bytes.size()>maxLogBytes){
             const auto path=logFile->fileName();logFile->close();
-            QFile::remove(path+QStringLiteral(".2"));QFile::rename(path+QStringLiteral(".1"),path+QStringLiteral(".2"));
-            if(!QFile::rename(path,path+QStringLiteral(".1"))){(void)logFile->open(QIODevice::WriteOnly|QIODevice::Append);return;}
-            if(!logFile->open(QIODevice::WriteOnly|QIODevice::Append))return;
+            QFile::remove(path+QStringLiteral(".2"));QFile::rename(path+QStringLiteral(".1"),path+QStringLiteral(".2"));QFile::remove(path+QStringLiteral(".1"));
+            const bool rotated=QFile::rename(path,path+QStringLiteral(".1"));
+            if(!logFile->open(QIODevice::WriteOnly|(rotated?QIODevice::Append:QIODevice::Truncate)))return;
         }
         if(logFile->write(bytes)!=bytes.size()||!logFile->flush())std::fputs("Prism diagnostic log write failed\n",stderr);
     }catch(...){std::fputs("Prism diagnostic log unavailable\n",stderr);}

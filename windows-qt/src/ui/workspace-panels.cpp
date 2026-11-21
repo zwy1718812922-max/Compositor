@@ -1,4 +1,5 @@
 #include "adjustment-panel.h"
+#include "cloud-ai-panel.h"
 #include "panel-workspace.h"
 #include <DockWidget.h>
 #include "dock-activation.h"
@@ -37,6 +38,7 @@ void MainWindow::rebuildUserSwatches(){
     auto *group=findChild<QGroupBox *>(s("user-swatches"));if(!group&&panelWorkspace_)if(auto *dock=panelWorkspace_->findDockWidget(s("swatches-dock")))group=dock->findChild<QGroupBox *>(s("user-swatches"));if(!group)return;auto *grid=static_cast<QGridLayout *>(group->layout());grid->setContentsMargins(3,3,3,3);grid->setSpacing(3);grid->setAlignment(Qt::AlignLeft|Qt::AlignTop);while(auto *item=grid->takeAt(0)){delete item->widget();delete item;}auto *search=findChild<QLineEdit *>(s("swatch-search"));int index=0;for(const auto &value:userSwatches()){auto *button=new QPushButton(group);button->setObjectName(s("user-swatch-")+value);button->setFixedSize(18,18);button->setToolTip(value);button->setAccessibleName(value);button->setStyleSheet(s("background:")+value+s(";border:1px solid #737373;border-radius:3px;"));grid->addWidget(button,index/12,index%12);++index;connect(button,&QPushButton::clicked,this,[this,value]{if(!canvas())return;QColor color(value);if(canvas()->maskTarget){const int gray=qRound(color.red()*.2126+color.green()*.7152+color.blue()*.0722);color=QColor(gray,gray,gray);}canvas()->setToolColors(color,canvas()->backgroundColor);});if(search){button->setVisible(button->toolTip().contains(search->text(),Qt::CaseInsensitive));connect(search,&QLineEdit::textChanged,button,[button](const QString &text){button->setVisible(button->toolTip().contains(text,Qt::CaseInsensitive));});}}
 }
 void MainWindow::refreshWorkspacePanels(){
+    if(cloudAiPanel_)cloudAiPanel_->refreshTarget(canvas());
     if(adjustmentPanel_)adjustmentPanel_->setDocument(canvas()?canvas()->document():nullptr);
     if(canvas())canvas()->syncMaskTarget();
     if(maskInspector_)maskInspector_->setDocument(canvas()?canvas()->document():nullptr);

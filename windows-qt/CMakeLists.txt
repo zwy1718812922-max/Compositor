@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.18.22 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.18.32 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -17,6 +17,7 @@ set_target_properties(qtadvanceddocking-qt6 PROPERTIES RUNTIME_OUTPUT_DIRECTORY 
 add_library(compositor_core
     src/raster/tiled-image.cpp
     src/raster/brush-stroke.cpp
+    src/raster/spot-heal.cpp
     src/raster/artistic-stroke.cpp
     src/raster/brush-profile.cpp
     src/brushes/brushes.qrc
@@ -46,6 +47,8 @@ add_library(compositor_core
     src/persistence/project-store.cpp
     src/persistence/recovery-store.cpp
     src/jobs/scheduler.cpp
+    src/platform/cloud-ai.cpp
+    src/domain/cloud-ai-commands.cpp
     src/platform/ai-process.cpp
     src/platform/ai-installation.cpp
     src/platform/runtime-diagnostics.cpp
@@ -83,7 +86,7 @@ add_library(compositor_core
     src/interop/psd-patterns.cpp
 )
 target_include_directories(compositor_core PUBLIC src)
-target_link_libraries(compositor_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::OpenGL)
+target_link_libraries(compositor_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::OpenGL Qt6::Network)
 target_link_libraries(compositor_core PRIVATE compositor_mypaint compositor_lcms compositor_zlib compositor_skia Qt6::JpegPrivate Qt6::BundledLibjpeg Qt6::PngPrivate Qt6::BundledLibpng)
 if(WIN32)
     target_link_libraries(compositor_core PRIVATE advapi32)
@@ -106,6 +109,8 @@ add_library(compositor_ui STATIC
     src/ui/main-window.cpp
     src/ui/smart-object-actions.cpp
     src/ui/curve-operation-dialog.cpp
+    src/ui/cloud-ai-panel.cpp
+    src/ui/ai-service-settings.cpp
     src/ui/ai-dialog.cpp
     src/ui/beauty-dialog.cpp
     src/ui/preferences-dialog.cpp
@@ -245,17 +250,6 @@ add_dependencies(ai_gui_tests ai_scripts)
 qt_add_executable(lifecycle_gui_tests tests/lifecycle-gui-tests.cpp)
 target_link_libraries(lifecycle_gui_tests PRIVATE compositor_ui Qt6::Test)
 
-# Every executable uses the same pinned native rasterizer, including isolated fixtures.
-get_property(NATIVE_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
-foreach(target IN LISTS NATIVE_TARGETS)
-    get_target_property(kind ${target} TYPE)
-    if(kind STREQUAL "EXECUTABLE")
-        add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:compositor_skia>" "$<TARGET_FILE_DIR:${target}>/libSkiaSharp.dll")
-    endif()
-endforeach()
-
-
 qt_add_executable(panel_workspace_tests tests/panel-workspace-tests.cpp)
 target_link_libraries(panel_workspace_tests PRIVATE compositor_ui Qt6::Test)
 
@@ -287,11 +281,25 @@ qt_add_executable(text_color_interaction_tests tests/text-color-interaction-test
 target_link_libraries(text_color_interaction_tests PRIVATE compositor_ui Qt6::Test)
 add_test(NAME text_color_interaction COMMAND text_color_interaction_tests -platform ${NATIVE_TEST_PLATFORM})
 
+qt_add_executable(cloud_ai_tests tests/cloud-ai-tests.cpp)
+target_link_libraries(cloud_ai_tests PRIVATE compositor_ui Qt6::Test)
+add_test(NAME cloud_ai COMMAND cloud_ai_tests -platform ${NATIVE_TEST_PLATFORM})
+
+# Every executable uses the same pinned native rasterizer, including isolated fixtures.
+get_property(NATIVE_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(target IN LISTS NATIVE_TARGETS)
+    get_target_property(kind ${target} TYPE)
+    if(kind STREQUAL "EXECUTABLE")
+        add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:compositor_skia>" "$<TARGET_FILE_DIR:${target}>/libSkiaSharp.dll")
+    endif()
+endforeach()
+
 foreach(suite ai_gui panel_workspace advanced_psd home_performance zoom_presentation curve_properties psd_open brush adjustment_panel gpu_gui)
     add_test(NAME ${suite} COMMAND ${suite}_tests -platform ${NATIVE_TEST_PLATFORM})
     set_tests_properties(${suite} PROPERTIES RUN_SERIAL TRUE)
 endforeach()
-set_tests_properties(gui diagnostics_gui text_color_interaction PROPERTIES RUN_SERIAL TRUE)
+set_tests_properties(gui diagnostics_gui text_color_interaction cloud_ai PROPERTIES RUN_SERIAL TRUE)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify-native-suite.py --configuration $<CONFIG> --suite lifecycle_gui_tests)
 set_tests_properties(lifecycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 2100)

@@ -1,6 +1,7 @@
 #include "png-stream.h"
 #include <QtEndian>
 #include <array>
+#include <cmath>
 #include <stdexcept>
 #include <zlib.h>
 
@@ -34,7 +35,7 @@ static void chunk(QIODevice &device, const QByteArray &type, const QByteArray &b
 }
 void writePng(QIODevice &device, QSize size, const std::function<QImage(int)> &row,
               double resolution, const QByteArray &icc, const std::function<bool()> &cancelled,int compression) {
-    require(size.width() > 0 && size.height() > 0 && size.width() <= 16384 && size.height() <= 16384, "Invalid PNG size");
+    require(size.width() > 0 && size.height() > 0 && size.width() <= 16384 && size.height() <= 16384 && std::isfinite(resolution) && resolution >= 1 && resolution <= 9600, "Invalid PNG size");
     write(device, QByteArray::fromHex("89504e470d0a1a0a"));
     chunk(device, QByteArrayLiteral("IHDR"), be32(size.width()) + be32(size.height()) + QByteArray::fromHex("0806000000"));
     const auto perMeter = quint32(qRound(resolution / .0254));
@@ -48,7 +49,7 @@ void writePng(QIODevice &device, QSize size, const std::function<QImage(int)> &r
     require(deflateInit(&deflater.stream,compression)==Z_OK,"Cannot create PNG deflater");
     QByteArray compressed(64*1024,'\0');
     auto encode=[&](QByteArrayView raw,int mode){auto &stream=deflater.stream;stream.next_in=reinterpret_cast<Bytef *>(const_cast<char *>(raw.data()));stream.avail_in=uInt(raw.size());int status;
-        do{stream.next_out=reinterpret_cast<Bytef *>(compressed.data());stream.avail_out=uInt(compressed.size());status=deflate(&stream,mode);require(status==Z_OK||status==Z_STREAM_END,"PNG compression failed");const auto count=compressed.size()-stream.avail_out;if(count)chunk(device,QByteArrayLiteral("IDAT"),compressed.first(count));}while(stream.avail_in||stream.avail_out==0||(mode==Z_FINISH&&status!=Z_STREAM_END));};
+        do{stream.next_out=reinterpret_cast<Bytef *>(compressed.data());stream.avail_out=uInt(compressed.size());status=deflate(&stream,mode);if(status==Z_BUF_ERROR&&mode==Z_NO_FLUSH&&stream.avail_in==0)break;require(status==Z_OK||status==Z_STREAM_END,"PNG compression failed");const auto count=compressed.size()-stream.avail_out;if(count)chunk(device,QByteArrayLiteral("IDAT"),compressed.first(count));}while(stream.avail_in||stream.avail_out==0||(mode==Z_FINISH&&status!=Z_STREAM_END));};
     for (int y = 0; y < size.height(); ++y) {
         if (cancelled && cancelled()) throw std::runtime_error("PNG export cancelled");
         const auto image = row(y).convertToFormat(QImage::Format_RGBA8888);

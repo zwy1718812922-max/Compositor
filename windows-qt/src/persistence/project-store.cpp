@@ -14,13 +14,14 @@
 #include <QTemporaryFile>
 #include <QtEndian>
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace compositor {
 static QString s(const char *v) { return QString::fromLatin1(v); }
 static void require(bool v, const char *message) { if (!v) throw std::runtime_error(message); }
 struct WriteTicket::State{QMutex mutex;quint64 serial=0;};
-WriteTicket ProjectStore::beginWrite(const QString &path){static QMutex registryMutex;static QHash<QString,std::weak_ptr<WriteTicket::State>> registry;QMutexLocker guard(&registryMutex);const QFileInfo file(path);auto key=file.canonicalFilePath();if(key.isEmpty())key=QDir::cleanPath(file.absoluteFilePath());
+WriteTicket ProjectStore::beginWrite(const QString &path){static QMutex registryMutex;static QHash<QString,std::weak_ptr<WriteTicket::State>> registry;QMutexLocker guard(&registryMutex);const QFileInfo file(path);auto key=file.canonicalFilePath();if(key.isEmpty()){const auto parent=file.dir().canonicalPath();key=QDir::cleanPath(parent.isEmpty()?file.absoluteFilePath():parent+QLatin1Char('/')+file.fileName());}
 #ifdef Q_OS_WIN
     key=key.toCaseFolded();
 #endif
@@ -63,7 +64,7 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool,
     QJsonObject project; QHash<QString, QJsonObject> assets;
     if (container) {
         require(file.size() >= 56 && file.seek(file.size() - 48), "Truncated container");
-        const auto footer = file.read(48); const auto length = qFromLittleEndian<quint64>(footer.constData());
+        const auto footer = file.read(48); require(footer.size() == 48, "Truncated footer"); const auto length = qFromLittleEndian<quint64>(footer.constData());
         require(footer.mid(40) == (QByteArray("CCEND")+QByteArray::number(containerVersion)+"\n") && length >= 2 && length <= 32 * 1024 * 1024
              && length <= quint64(file.size() - 56), "Invalid container footer");
         const qint64 start = file.size() - 48 - qint64(length); require(file.seek(start), "Invalid manifest offset");
@@ -79,8 +80,9 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool,
             const auto entry = value.toObject(); const auto id = entry.value(s("id")).toString();
             const auto offset = entry.value(s("offset")).toDouble(-1), count = entry.value(s("length")).toDouble(-1);
             require(id.size() == 64 && QByteArray::fromHex(id.toLatin1()).size() == 32 && id == id.toLower() && !assets.contains(id)
-                 && offset >= 8 && offset == qint64(offset) && count >= 1 && count == qint64(count)
-                 && count <= 512LL * 1024 * 1024 && offset + count <= start, "Invalid asset index");
+                 && std::isfinite(offset) && std::isfinite(count) && offset >= 8 && offset <= double(start) && offset == std::floor(offset)
+                 && count >= 1 && count <= double(512LL * 1024 * 1024) && count == std::floor(count)
+                 && qint64(offset) <= start - qint64(count), "Invalid asset index");
             const QSize size(entry.value(s("width")).toInt(), entry.value(s("height")).toInt());
             const bool blob=entry.value(s("kind"))==s("blob");
             require(!blob||project.value(s("version")).toInt()>=17,"Binary attachments require v17");
@@ -151,7 +153,6 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
     auto write = [&](const QByteArray &bytes) { for(qsizetype at=0;at<bytes.size();){if(stopped())throw std::runtime_error("Save canceled");const auto count=std::min<qsizetype>(1024*1024,bytes.size()-at);require(output.write(bytes.constData()+at,count)==count,"Project write failed");at+=count;} };
     if (!legacy) write(QByteArrayLiteral("CCOMP19\n"));
     QJsonArray index, layers; QHash<QByteArray, QJsonObject> stored;
-    const auto icc = QByteArray::fromBase64(snapshot.properties.value(s("colorProfile")).toObject().value(s("data")).toString().toLatin1());
     for (const auto &layer : snapshot.layers) {
         auto props = layer.properties;
         auto store = [&](const TiledImage &pixels, QJsonObject object) {

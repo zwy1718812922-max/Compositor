@@ -4,6 +4,7 @@
 #include "domain/affine.h"
 #include "render/text-layout.h"
 #include "raster/deformation.h"
+#include "raster/spot-heal.h"
 #include "persistence/project-store.h"
 #include <QPainter>
 #include <QContextMenuEvent>
@@ -19,6 +20,9 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QJsonDocument>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <QtTest>
@@ -33,6 +37,58 @@ static Snapshot textFixture(){
 class TextColorInteractionTests:public QObject {
     Q_OBJECT
 private slots:
+    void spotHealingTextureAndScratchQuality(){
+        const auto output=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");
+        for(int kind=0;kind<3;++kind){
+            QImage clean(480,320,QImage::Format_ARGB32);
+            for(int y=0;y<clean.height();++y){auto *row=reinterpret_cast<QRgb *>(clean.scanLine(y));for(int x=0;x<clean.width();++x){const double texture=kind==1?18*std::sin(x*6.283185307/16)+12*std::cos(y*6.283185307/16):0;const int base=kind==2?(y<160?80:200):110+x/8+y/12;row[x]=qRgb(std::clamp(qRound(base+texture),0,255),std::clamp(qRound(base+texture+12),0,255),std::clamp(qRound(base+texture-8),0,255));}}
+            auto damaged=clean.copy();{QPainter painter(&damaged);painter.setPen(QPen(Qt::black,5));painter.drawLine(QPoint(170,160),QPoint(290,160));}
+            SpotHealStroke stroke;stroke.add({165,160},{295,160},24,24,1,clean.rect());QElapsedTimer timer;timer.start();auto repair=stroke.render([&](QRect area){return damaged.copy(area);},clean.rect());const double ms=timer.nsecsElapsed()/1e6;QVERIFY(!repair.pixels.isNull());
+            auto restored=damaged.copy();{QPainter painter(&restored);painter.drawImage(repair.bounds.topLeft(),repair.pixels);}
+            double before=0,after=0;int count=0;for(int y=155;y<=165;++y)for(int x=170;x<=290;++x){const auto target=clean.pixelColor(x,y),bad=damaged.pixelColor(x,y),good=restored.pixelColor(x,y);before+=std::abs(target.red()-bad.red());after+=std::abs(target.red()-good.red());++count;}
+            qInfo()<<"SPOT_QUALITY"<<kind<<"beforeMAE"<<before/count<<"afterMAE"<<after/count<<"ms"<<ms<<"patches"<<repair.matched;
+            if(!output.isEmpty()){clean.save(output+QStringLiteral("/quality-%1-clean.png").arg(kind));damaged.save(output+QStringLiteral("/quality-%1-before.png").arg(kind));restored.save(output+QStringLiteral("/quality-%1-after.png").arg(kind));}
+            QVERIFY2(after<before*.15,qPrintable(QStringLiteral("case %1: before %2 after %3").arg(kind).arg(before/count).arg(after/count)));
+            QCOMPARE(restored.pixel(20,20),clean.pixel(20,20));
+            stroke.add({165,160},{295,160},24,24,1,clean.rect());QVERIFY(stroke.render([&](QRect area){return damaged.copy(area);},clean.rect()).bounds.isEmpty());
+        }
+    }
+    void retouchBracketSizeShortcuts(){
+        auto document=std::make_shared<Document>(blankDocument({240,180},std::make_shared<PagePool>()));CanvasView view(document);view.resize(500,400);view.show();view.setFocus();
+        for(const auto &kind:{s("spotHeal"),s("heal"),s("clone"),s("brush"),s("eraser")}){view.changeTool(kind);view.diameter=50;QTest::keyClick(&view,Qt::Key_BracketLeft);QCOMPARE(view.diameter,45.);QTest::keyClick(&view,Qt::Key_BracketRight);QCOMPARE(view.diameter,50.);QKeyEvent left(QEvent::KeyPress,0,Qt::NoModifier,QStringLiteral("【"));QCoreApplication::sendEvent(&view,&left);QCOMPARE(view.diameter,45.);QKeyEvent right(QEvent::KeyPress,0,Qt::NoModifier,QStringLiteral("】"));QCoreApplication::sendEvent(&view,&right);QCOMPARE(view.diameter,50.);}
+        view.changeTool(s("spotHeal"));view.diameter=512;QTest::keyClick(&view,Qt::Key_BracketRight);QCOMPARE(view.diameter,512.);view.diameter=1;QTest::keyClick(&view,Qt::Key_BracketLeft);QCOMPARE(view.diameter,1.);QVERIFY(!document->canUndo());
+    }
+    void spotHealingIncrementalCoverageAndAlpha(){
+        QImage clean(360,240,QImage::Format_ARGB32);clean.fill(qRgba(150,170,190,128));auto source=clean.copy();{QPainter painter(&source);painter.setCompositionMode(QPainter::CompositionMode_Source);painter.fillRect(100,118,135,4,QColor(10,10,10,128));}
+        SpotHealStroke stroke;QImage repaired=source.copy();for(int x=100;x<=240;x+=7){stroke.add({double(std::max(100,x-7)),120},{double(x),120},20,20,1,source.rect());const auto result=stroke.render([&](QRect area){return source.copy(area);},source.rect());if(result.bounds.isEmpty())continue;QPainter painter(&repaired);painter.setCompositionMode(QPainter::CompositionMode_Source);painter.drawImage(result.bounds.topLeft(),source.copy(result.bounds));painter.setCompositionMode(QPainter::CompositionMode_SourceOver);painter.drawImage(result.bounds.topLeft(),result.pixels);}
+        // The repair layer carries the source alpha, rather than turning a
+        // transparent source opaque or introducing transparent black donors.
+        double residual=0;for(int x=100;x<235;++x){const auto c=repaired.pixelColor(x,120);residual+=std::abs(150-c.red());QVERIFY(c.alpha()<255);}qInfo()<<"INCREMENTAL_ALPHA_RESIDUAL"<<residual/135;QVERIFY(residual/135<65);QCOMPARE(repaired.pixel(20,20),clean.pixel(20,20));
+    }
+    void largeRetouchEndToEndLatency(){
+        auto pool=std::make_shared<PagePool>();auto source=blankDocument({4096,3072},pool);QImage image(source.size(),QImage::Format_RGBA8888);for(int y=0;y<image.height();++y){auto *row=image.scanLine(y);for(int x=0;x<image.width();++x){row[x*4]=uchar((x*7+y*3)%180+40);row[x*4+1]=uchar((x+y*11)%160+50);row[x*4+2]=uchar((x*5+y)%170+60);row[x*4+3]=255;}}source.layers.front().pixels=TiledImage::fromImage(image,pool);image={};
+        source.layers.front().properties[s("styles")]=QJsonObject{{s("dropShadow"),QJsonObject{{s("enabled"),true},{s("size"),12},{s("distance"),8},{s("color"),s("#000000")},{s("opacity"),.5}}}};
+        if(qEnvironmentVariableIsSet("COMPOSITOR_RETOUCH_PARTIAL_SCOPE")){QImage overlay(128,128,QImage::Format_RGBA8888);overlay.fill(Qt::blue);source.layers.push_back(Layer{baseLayer(s("raster"),s("Excluded above")),TiledImage::fromImage(overlay,pool),{}});}auto document=std::make_shared<Document>(source);Scheduler jobs;CanvasView view(document);view.scheduler=&jobs;view.resize(1000,720);view.show();view.fit();view.changeTool(s("spotHeal"));view.diameter=qEnvironmentVariableIntValue("COMPOSITOR_RETOUCH_LARGE_BRUSH")?512:256;QTRY_VERIFY_WITH_TIMEOUT(view.effectsReady()&&jobs.pending()==0,30000);QString failure;view.error=[&](const QString &message){failure=message;};QElapsedTimer elapsed;elapsed.start();double maximumInput=0,firstPublish=-1;view.retouchPress({1600,1400},{});
+        for(int i=1;i<=60;++i){QElapsedTimer input;input.start();view.retouchTo({1600.+i*6,1400.+(i%7)*2});maximumInput=std::max(maximumInput,input.nsecsElapsed()/1e6);if(!qEnvironmentVariableIsSet("COMPOSITOR_RETOUCH_BURST"))QTest::qWait(8);if(firstPublish<0&&view.property("retouchPublished").toInt()>0)firstPublish=elapsed.nsecsElapsed()/1e6;}
+        const double releaseMs=elapsed.nsecsElapsed()/1e6;view.finishRetouch();QTRY_VERIFY_WITH_TIMEOUT(!document->inTransaction(),30000);const double finishMs=elapsed.nsecsElapsed()/1e6;QTRY_VERIFY_WITH_TIMEOUT(view.effectsReady()&&jobs.pending()==0,30000);const double displayedMs=elapsed.nsecsElapsed()/1e6;QVERIFY2(failure.isEmpty(),qPrintable(failure));
+        QJsonObject result{{s("firstPublishMs"),firstPublish},{s("releaseMs"),releaseMs},{s("finishMs"),finishMs},{s("displayedMs"),displayedMs},{s("maximumInputMs"),maximumInput},{s("peakQueue"),view.property("retouchPeakQueue").toInt()},{s("peakQueueMs"),view.property("retouchPeakQueueMs").toDouble()},{s("peakWorkMs"),view.property("retouchPeakWorkMs").toDouble()},{s("published"),view.property("retouchPublished").toInt()},{s("sourceReused"),view.property("retouchReusedSource").toBool()},{s("sourceTotalMs"),view.property("sourceTotalMs").toDouble()},{s("sourcePublishMs"),view.property("sourcePublishMs").toDouble()},{s("pixels"),QString::fromLatin1(document->snapshot().find(document->snapshot().activeId())->pixels.pixelHash().toHex())}};qInfo().noquote()<<QJsonDocument(result).toJson(QJsonDocument::Compact);const auto path=qEnvironmentVariable("COMPOSITOR_RETOUCH_OUTPUT");if(!path.isEmpty()){QFile file(path);QVERIFY(file.open(QIODevice::WriteOnly));file.write(QJsonDocument(result).toJson());}QVERIFY(document->undo());QVERIFY(!document->canUndo());
+    }
+    void retouchStrokePixelOracle(){
+        const auto output=qEnvironmentVariable("COMPOSITOR_RETOUCH_OUTPUT"),baseline=qEnvironmentVariable("COMPOSITOR_RETOUCH_BASELINE");QJsonObject expected;if(!baseline.isEmpty()){QFile file(baseline);QVERIFY(file.open(QIODevice::ReadOnly));expected=QJsonDocument::fromJson(file.readAll()).object();}QJsonObject report;
+        for(const auto &kind:{s("spotHeal"),s("heal"),s("clone")}){
+            auto pool=std::make_shared<PagePool>();auto source=blankDocument({1200,900},pool);QImage image(1200,900,QImage::Format_RGBA8888);for(int y=0;y<image.height();++y){auto *row=image.scanLine(y);for(int x=0;x<image.width();++x){row[x*4]=uchar((x*13+y*7)%160+50);row[x*4+1]=uchar((x*3+y*11)%150+60);row[x*4+2]=uchar((x*5+y*2)%140+70);row[x*4+3]=uchar(160+(x+y)%96);}}
+            Layer layer{baseLayer(s("raster"),s("Synthetic retouch")),TiledImage::fromImage(image,pool),{}};layer.properties[s("x")]=.25;layer.properties[s("y")]=.5;layer.properties[s("rotation")]=3;source.layers.push_back(layer);source.properties[s("activeId")]=layer.id();source.selectedLayers={layer.id()};auto document=std::make_shared<Document>(source);CanvasView view(document);view.tool=kind;view.diameter=kind==s("spotHeal")?384:128;view.hardness=.6;view.opacity=.8;view.brushProfile.flow=.75;view.selection=Selection(300,220,600,500);view.retouchSource_={250,240};QString failure;view.error=[&](const QString &message){failure=message;};
+            QElapsedTimer clock;clock.start();QVERIFY(view.retouchPress({480,420},{}));for(int i=1;i<=18;++i)view.retouchTo({480.+i*8,420.+(i%5)*3});view.finishRetouch();const double elapsed=clock.nsecsElapsed()/1e6;QVERIFY2(failure.isEmpty(),qPrintable(failure));QVERIFY(!document->inTransaction());const auto *result=document->snapshot().find(document->snapshot().activeId());QVERIFY(result);const auto hash=QString::fromLatin1(result->pixels.pixelHash().toHex());report[kind]=QJsonObject{{s("milliseconds"),elapsed},{s("hash"),hash},{s("sourceTiles"),view.property("retouchSourceTiles").toInt()}};qInfo().noquote()<<kind<<elapsed<<hash;if(expected.contains(kind))QCOMPARE(hash,expected.value(kind).toObject().value(s("hash")).toString());QVERIFY(document->snapshot().find(layer.id())->pixels.sameContent(layer.pixels));QVERIFY(document->undo());QCOMPARE(document->snapshot().layers.size(),source.layers.size());
+        }
+        if(!output.isEmpty()){QFile file(output);QVERIFY(file.open(QIODevice::WriteOnly));file.write(QJsonDocument(report).toJson());}
+    }
+    void spotHealingCursorAndCancellationStayResponsive(){
+        auto pool=std::make_shared<PagePool>();auto source=blankDocument({320,240},pool);QImage image(320,240,QImage::Format_RGBA8888);image.fill(QColor(180,180,180));QPainter painter(&image);painter.fillRect(98,88,4,4,Qt::black);painter.end();source.layers.front().pixels=TiledImage::fromImage(image,pool);auto document=std::make_shared<Document>(source);Scheduler jobs(nullptr,1);CanvasView view(document);view.scheduler=&jobs;view.resize(600,400);view.show();view.actualSize();view.changeTool(s("spotHeal"));view.diameter=20;QTRY_VERIFY_WITH_TIMEOUT(view.effectsReady()&&jobs.pending()==0,5000);auto *surface=view.findChild<QWidget *>(s("native-gpu-surface"));QVERIFY(surface);
+        auto release=std::make_shared<std::atomic_bool>(false);jobs.submit(s("test-blocker"),s("test-blocker"),0,[release](const Scheduler::Cancellation &cancel)->QVariant{while(!release->load()&&!cancel->load())QThread::msleep(1);return true;},[](const Scheduler::Result &){},Scheduler::Priority::Interactive);
+        QTest::mousePress(&view,Qt::LeftButton,Qt::NoModifier,screen(view,{100,90}));QTest::qWait(50);const auto frames=surface->property("presentedFrames").toULongLong();QMouseEvent move(QEvent::MouseMove,screen(view,{120,100}),view.mapToGlobal(screen(view,{120,100})),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);QElapsedTimer clock;clock.start();QCoreApplication::sendEvent(&view,&move);const auto inputMs=clock.nsecsElapsed()/1e6;QTest::qWait(40);QVERIFY(surface->property("presentedFrames").toULongLong()>frames);QVERIFY(document->inTransaction());QVERIFY(inputMs<50);qInfo()<<"RETOUCH_INPUT_MS"<<inputMs;
+        QTest::mouseRelease(&view,Qt::LeftButton,Qt::NoModifier,screen(view,{120,100}));release->store(true);QTRY_VERIFY_WITH_TIMEOUT(!document->inTransaction()&&jobs.pending()==0,5000);QVERIFY(view.effectsReady());QVERIFY(document->canUndo());QVERIFY(document->undo());QVERIFY(!document->canUndo());QCOMPARE(document->snapshot().layers.size(),source.layers.size());QVERIFY(document->snapshot().layers.front().pixels.sameContent(source.layers.front().pixels));
+        release->store(false);jobs.submit(s("test-blocker"),s("test-blocker"),0,[release](const Scheduler::Cancellation &cancel)->QVariant{while(!release->load()&&!cancel->load())QThread::msleep(1);return true;},[](const Scheduler::Result &){},Scheduler::Priority::Interactive);QTest::mousePress(&view,Qt::LeftButton,Qt::NoModifier,screen(view,{100,90}));view.cancelGesture();release->store(true);QTRY_COMPARE_WITH_TIMEOUT(jobs.pending(),0,5000);QVERIFY(!document->inTransaction());QVERIFY(!document->canUndo());QCOMPARE(document->snapshot().layers.size(),source.layers.size());QVERIFY(document->snapshot().layers.front().pixels.sameContent(source.layers.front().pixels));
+    }
     void initTestCase(){QFontDatabase::addApplicationFont(QDir(qEnvironmentVariable("WINDIR")).filePath(s("Fonts/arial.ttf")));}
     void deformationCommitCancelAndReload(){
         auto state=blankDocument({180,140},std::make_shared<PagePool>());QImage pixels(40,32,QImage::Format_RGBA8888);pixels.fill(Qt::red);state.layers[0].pixels=TiledImage::fromImage(pixels,std::make_shared<PagePool>());state.layers[0].properties[s("x")]=30;state.layers[0].properties[s("y")]=25;const auto id=state.activeId();auto document=std::make_shared<Document>(state);CanvasView view(document);view.resize(500,400);view.show();view.actualSize();

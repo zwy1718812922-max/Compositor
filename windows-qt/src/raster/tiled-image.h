@@ -42,6 +42,7 @@ public:
     Stats stats();
     static Stats globalStats();
     quint64 identity()const{return identity_;}
+    quint64 storageIdentity()const;
 private:
     friend class TiledImage;
     std::shared_ptr<Page> create(const QByteArray &bytes,QSize extent);

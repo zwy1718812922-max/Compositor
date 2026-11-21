@@ -14,8 +14,8 @@ quint64 Scheduler::submit(const QString &owner,const QString &label,qint64 reser
     if(closing_||reservation<0||reservation>budget_||pending()>=16)throw std::runtime_error("Background task admission refused");
     const auto id=++serial_;queue_.push_back(std::make_shared<Job>(Job{id,owner,label,reservation,std::move(work),std::move(completion),std::make_shared<std::atomic_bool>(false),priority}));pump();if(changed)changed();return id;
 }
-void Scheduler::cancel(quint64 id){for(auto &job:queue_)if(job->id==id)job->cancel->store(true);if(active_.contains(id))active_[id].job->cancel->store(true);pump();}
-void Scheduler::cancelOwner(const QString &owner){for(auto &job:queue_)if(job->owner==owner)job->cancel->store(true);for(auto &[id,active]:active_){Q_UNUSED(id);if(active.job->owner==owner)active.job->cancel->store(true);}pump();}
+void Scheduler::cancel(quint64 id){if(QThread::currentThread()!=thread())throw std::runtime_error("Scheduler cancellation must use its owning thread");for(auto &job:queue_)if(job->id==id)job->cancel->store(true);if(active_.contains(id))active_[id].job->cancel->store(true);pump();if(changed)changed();}
+void Scheduler::cancelOwner(const QString &owner){if(QThread::currentThread()!=thread())throw std::runtime_error("Scheduler cancellation must use its owning thread");for(auto &job:queue_)if(job->owner==owner)job->cancel->store(true);for(auto &[id,active]:active_){Q_UNUSED(id);if(active.job->owner==owner)active.job->cancel->store(true);}pump();if(changed)changed();}
 void Scheduler::deliver(const std::shared_ptr<Job> &job,const Result &result){
     if(!result.error.isEmpty())RuntimeDiagnostics::record(result.cancelled?"info":"error",result.cancelled?"task.cancelled":"task.failed",result.error,{{QStringLiteral("operation"),job->label},{QStringLiteral("job"),double(job->id)}});
     // Finished watchers are deleted on a later event turn. Release captured

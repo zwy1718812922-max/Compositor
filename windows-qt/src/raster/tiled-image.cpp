@@ -38,7 +38,7 @@ class PagePoolStorage {
 public:
     QTemporaryDir directory;
     qint64 residentLimit,diskLimit,resident=0;
-    quint64 serial=0,clock=0;
+    quint64 id=0,serial=0,clock=0;
     std::vector<std::weak_ptr<Page>> pages;
     QRecursiveMutex mutex;
     QMutex ioMutex;
@@ -46,7 +46,7 @@ public:
     QMutex retiredMutex;
     Page *retiredHead=nullptr;
     std::atomic<qint64> physicalDisk{0};
-    PagePoolStorage(qint64 memory,qint64 disk):residentLimit(memory),diskLimit(disk){if(!directory.isValid())fail(QStringLiteral("无法建立像素分页工作区。"));}
+    PagePoolStorage(qint64 memory,qint64 disk):residentLimit(memory),diskLimit(disk){static std::atomic<quint64> nextId{0};id=++nextId;if(!directory.isValid())fail(QStringLiteral("无法建立像素分页工作区。"));}
     ~PagePoolStorage(){while(retiredHead){auto *page=retiredHead;retiredHead=page->retiredNext;QFile::remove(page->backing);delete page;}}
 };
 static constexpr qint64 DefaultResidentLimit=192LL*1024*1024,DefaultDiskLimit=2LL*1024*1024*1024;
@@ -70,6 +70,7 @@ PagePool::PagePool(qint64 residentLimit,qint64 diskLimit){
     // remain isolated for quota and I/O fault injection.
     storage_=residentLimit==DefaultResidentLimit&&diskLimit==DefaultDiskLimit?productionStorage():std::make_shared<PagePoolStorage>(residentLimit,diskLimit);
 }
+quint64 PagePool::storageIdentity()const{return storage_->id;}
 void PagePool::collect(){
     collectStorage(*storage_);std::erase_if(pages_,[](const auto &page){return page.expired();});
 }
@@ -175,6 +176,7 @@ TiledImage TiledImage::fromImage(const QImage &image, std::shared_ptr<PagePool> 
 QImage TiledImage::region(QRect rectangle) const {
     if (isNull() || rectangle.width() < 1 || rectangle.height() < 1) return {};
     QImage result(rectangle.size(), QImage::Format_RGBA8888);
+    if (result.isNull()) fail(QStringLiteral("像素区域超出可用内存。"));
     result.fill(Qt::transparent);
     const auto clipped = rectangle.intersected(QRect({}, size()));
     if (clipped.isEmpty()) return result;
@@ -208,12 +210,14 @@ void TiledImage::replaceRegion(QPoint origin, const QImage &input,const std::fun
             const auto part = clipped.intersected(pageRectangle);
             // Every byte of a completely covered compact page is copied below.
             // Partial updates still preserve the old bytes or transparent padding.
+            const bool hasExisting = pages_.contains(index);
+            const QByteArray existing = hasExisting ? pool_->read(pages_[index]) : QByteArray();
             auto bytes = part==pageRectangle ? QByteArray(qint64(extent.width())*extent.height()*4,Qt::Uninitialized)
-                : pages_.contains(index) ? pool_->read(pages_[index]) : QByteArray(qint64(extent.width())*extent.height()*4, '\0');
+                : hasExisting ? existing : QByteArray(qint64(extent.width())*extent.height()*4, '\0');
             for (int y = part.top(); y <= part.bottom(); ++y)
                 memcpy(bytes.data() + ((y - ty * TileSize) * extent.width() + part.x() - tx * TileSize) * 4,
                        image.constScanLine(y - origin.y()) + (part.x() - origin.x()) * 4, size_t(part.width()) * 4);
-            if (pages_.contains(index) && bytes == pool_->read(pages_[index])) continue;
+            if (hasExisting && bytes == existing) continue;
             if (std::all_of(bytes.cbegin(),bytes.cend(),[](char value) { return value == 0; })) { next.remove(index); continue; }
             next[index] = pool_->create(bytes,extent);
         }
@@ -228,7 +232,9 @@ void TiledImage::setPixel(int x, int y, QColor color) {
 }
 void TiledImage::paintSegment(QPointF from, QPointF to, double diameter, double hardness,
                              QColor color, double opacity, bool erase, const QImage &selection) {
-    if (!std::isfinite(diameter) || diameter <= 0 || diameter > 2000 || hardness < 0 || hardness > 1 || opacity < 0 || opacity > 1)
+    if (!std::isfinite(from.x()) || !std::isfinite(from.y()) || !std::isfinite(to.x()) || !std::isfinite(to.y()) ||
+        !std::isfinite(diameter) || !std::isfinite(hardness) || !std::isfinite(opacity) ||
+        diameter <= 0 || diameter > 2000 || hardness < 0 || hardness > 1 || opacity < 0 || opacity > 1)
         fail(QStringLiteral("画笔参数无效。"));
     const double radius = diameter / 2;
     const auto bounds = QRectF(from, to).normalized().adjusted(-radius - 1, -radius - 1, radius + 1, radius + 1)
@@ -243,7 +249,7 @@ void TiledImage::paintSegment(QPointF from, QPointF to, double diameter, double 
         const double distance = QLineF(p, from + t * delta).length();
         if (distance >= radius) continue;
         double coverage = distance <= radius * hardness ? 1 : (radius - distance) / std::max(.00001, radius * (1 - hardness));
-        if (!selection.isNull()) coverage *= selection.pixelColor(x, y).alphaF();
+        if (!selection.isNull()) coverage *= selection.rect().contains(x, y) ? selection.pixelColor(x, y).alphaF() : 0.;
         const auto old = regionImage.pixelColor(x - bounds.x(), y - bounds.y());
         const double alpha = coverage * opacity * color.alphaF();
         QColor out;

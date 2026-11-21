@@ -54,6 +54,6 @@ QJsonObject prepareAiInstallation(const AiConfiguration &configuration,QJsonObje
     // Only this newly created, owned directory is removed. Old components have
     // been restored after failure or retained as an explicit backup after success.
     if(!removeOwned()){staging.setAutoRemove(false);throw std::runtime_error((s("AI components published, but owned staging cleanup failed: ")+stage).toStdString());}return result;
-    }catch(...){if(staging.autoRemove()&&!removeOwned()){staging.setAutoRemove(false);throw std::runtime_error((s("AI preparation failed; owned staging could not be removed: ")+stage).toStdString());}throw;}
+    }catch(const std::exception &e){if(staging.autoRemove()&&!removeOwned()){staging.setAutoRemove(false);throw std::runtime_error((QString::fromUtf8(e.what())+s(" (owned staging could not be removed: ")+stage+s(")")).toStdString());}throw;}catch(...){if(staging.autoRemove()&&!removeOwned()){staging.setAutoRemove(false);throw std::runtime_error((s("AI preparation failed; owned staging could not be removed: ")+stage).toStdString());}throw;}
 }
 }

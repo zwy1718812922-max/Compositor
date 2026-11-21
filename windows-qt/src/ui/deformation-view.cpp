@@ -3,6 +3,8 @@
 #include "render/compositor.h"
 #include "domain/layer-commands.h"
 #include <QProgressDialog>
+#include <QPointer>
+#include <QScopeGuard>
 #include <QApplication>
 #include <QPainter>
 #include <QLineF>
@@ -11,9 +13,11 @@ namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
 void CanvasView::beginSelectionTransform(){if(selection.isEmpty())return;beginTransformSession();if(!transformSession_){document_->begin(QStringLiteral("变换选区"));transformSession_=true;}transformSelectionOnly_=true;transformSelectionBaseline_=selection;setTransformMode(s("distort"));}
 void CanvasView::setTransformMode(const QString &mode){
+    if(finalizingDeformation_)return;
+    QPointer<CanvasView> self(this);
     try{
         if(!transformSession_)beginTransformSession();if(!transformSession_)return;
-        if(!deformationControls_.isEmpty())previewDeformation(true);
+        if(!deformationControls_.isEmpty()){previewDeformation(true);if(!self)return;}
         deformationControls_.clear();deformationSource_.reset();deformationFrame_.reset();transformMode=mode;
         if(!transformSelectionOnly_&&mode!=s("distort")&&mode!=s("perspective")&&mode!=s("warp")){notify();return;}
         auto frame=transformSelectionOnly_?std::optional<TransformFrame>(TransformFrame{QTransform::fromTranslate(selection.bounds().x(),selection.bounds().y()),QSizeF(selection.bounds().size()),{}}):transformFrame(document_->snapshot(),maskTarget);
@@ -23,7 +27,7 @@ void CanvasView::setTransformMode(const QString &mode){
         if(mode==s("warp")){for(int y=0;y<3;++y)for(int x=0;x<3;++x)deformationControls_<<frame->transform.map(QPointF(x*frame->size.width()/2,y*frame->size.height()/2));}
         else for(QPointF p:{QPointF(0,0),QPointF(frame->size.width(),0),QPointF(frame->size.width(),frame->size.height()),QPointF(0,frame->size.height())})deformationControls_<<frame->transform.map(p);
         notify();
-    }catch(const std::exception &e){transformMode=s("free");if(error)error(QString::fromUtf8(e.what()));notify();}
+    }catch(const std::exception &e){if(!self)return;transformMode=s("free");if(error)error(QString::fromUtf8(e.what()));notify();}
 }
 bool CanvasView::deformationPress(QPointF screen){
     if(!transformSession_)return false;
@@ -40,21 +44,26 @@ void CanvasView::deformationMove(QPointF point){
 }
 void CanvasView::previewDeformation(bool final){
     if(!deformationSource_||!deformationFrame_||deformationControls_.isEmpty())return;
-    const auto &frame=*deformationFrame_;const bool grid=transformMode==s("warp");
-    std::unique_ptr<QProgressDialog> progress;if(final){progress=std::make_unique<QProgressDialog>(QStringLiteral("正在应用变形…"),QStringLiteral("取消"),0,0,this);progress->setWindowModality(Qt::ApplicationModal);progress->setMinimumDuration(300);}
-    const auto cancelled=[&]{if(!progress)return false;QApplication::processEvents(QEventLoop::AllEvents,5);return progress->wasCanceled();};
-    const auto deform=[&](const TiledImage &pixels,const QTransform &matrix){return deformPixels(pixels,matrix,frame.transform,frame.size,deformationControls_,grid,final?0:640,cancelled);};
+    QPointer<CanvasView> self(this);
+    if(final){if(finalizingDeformation_)throw std::runtime_error("Deformation already in progress");finalizingDeformation_=true;}
+    const auto resetFinal=qScopeGuard([self,final]{if(final&&self)self->finalizingDeformation_=false;});
+    const auto frame=*deformationFrame_;const auto controls=deformationControls_;const bool grid=transformMode==s("warp");
+    QPointer<QProgressDialog> progress;if(final){progress=new QProgressDialog(QStringLiteral("正在应用变形…"),QStringLiteral("取消"),0,0,this);progress->setWindowModality(Qt::ApplicationModal);progress->setMinimumDuration(300);}
+    const auto deleteProgress=qScopeGuard([progress]{delete progress.data();});
+    const auto cancelled=[self,progress]{if(!progress)return !self;QApplication::processEvents(QEventLoop::AllEvents,5);return !self||!progress||progress->wasCanceled();};
+    const auto deform=[&](const TiledImage &pixels,const QTransform &matrix){return deformPixels(pixels,matrix,frame.transform,frame.size,controls,grid,final?0:640,cancelled);};
     if(transformSelectionOnly_){
         if(!final){ // Selection previews use a full-resolution vector boundary; final alpha is resampled once.
-            QPainterPath path;if(grid){for(int edge=0;edge<4;++edge)for(int i=0;i<=32;++i){const double v=i/32.;const auto p=deformationPoint(deformationControls_,edge==0?v:edge==1?1:edge==2?1-v:0,edge==0?0:edge==1?v:edge==2?1:1-v,true);if(path.isEmpty())path.moveTo(p);else path.lineTo(p);}}else path.addPolygon(deformationControls_);path.closeSubpath();selection=Selection::fromPath(path);
-        }else{const auto bounds=transformSelectionBaseline_.bounds();TiledImage pixels(bounds.width(),bounds.height(),std::make_shared<PagePool>());for(int y=0;y<bounds.height();y+=512)for(int x=0;x<bounds.width();x+=512){const auto tile=QRect(x,y,512,512).intersected(QRect({},bounds.size()));pixels.replaceRegion(tile.topLeft(),transformSelectionBaseline_.region(tile.translated(bounds.topLeft())));}auto result=deform(pixels,QTransform::fromTranslate(bounds.x(),bounds.y()));selection=Selection::fromAlpha(std::move(result.pixels),QPoint(qRound(result.transform.dx()),qRound(result.transform.dy())));}update();return;
+            QPainterPath path;if(grid){for(int edge=0;edge<4;++edge)for(int i=0;i<=32;++i){const double v=i/32.;const auto p=deformationPoint(controls,edge==0?v:edge==1?1:edge==2?1-v:0,edge==0?0:edge==1?v:edge==2?1:1-v,true);if(path.isEmpty())path.moveTo(p);else path.lineTo(p);}}else path.addPolygon(controls);path.closeSubpath();selection=Selection::fromPath(path);
+        }else{const auto bounds=transformSelectionBaseline_.bounds();const auto &snap=document_->snapshot();auto pool=!snap.layers.empty()&&!snap.layers.front().pixels.isNull()?snap.layers.front().pixels.pool():std::make_shared<PagePool>();TiledImage pixels(bounds.width(),bounds.height(),pool);for(int y=0;y<bounds.height();y+=512)for(int x=0;x<bounds.width();x+=512){const auto tile=QRect(x,y,512,512).intersected(QRect({},bounds.size()));pixels.replaceRegion(tile.topLeft(),transformSelectionBaseline_.region(tile.translated(bounds.topLeft())));}auto result=deform(pixels,QTransform::fromTranslate(bounds.x(),bounds.y()));if(!self)return;selection=Selection::fromAlpha(std::move(result.pixels),QPoint(qRound(result.transform.dx()),qRound(result.transform.dy())));}if(self)update();return;
     }
-    auto candidate=*deformationSource_;
-    for(const auto &item:frame.items){const auto *original=deformationSource_->find(item.owner);auto *layer=candidate.find(item.owner);const auto replace=[&](bool mask){auto properties=mask?original->properties.value(s("mask")).toObject():original->properties;auto result=deform(mask?original->mask:original->pixels,layerTransform(properties));const auto geometry=decomposeTransform(result.transform);for(auto it=geometry.begin();it!=geometry.end();++it)properties[it.key()]=it.value();if(mask){layer->mask=std::move(result.pixels);layer->properties[s("mask")]=properties;}else{layer->pixels=std::move(result.pixels);layer->properties=properties;}};replace(item.mask);if(!item.mask&&!original->mask.isNull()&&original->properties.value(s("mask")).toObject().value(s("linked")).toBool())replace(true);}
+    auto sourceSnapshot=*deformationSource_;auto candidate=sourceSnapshot;
+    for(const auto &item:frame.items){const auto *original=sourceSnapshot.find(item.owner);auto *layer=candidate.find(item.owner);if(!original||!layer)continue;const auto replace=[&](bool mask){auto properties=mask?original->properties.value(s("mask")).toObject():original->properties;auto result=deform(mask?original->mask:original->pixels,layerTransform(properties));const auto geometry=decomposeTransform(result.transform);for(auto it=geometry.begin();it!=geometry.end();++it)properties[it.key()]=it.value();if(mask){layer->mask=std::move(result.pixels);layer->properties[s("mask")]=properties;}else{layer->pixels=std::move(result.pixels);layer->properties=properties;}};replace(item.mask);if(!item.mask&&!original->mask.isNull()&&original->properties.value(s("mask")).toObject().value(s("linked")).toBool())replace(true);}
+    if(!self||!deformationSource_)return;
     document_->preview([&](Snapshot &state){state=std::move(candidate);});notify();
 }
 void CanvasView::finishTransformSession(){
-    if(!transformSession_)return;try{previewDeformation(true);if(transformSelectionOnly_){auto next=selection;document_->cancel();setSelection(std::move(next));}else document_->commit();transformSession_=false;transformSelectionOnly_=false;deformationControls_.clear();deformationSource_.reset();deformationFrame_.reset();transformGesture_.reset();transformBaseline_.reset();transformMode=s("free");dragging_=deformationDragging_=pivotDragging_=false;notify();}catch(const std::exception &e){if(error)error(QString::fromUtf8(e.what()));}
+    if(!transformSession_||finalizingDeformation_)return;QPointer<CanvasView> self(this);try{previewDeformation(true);if(!self)return;if(transformSelectionOnly_){auto next=selection;document_->cancel();setSelection(std::move(next));}else document_->commit();transformSession_=false;transformSelectionOnly_=false;deformationControls_.clear();deformationSource_.reset();deformationFrame_.reset();transformGesture_.reset();transformBaseline_.reset();transformMode=s("free");dragging_=deformationDragging_=pivotDragging_=false;notify();}catch(const std::exception &e){if(!self)return;if(error)error(QString::fromUtf8(e.what()));}
 }
 void CanvasView::paintDeformation(QPainter &painter){
     if(!transformSession_)return;painter.save();painter.setRenderHint(QPainter::Antialiasing);painter.setPen(QPen(QColor(s("#73a5ff")),1));painter.setBrush(Qt::white);

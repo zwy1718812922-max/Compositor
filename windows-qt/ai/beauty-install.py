@@ -24,7 +24,7 @@ def download(asset, directory):
     target = directory / asset['name']
     if target.is_file() and digest(target) == asset['sha256']:
         return target
-    partial = target.with_suffix(target.suffix + '.download')
+    partial = target.with_suffix(target.suffix + f'.{os.getpid()}.download')
     try:
         request = urllib.request.Request(asset['url'], headers={'User-Agent': 'Compositor/0.10'})
         with urllib.request.urlopen(request, timeout=60) as response, partial.open('wb') as out:
@@ -67,17 +67,17 @@ def install(root):
     for asset in manifest['models']:
         download(asset, models)
     receipt = models / 'ready.json'
-    previous = json.loads(receipt.read_text()) if receipt.exists() else {}
+    previous = json.loads(receipt.read_text(encoding='utf-8')) if receipt.exists() else {}
     for kind in ['face', 'retouch', 'detection', 'inpainting']:
         outputs = [models / (kind + suffix) for suffix in ['.xml', '.bin']]
         if all(f.is_file() and previous.get(f.name) == digest(f) for f in outputs):
             continue
         emit(progress=0, message='准备完整模型：' + kind + '（首次运行需要等待）')
-        result = subprocess.run([sys.executable, str(here / 'beauty-export.py'), str(models), kind], capture_output=True, text=True, encoding='utf-8')
+        result = subprocess.run([sys.executable, str(here / 'beauty-export.py'), str(models), kind], capture_output=True, text=True, encoding='utf-8', errors='replace')
         if result.returncode:
             raise RuntimeError('模型准备失败：' + kind + '\n' + result.stderr[-3000:])
         previous.update({f.name: digest(f) for f in outputs})
-        temp = receipt.with_suffix('.tmp')
+        temp = receipt.with_suffix(f'.{os.getpid()}.tmp')
         temp.write_text(json.dumps(previous), encoding='utf-8')
         os.replace(temp, receipt)
     emit(result={'installed': True, 'model': 'ABPN / U-Net FP32 + RetinaFace ResNet50 FP32'})

@@ -99,12 +99,7 @@ void Document::preview(const std::function<void(Snapshot &)> &change) {
     const auto equal=[](const Snapshot &a,const Snapshot &b){if(a.properties!=b.properties||a.layers.size()!=b.layers.size()||a.colorProfile!=b.colorProfile)return false;for(size_t i=0;i<a.layers.size();++i){const auto &x=a.layers[i],&y=b.layers[i];if(x.properties!=y.properties||!x.pixels.sameContent(y.pixels)||!x.mask.sameContent(y.mask)||x.attachments!=y.attachments)return false;}return true;};
     if(equal(candidate,current_))return;
     current_ = std::move(candidate);++visualRevision_;
-    const auto &previous = before_->snapshot;
-    changed_ = current_.properties != previous.properties || current_.layers.size() != previous.layers.size();
-    if (!changed_) for (size_t i = 0; i < current_.layers.size(); ++i) {
-        const auto &a = current_.layers[i], &b = previous.layers[i];
-        if (a.properties != b.properties || !a.pixels.sameContent(b.pixels) || !a.mask.sameContent(b.mask) || a.attachments != b.attachments) { changed_ = true; break; }
-    }
+    changed_ = !equal(current_, before_->snapshot);
 }
 bool Document::commit() {
     require(bool(before_), "Transaction required");
@@ -117,7 +112,7 @@ bool Document::commit() {
 }
 void Document::cancel() {
     if (!before_) return;
-    sessionSelection=before_->pixels;current_ = before_->snapshot; content_ = before_->content; before_.reset(); changed_ = false;++visualRevision_;
+    sessionSelection=before_->pixels;current_ = before_->snapshot; content_ = before_->content; before_.reset(); changed_ = false;++visualRevision_;++selectionRevision_;
 }
 bool Document::edit(const QString &label, const std::function<void(Snapshot &)> &change) {
     begin(label);
@@ -131,12 +126,12 @@ void Document::selectPixels(Selection next){
 bool Document::undo() {
     if (!canUndo()) return false;
     auto entry = undo_.back(); undo_.pop_back(); redo_.push_back({current_, content_, entry.label,sessionSelection});
-    sessionSelection=entry.pixels;current_ = std::move(entry.snapshot); content_ = entry.content; ++revision_;++visualRevision_; return true;
+    sessionSelection=entry.pixels;current_ = std::move(entry.snapshot); content_ = entry.content; ++revision_;++visualRevision_;++selectionRevision_; return true;
 }
 bool Document::redo() {
     if (!canRedo()) return false;
     auto entry = redo_.back(); redo_.pop_back(); undo_.push_back({current_, content_, entry.label,sessionSelection});
-    sessionSelection=entry.pixels;current_ = std::move(entry.snapshot); content_ = entry.content; ++revision_;++visualRevision_; return true;
+    sessionSelection=entry.pixels;current_ = std::move(entry.snapshot); content_ = entry.content; ++revision_;++visualRevision_;++selectionRevision_; return true;
 }
 Document::SaveToken Document::beginSave() {
     require(!inTransaction(), "Cannot save an unfinished transaction");

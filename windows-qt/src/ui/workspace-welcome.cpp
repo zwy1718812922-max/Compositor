@@ -54,9 +54,22 @@ static void showAbout(QWidget *parent){
 
 class RecentGrid final:public QListWidget {
 public:
-    using QListWidget::QListWidget;
+    explicit RecentGrid(QWidget *parent=nullptr):QListWidget(parent){
+        // Keep the viewport width stable when wrapping adds/removes a row.
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    }
 protected:
-    void resizeEvent(QResizeEvent *event)override{QListWidget::resizeEvent(event);const int columns=std::max(1,std::min(4,viewport()->width()/290));setGridSize({std::max(260,viewport()->width()/columns),308});}
+    void resizeEvent(QResizeEvent *event)override{
+        const int available=std::max(1,viewport()->width()-1);
+        const int columns=std::clamp(available/290,1,4);
+        // QListView can wrap the final item at an exact right-edge fit. Leave
+        // one logical pixel and install the new grid before its resize layout.
+        const QSize next(std::max(1,available/columns),308);const bool changed=next!=gridSize();
+        if(changed)setGridSize(next);
+        QListWidget::resizeEvent(event);
+        if(changed)doItemsLayout();
+    }
 };
 class RecentCardDelegate final:public QStyledItemDelegate {
 public:
@@ -64,7 +77,7 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &,const QModelIndex &)const override{return qobject_cast<QListWidget *>(parent())->gridSize();}
     void paint(QPainter *p,const QStyleOptionViewItem &option,const QModelIndex &index)const override{
         p->save();p->setRenderHint(QPainter::Antialiasing);const auto box=QRectF(option.rect).adjusted(0,0,-16,-16);QPainterPath clip;clip.addRoundedRect(box,7,7);p->setClipPath(clip);p->fillRect(box,QColor(s("#494949")));auto imageBox=box.adjusted(0,0,0,-68);p->fillRect(imageBox,QColor(s("#3b3b3b")));
-        const auto icon=qvariant_cast<QIcon>(index.data(Qt::DecorationRole));auto pixmap=icon.pixmap(QSize(250,184)*p->device()->devicePixelRatioF());auto size=pixmap.size()/pixmap.devicePixelRatio();size.scale(imageBox.size().toSize()-QSize(34,30),Qt::KeepAspectRatio);p->drawPixmap(QRectF(imageBox.center()-QPointF(size.width()/2.,size.height()/2.),size),pixmap,pixmap.rect());p->setClipping(false);
+        const auto icon=qvariant_cast<QIcon>(index.data(Qt::DecorationRole));auto pixmap=icon.pixmap(QSize(250,184),p->device()->devicePixelRatioF());auto size=pixmap.size()/pixmap.devicePixelRatio();size.scale(imageBox.size().toSize()-QSize(34,30),Qt::KeepAspectRatio);p->drawPixmap(QRectF(imageBox.center()-QPointF(size.width()/2.,size.height()/2.),size),pixmap,pixmap.rect());p->setClipping(false);
         p->setPen(QColor(option.state.testFlag(QStyle::State_MouseOver)?s("#a0a0a0"):s("#676767")));p->setBrush(Qt::NoBrush);p->drawRoundedRect(box.adjusted(.5,.5,-.5,-.5),7,7);
         auto font=option.font;font.setPixelSize(13);p->setFont(font);p->setPen(QColor(s("#ededed")));p->drawText(box.adjusted(16,box.height()-57,-16,-31),Qt::AlignVCenter,p->fontMetrics().elidedText(index.data().toString(),Qt::ElideRight,int(box.width()-32)));
         font.setPixelSize(11);p->setFont(font);p->setPen(QColor(s("#b8b8b8")));p->drawText(box.adjusted(16,box.height()-31,-16,-12),Qt::AlignLeft|Qt::AlignVCenter,index.data(Qt::UserRole+1).toString());p->drawText(box.adjusted(16,box.height()-31,-16,-12),Qt::AlignRight|Qt::AlignVCenter,index.data(Qt::UserRole+2).toString());p->restore();

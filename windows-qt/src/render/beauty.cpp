@@ -5,7 +5,9 @@
 #include "include/c/sk_canvas.h"
 #include "include/c/sk_image.h"
 #include <memory>
+#include <vector>
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QImageReader>
 #include <QJsonArray>
 #include <algorithm>
@@ -15,8 +17,9 @@ namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
 static QImage decode(const QString &data,QSize expected){if(!data.startsWith(s("data:image/png;base64,"))||data.size()>32*1024*1024)throw std::runtime_error("Invalid beauty cache image");auto bytes=QByteArray::fromBase64(data.mid(22).toLatin1(),QByteArray::AbortOnBase64DecodingErrors);QBuffer buffer(&bytes);buffer.open(QIODevice::ReadOnly);QImageReader reader(&buffer,"PNG");if(reader.size()!=expected||expected.width()<1||expected.height()<1||expected.width()>4096||expected.height()>4096||qint64(expected.width())*expected.height()>4*1024*1024)throw std::runtime_error("Beauty cache dimensions are invalid");auto image=reader.read();if(image.isNull())throw std::runtime_error("Beauty cache could not be decoded");return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);}
 static QImage cachedImage(const QString &data,QSize expected,BeautyRenderCache &cache){
-    if(cache.images.contains(data))return cache.images.value(data);
-    auto image=decode(data,expected);if(cache.bytes+image.sizeInBytes()>64LL*1024*1024){cache.images.clear();cache.bytes=0;}cache.bytes+=image.sizeInBytes();cache.images.insert(data,image);return image;
+    const auto key=QCryptographicHash::hash(data.toUtf8(),QCryptographicHash::Sha256);
+    if(cache.images.contains(key))return cache.images.value(key);
+    auto image=decode(data,expected);if(cache.bytes+image.sizeInBytes()>64LL*1024*1024){cache.images.clear();cache.bytes=0;}cache.bytes+=image.sizeInBytes();cache.images.insert(key,image);return image;
 }
 static QImage sample(const QImage &image,QRectF rectangle,QSize size){
     checkRenderCancellation();QImage pixels(size,QImage::Format_ARGB32_Premultiplied);pixels.fill(Qt::transparent);
@@ -35,11 +38,15 @@ QImage beautyImage(const QImage &input,const QJsonObject &values,QPoint origin,i
         const QRect affected(QPoint(int(std::ceil(projected.left())),int(std::ceil(projected.top()))),QPoint(int(std::ceil(projected.right()))-1,int(std::ceil(projected.bottom()))-1));const auto bounds=affected.intersected(input.rect());if(bounds.isEmpty())continue;
         const auto blend=sample(cachedImage(face.value(s("blend")).toString(),{512,512},cache),projected,input.size()),repair=sample(cachedImage(face.value(s("repair")).toString(),original.size(),cache),projected,input.size());
         const auto settings=face.value(s("settings")).toObject();const auto amount=[&](const char *key){return settings.value(s(key)).toDouble()/100;};
+        const double blemish=amount("blemish"),even=amount("even"),smooth=amount("smooth"),brighten=amount("brighten"),redness=amount("redness");
+        const bool autoScope=face.value(s("scope"))==s("auto");
+        struct Area {double left,top,right,bottom;};std::vector<Area> areas;
+        for(const auto &region:face.value(s("regions")).toArray()){const auto area=region.toObject();const double left=area.value(s("x")).toDouble(),top=area.value(s("y")).toDouble();areas.push_back({left,top,left+area.value(s("width")).toDouble(),top+area.value(s("height")).toDouble()});}
         for(int y=bounds.top();y<=bounds.bottom();++y){checkRenderCancellation();auto *row=output.scanLine(y);for(int x=bounds.left();x<=bounds.right();++x){
             auto *out=row+x*4;const auto *b=blend.constScanLine(y)+x*4,*p=repair.constScanLine(y)+x*4;if(!out[3]||!b[3])continue;const double gx=(origin.x()+x+.5)*factor,gy=(origin.y()+y+.5)*factor;
-            bool local=face.value(s("scope"))==s("auto");for(const auto &region:face.value(s("regions")).toArray()){const auto area=region.toObject();const double left=area.value(s("x")).toDouble(),top=area.value(s("y")).toDouble();local|=gx>=left&&gy>=top&&gx<left+area.value(s("width")).toDouble()&&gy<top+area.value(s("height")).toDouble();}
-            const double mask=b[3]/255.,patch=local?p[3]/255.*amount("blemish"):0,mean=(b[0]+b[1]+b[2])/3.;double color[3];for(int c=0;c<3;++c)color[c]=out[c]+(p[c]-out[c])*patch;const double red=std::max(0.,color[0]-(color[1]+color[2])/2);
-            for(int c=0;c<3;++c){double v=color[c]/255;const double mg=(b[c]+(mean-b[c])*amount("even"))/255,retouched=(1-2*mg)*v*v+2*mg*v;v+=(retouched-v)*mask*amount("smooth");v+=(1-v)*mask*amount("brighten")*.25;if(c==0)v-=red/255*mask*amount("redness")*.5;out[c]=uchar(std::clamp(int(std::nearbyint(v*255)),0,255));}
+            bool local=autoScope;for(const auto &area:areas)local|=gx>=area.left&&gy>=area.top&&gx<area.right&&gy<area.bottom;
+            const double mask=b[3]/255.,patch=local?p[3]/255.*blemish:0,mean=(b[0]+b[1]+b[2])/3.;double color[3];for(int c=0;c<3;++c)color[c]=out[c]+(p[c]-out[c])*patch;const double red=std::max(0.,color[0]-(color[1]+color[2])/2);
+            for(int c=0;c<3;++c){double v=color[c]/255;const double mg=(b[c]+(mean-b[c])*even)/255,retouched=(1-2*mg)*v*v+2*mg*v;v+=(retouched-v)*mask*smooth;v+=(1-v)*mask*brighten*.25;if(c==0)v-=red/255*mask*redness*.5;out[c]=uchar(std::clamp(int(std::nearbyint(v*255)),0,255));}
         }}
     }return output;
 }

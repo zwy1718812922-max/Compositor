@@ -50,7 +50,7 @@ std::array<double,3> blendEffectColor(Color b,Color source,const QString &mode){
 }
 void compositeEffectSurface(QImage &backdrop,const QImage &source,const QString &mode){
     const QStringList qtModes{QStringLiteral("source-over"),QStringLiteral("multiply"),QStringLiteral("screen"),QStringLiteral("overlay"),QStringLiteral("hard-light"),QStringLiteral("soft-light"),QStringLiteral("darken"),QStringLiteral("lighten"),QStringLiteral("difference")};
-    if(qtModes.contains(mode)){QPainter painter(&backdrop);painter.setCompositionMode(blendMode(mode));painter.drawImage(0,0,source);return;}
+    if(mode.isEmpty()||qtModes.contains(mode)){QPainter painter(&backdrop);painter.setCompositionMode(blendMode(mode));painter.drawImage(0,0,source);return;}
     auto base=backdrop.convertToFormat(QImage::Format_RGBA8888);const auto top=source.convertToFormat(QImage::Format_RGBA8888);if(base.size()!=top.size())throw std::runtime_error("Effect blend surfaces differ");
     for(int y=0;renderingContinues(y,base.height());++y){auto *a=base.scanLine(y);const auto *b=top.constScanLine(y);for(int x=0;x<base.width();++x,a+=4,b+=4){const double ab=a[3]/255.,as=b[3]/255.,alpha=as+ab*(1-as);if(!as)continue;const Color cb{a[0]/255.,a[1]/255.,a[2]/255.},cs{b[0]/255.,b[1]/255.,b[2]/255.};const auto mixed=blendEffectColor(cb,cs,mode);for(int c=0;c<3;++c)a[c]=uchar(std::clamp(qRound(255*(as*(1-ab)*cs[c]+as*ab*mixed[c]+ab*(1-as)*cb[c])/alpha),0,255));a[3]=uchar(qRound(alpha*255));}}
     backdrop=base.convertToFormat(QImage::Format_ARGB32_Premultiplied);

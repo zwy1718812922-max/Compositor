@@ -12,6 +12,7 @@ public:
     ColorProfile(const ColorProfile &)=delete;
     ColorProfile &operator=(const ColorProfile &)=delete;
     QString name() const;
+    QByteArray digest() const;
     QByteArray toCmyk(QByteArrayView rgb) const;
     QByteArray toRgb(QByteArrayView cmyk) const;
     QImage proof(const QImage &image) const;

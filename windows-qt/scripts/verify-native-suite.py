@@ -18,6 +18,7 @@ args = parser.parse_args()
 expected_suites = {
     'alpha_blur_tests',
     'adjustment_panel_tests', 'advanced_psd_tests', 'ai_gui_tests', 'brush_tests',
+    'cloud_ai_tests',
     'core_tests', 'curve_properties_tests', 'diagnostics_gui_tests', 'diagnostics_tests',
     'gpu_gui_tests', 'gui_tests', 'home_performance_tests', 'lifecycle_gui_tests',
     'panel_workspace_tests', 'psd_open_tests', 'scheduler_reentrancy_tests',

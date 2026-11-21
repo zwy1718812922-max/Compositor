@@ -1,4 +1,5 @@
 #include "main-window.h"
+#include "domain/layer-commands.h"
 #include "interop/smart-object.h"
 #include "persistence/project-store.h"
 #include <QCryptographicHash>
@@ -25,8 +26,9 @@ bool MainWindow::saveSmartObject(){
     });}catch(...){child->cancelSave(token);throw;}return true;
 }
 void MainWindow::replaceSmartObjectFile(){
-    if(!canvas())return;canvas()->finishText(true);auto parent=canvas()->document();const auto *layer=parent->snapshot().find(parent->snapshot().activeId());if(!layer||!layer->properties.contains(s("smartObject")))throw std::runtime_error("Choose a smart object layer");if(layer->properties.value(s("locked")).toBool())throw std::runtime_error("Unlock this smart object before replacing its content");const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("替换智能对象内容"),{},QStringLiteral("图片或 PSD (*.psd *.psb *.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)"));if(path.isEmpty())return;
-    auto source=*layer;const auto pool=pool_;auto replacement=std::make_shared<Snapshot>(parent->snapshot());const auto revision=parent->revision();
+    if(!canvas())return;canvas()->finishText(true);auto parent=canvas()->document();const auto *layer=parent->snapshot().find(parent->snapshot().activeId());if(!layer||!layer->properties.contains(s("smartObject")))throw std::runtime_error("Choose a smart object layer");if(layerLocked(parent->snapshot(),*layer))throw std::runtime_error("Unlock this smart object before replacing its content");auto source=*layer;const auto revision=parent->revision();const auto path=QFileDialog::getOpenFileName(this,QStringLiteral("替换智能对象内容"),{},QStringLiteral("图片或 PSD (*.psd *.psb *.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp)"));if(path.isEmpty())return;
+    if(parent->revision()!=revision||parent->inTransaction()||closingDocuments_.contains(parent->id())){statusBar()->showMessage(QStringLiteral("文档已更改，替换未应用，请重试。"),12000);return;}
+    const auto pool=pool_;auto replacement=std::make_shared<Snapshot>(parent->snapshot());
     jobs_.submit(parent->id(),QStringLiteral("替换智能对象内容"),128LL*1024*1024,[path,source,pool,replacement](const Scheduler::Cancellation &cancel)mutable->QVariant{if(cancel->load())return false;QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>512LL*1024*1024)throw std::runtime_error("Cannot read replacement source");source.attachments[s("smartSource")]=file.readAll();auto content=openSmartObject(source,pool);replaceSmartObject(*replacement,source.id(),content,pool,[cancel]{return cancel->load();});return !cancel->load();},[this,parent,replacement,revision](const Scheduler::Result &result){if(result.cancelled)return;if(!result.error.isEmpty()){statusBar()->showMessage(result.error,15000);return;}if(parent->revision()!=revision||parent->inTransaction()||closingDocuments_.contains(parent->id())){statusBar()->showMessage(QStringLiteral("文档已更改，替换未应用，请重试。"),12000);return;}parent->edit(QStringLiteral("替换智能对象内容"),[&](Snapshot &state){state=*replacement;});refresh();});
 }
 }

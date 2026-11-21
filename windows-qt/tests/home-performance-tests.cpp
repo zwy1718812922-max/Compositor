@@ -19,6 +19,10 @@
 #include <QToolButton>
 #include <QMenuBar>
 #include <QWheelEvent>
+#include <QListWidget>
+#include <QSettings>
+#include <QCryptographicHash>
+#include <QScrollBar>
 using namespace compositor;
 static QString s(const char *v){return QString::fromLatin1(v);}
 class HomePerformanceTests:public QObject {
@@ -33,6 +37,18 @@ class HomePerformanceTests:public QObject {
         return {{s("name"),name},{s("previewCompletedDuringGesture"),completedDuringGesture},{s("workerMs"),workerMs},{s("pressMs"),press},{s("dragEventAndPaintMs"),samples},{s("changedFrames"),changedFrames},{s("ready"),ready},{s("backend"),v->renderBackend()}};
     }
 private slots:
+    void recentGridSettlesWithoutRepaintLoop(){
+        QTemporaryDir profile;QStringList paths;QDir().mkpath(profile.path()+s("/thumbnails"));
+        for(int i=0;i<3;++i){const auto path=profile.filePath(QStringLiteral("synthetic-%1.bmp").arg(i));QImage image(320,200,QImage::Format_RGB32);image.fill(QColor::fromHsv(i*100,150,200));QVERIFY(image.save(path));paths.append(path);const auto hash=QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(),QCryptographicHash::Sha256).toHex());QVERIFY(image.save(profile.path()+s("/thumbnails/")+hash+s(".png")));}
+        {QSettings settings(profile.filePath(s("native-settings.ini")),QSettings::IniFormat);settings.setValue(s("recentProjects"),paths);settings.sync();}
+        MainWindow window(nullptr,profile.path());window.resize(1442,920);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));auto *list=window.findChild<QListWidget *>(s("welcome-recents"));QVERIFY(list);QCOMPARE(list->count(),3);
+        class Events:public QObject {public:int paints=0,resizes=0,layouts=0;QSet<QSize> sizes;bool eventFilter(QObject *object,QEvent *event)override{if(event->type()==QEvent::Paint)++paints;if(event->type()==QEvent::Resize){++resizes;if(auto *widget=qobject_cast<QWidget *>(object))sizes.insert(widget->size());}if(event->type()==QEvent::LayoutRequest)++layouts;return false;}} events;
+        list->installEventFilter(&events);list->viewport()->installEventFilter(&events);QTest::qWait(350);events.paints=events.resizes=events.layouts=0;events.sizes.clear();QTest::qWait(900);
+        qInfo()<<"HOME_IDLE"<<events.paints<<events.resizes<<events.layouts<<events.sizes<<list->gridSize()<<list->viewport()->size()<<list->verticalScrollBar()->maximum();
+        qInfo()<<"HOME_RECTS"<<list->visualItemRect(list->item(0))<<list->visualItemRect(list->item(1))<<list->visualItemRect(list->item(2));QVERIFY2(list->visualItemRect(list->item(0)).top()==list->visualItemRect(list->item(2)).top(),"Third card wraps although the grid reserves three columns");
+        QVERIFY2(events.resizes<=2,"Recent grid keeps resizing while idle");QVERIFY2(events.paints<=4,"Recent grid keeps repainting while idle");
+        for(int width:{1220,1225,1230,1240,1250,1420,1429,1430,1442,1458,1540,1550}){window.resize(width,920);QTest::qWait(80);const int columns=std::clamp((list->viewport()->width()-1)/290,1,4);const auto first=list->visualItemRect(list->item(0));for(int i=0;i<list->count();++i)QCOMPARE(list->visualItemRect(list->item(i)).top(),first.top()+(i/columns)*list->gridSize().height());}QTest::qWait(350);events.paints=events.resizes=events.layouts=0;QTest::qWait(600);qInfo()<<"HOME_RESIZED_IDLE"<<events.paints<<events.resizes<<events.layouts;QVERIFY(events.resizes<=2);QVERIFY(events.paints<=4);
+    }
     void homeAndToolRules(){
         QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1600,900);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));QTest::qWait(80);QVERIFY(!window.canvas());auto *tabs=window.findChild<QTabWidget *>(s("document-tabs"));QCOMPARE(tabs->count(),0);auto *home=window.findChild<QWidget *>(s("empty-workspace"));QVERIFY(home&&home->isVisible());QVERIFY(!window.menuBar()->isVisible());
         bool opened=false;QTimer::singleShot(80,&window,[&]{if(auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget())){opened=dialog->objectName()==s("new-document-dialog");dialog->reject();}});QTest::keyClick(home,Qt::Key_N,Qt::ControlModifier);QVERIFY(opened);QCOMPARE(tabs->count(),0);

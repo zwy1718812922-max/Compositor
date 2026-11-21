@@ -36,6 +36,8 @@ FunctionEnd
 
 Section "Prism Photo Studio" SEC_MAIN
  SetShellVarContext current
+ StrCmp $INSTDIR "$LOCALAPPDATA\Programs\CompositorZH-Lite" stop_install
+ IfFileExists "$INSTDIR\WebView2Loader.dll" stop_install 0
  IfFileExists "$INSTDIR\PrismPhotoStudio.exe" 0 copy_files
  ClearErrors
  FileOpen $R2 "$INSTDIR\PrismPhotoStudio.exe" a
@@ -65,6 +67,19 @@ SectionEnd
 
 Section "Uninstall"
  SetShellVarContext current
+ IfFileExists "$INSTDIR\PrismPhotoStudio.exe" 0 remove_files
+ ClearErrors
+ FileOpen $R2 "$INSTDIR\PrismPhotoStudio.exe" a
+ IfErrors uninst_running
+ FileClose $R2
+ Goto remove_files
+ uninst_running:
+ IfSilent stop_uninst
+ MessageBox MB_ICONEXCLAMATION "请先关闭该目录中的 Prism Photo Studio，然后重新运行卸载程序。"
+ stop_uninst:
+ SetErrorLevel 2
+ Quit
+ remove_files:
  !include "${PAYLOAD_UNINSTALL}"
  Delete "$SMPROGRAMS\Prism Photo Studio\Prism Photo Studio.lnk"
  Delete "$SMPROGRAMS\Prism Photo Studio\卸载.lnk"

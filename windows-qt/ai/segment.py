@@ -35,7 +35,7 @@ def model_path(root, name):
     target = folder / (name + ".onnx")
     if valid(target, expected):
         return target
-    partial = target.with_suffix(".download")
+    partial = target.with_suffix(f".{os.getpid()}.download")
     emit(progress=5, stage="Downloading model")
     try:
         with urllib.request.urlopen(url, timeout=30) as response, partial.open("wb") as output:
@@ -91,7 +91,10 @@ def main(job):
         emit(progress=50, stage="NPU fallback to CPU")
         device = "CPU"
         compiled = core.compile_model(model, device)
-    raw = base64.b64decode(job["image"].split(",", 1)[1], validate=True)
+    encoded_image = job["image"].split(",", 1)[1]
+    if len(encoded_image) > 172 * 1024 * 1024:
+        raise ValueError("Image exceeds size limit")
+    raw = base64.b64decode(encoded_image, validate=True)
     if len(raw) > 128 * 1024 * 1024:
         raise ValueError("Image exceeds size limit")
     source = Image.open(io.BytesIO(raw)).convert("RGBA")

@@ -25,45 +25,64 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
     const QColor start(p.value(s("color")).toString(s("#ec8d32"))), end(p.value(s("color2")).toString(s("#ffffff")));
     const auto points = p.value(s("points")).toObject();
     std::array<std::array<double,256>,3> curveMap{};
-    if(kind==s("curves")&&!points.isEmpty()){const bool smooth=p.value(s("interpolation"))==s("smooth");ToneCurve master(points.value(s("rgb")).toArray(),smooth);const std::array<QString,3> names{s("red"),s("green"),s("blue")};for(int c=0;c<3;++c){ToneCurve channel(points.value(names[c]).toArray(),smooth);for(int i=0;i<256;++i){const double value=master(i),low=std::floor(value),high=std::min(255.,low+1),fraction=value-low;curveMap[c][i]=channel(low)*(1-fraction)+channel(high)*fraction;}}}
+    const bool hasCurvePoints = !points.isEmpty();
+    if(kind==s("curves")&&hasCurvePoints){const bool smooth=p.value(s("interpolation"))==s("smooth");ToneCurve master(points.value(s("rgb")).toArray(),smooth);const std::array<QString,3> names{s("red"),s("green"),s("blue")};for(int c=0;c<3;++c){ToneCurve channel(points.value(names[c]).toArray(),smooth);for(int i=0;i<256;++i){const double value=master(i),low=std::floor(value),high=std::min(255.,low+1),fraction=value-low;curveMap[c][i]=channel(low)*(1-fraction)+channel(high)*fraction;}}}
+    const double contrast=parameter(p,"contrast"),brightness=parameter(p,"brightness");
+    const double black=parameter(p,"black"),white=parameter(p,"white",255),gamma=std::max(1e-4,parameter(p,"gamma",1));
+    const double amount=parameter(p,"amount"),exposure=parameter(p,"exposure"),offset=parameter(p,"offset");
+    const double saturation=parameter(p,"saturation"),vibrance=parameter(p,"vibrance");
+    const double hueAngle=parameter(p,"hue")*std::numbers::pi/180,hueCo=std::cos(hueAngle),hueSi=std::sin(hueAngle),hueSat=1+saturation/100,hueLight=parameter(p,"lightness")/100;
+    const double redParam=parameter(p,"red"),greenParam=parameter(p,"green"),blueParam=parameter(p,"blue");
+    const double bwRed=parameter(p,"red",21.26),bwGreen=parameter(p,"green",71.52),bwBlue=parameter(p,"blue",7.22);
+    const double density=parameter(p,"density",25),mixRed=parameter(p,"red",100),mixGreen=parameter(p,"green",100),mixBlue=parameter(p,"blue",100);
+    const double posterizeLevels=std::max(1.,parameter(p,"levels",4)-1),thresholdLevel=parameter(p,"level",128);
+    const QString selectiveRange=p.value(s("range")).toString();
+    const double selCyan=parameter(p,"cyan"),selMagenta=parameter(p,"magenta"),selYellow=parameter(p,"yellow"),selBlack=parameter(p,"black");
+    int lutSize=0;std::vector<double> lutData;std::array<double,3> lutLow{},lutHigh{};bool hasLut=false;
+    if(kind==s("lookup")||kind==s("lut")){
+        const auto lut=p.value(s("lut")).toObject();
+        if(!lut.isEmpty()){
+            hasLut=true;lutSize=lut.value(s("size")).toInt();const auto data=lut.value(s("data")).toArray(),low=lut.value(s("min")).toArray(),high=lut.value(s("max")).toArray();
+            if(lutSize<2||lutSize>65||data.size()!=lutSize*lutSize*lutSize*3||low.size()!=3||high.size()!=3)throw std::runtime_error("Invalid LUT");
+            lutData.resize(size_t(data.size()));for(qsizetype i=0;i<data.size();++i)lutData[size_t(i)]=data[i].toDouble();
+            for(int c=0;c<3;++c){lutLow[c]=low[c].toDouble();lutHigh[c]=high[c].toDouble();}
+        }
+    }
+    const double lutAmount=parameter(p,"amount",hasLut?100:50)/100;
 
     for (int y=0;renderingContinues(y,image.height());++y) {for (int x=0;x<image.width();++x) {
         auto *pixel = image.scanLine(y)+x*4; const double r=pixel[0],g=pixel[1],b=pixel[2],l=r*.2126+g*.7152+b*.0722; std::array<double,3> rgb{r,g,b};
         auto map = [&](auto function) { for (auto &value : rgb) value = function(value); };
-        if (kind == s("brightness")) map([&](double v) { return (v-127.5)*(100+parameter(p,"contrast"))/100+127.5+parameter(p,"brightness"); });
-        else if (kind == s("levels")) map([&](double v) { return std::pow(std::clamp((v-parameter(p,"black"))/std::max(1.,parameter(p,"white",255)-parameter(p,"black")),0.,1.),1/parameter(p,"gamma",1))*255; });
+        if (kind == s("brightness")) map([&](double v) { return (v-127.5)*(100+contrast)/100+127.5+brightness; });
+        else if (kind == s("levels")) map([&](double v) { return std::pow(std::clamp((v-black)/std::max(1.,white-black),0.,1.),1/gamma)*255; });
         else if (kind == s("curves")) {
-            if (!points.isEmpty()) {
+            if (hasCurvePoints) {
                 for(int c=0;c<3;++c)rgb[c]=curveMap[c][int(rgb[c])];
-            } else map([&](double v) { const double value = v/255; return 255*(value+parameter(p,"amount")/100*(3*value*value-2*value*value*value-value)); });
+            } else map([&](double v) { const double value = v/255; return 255*(value+amount/100*(3*value*value-2*value*value*value-value)); });
         }
-        else if (kind == s("exposure")) map([&](double v) { return std::pow(std::max(0.,v/255*std::pow(2.,parameter(p,"exposure"))+parameter(p,"offset")),1/parameter(p,"gamma",1))*255; });
-        else if (kind == s("vibrance")) { const double chroma = (*std::max_element(rgb.begin(),rgb.end())-*std::min_element(rgb.begin(),rgb.end()))/255, amount = 1+parameter(p,"saturation")/100+parameter(p,"vibrance")/100*(1-chroma); map([&](double v) { return l+(v-l)*amount; }); }
+        else if (kind == s("exposure")) map([&](double v) { return std::pow(std::max(0.,v/255*std::pow(2.,exposure)+offset),1/gamma)*255; });
+        else if (kind == s("vibrance")) { const double chroma = (*std::max_element(rgb.begin(),rgb.end())-*std::min_element(rgb.begin(),rgb.end()))/255, vibAmount = 1+saturation/100+vibrance/100*(1-chroma); map([&](double v) { return l+(v-l)*vibAmount; }); }
         else if (kind == s("hue")) {
-            const double angle=parameter(p,"hue")*std::numbers::pi/180, co=std::cos(angle),si=std::sin(angle), saturation=1+parameter(p,"saturation")/100, lightness=parameter(p,"lightness")/100;
-            rgb={(.213+.787*co-.213*si)*r+(.715-.715*co-.715*si)*g+(.072-.072*co+.928*si)*b,(.213-.213*co+.143*si)*r+(.715+.285*co+.140*si)*g+(.072-.072*co-.283*si)*b,(.213-.213*co-.787*si)*r+(.715-.715*co+.715*si)*g+(.072+.928*co+.072*si)*b};
-            map([&](double v) { return (l+(v-l)*saturation)*(1-std::abs(lightness))+(lightness>0?255*lightness:0); });
+            rgb={(.213+.787*hueCo-.213*hueSi)*r+(.715-.715*hueCo-.715*hueSi)*g+(.072-.072*hueCo+.928*hueSi)*b,(.213-.213*hueCo+.143*hueSi)*r+(.715+.285*hueCo+.140*hueSi)*g+(.072-.072*hueCo-.283*hueSi)*b,(.213-.213*hueCo-.787*hueSi)*r+(.715-.715*hueCo+.715*hueSi)*g+(.072+.928*hueCo+.072*hueSi)*b};
+            map([&](double v) { return (l+(v-l)*hueSat)*(1-std::abs(hueLight))+(hueLight>0?255*hueLight:0); });
         }
-        else if (kind == s("balance")) rgb={r+parameter(p,"red"),g+parameter(p,"green"),b+parameter(p,"blue")};
-        else if (kind == s("bw")) rgb.fill((r*parameter(p,"red",21.26)+g*parameter(p,"green",71.52)+b*parameter(p,"blue",7.22))/100);
-        else if (kind == s("photo")) { const std::array<double,3> colors{double(start.red()),double(start.green()),double(start.blue())}; for(int c=0;c<3;++c) rgb[c]=rgb[c]*(1-parameter(p,"density",25)/100)+colors[c]*parameter(p,"density",25)/100; }
-        else if (kind == s("mixer")) rgb={r*parameter(p,"red",100)/100,g*parameter(p,"green",100)/100,b*parameter(p,"blue",100)/100};
+        else if (kind == s("balance")) rgb={r+redParam,g+greenParam,b+blueParam};
+        else if (kind == s("bw")) rgb.fill((r*bwRed+g*bwGreen+b*bwBlue)/100);
+        else if (kind == s("photo")) { const std::array<double,3> colors{double(start.red()),double(start.green()),double(start.blue())}; for(int c=0;c<3;++c) rgb[c]=rgb[c]*(1-density/100)+colors[c]*density/100; }
+        else if (kind == s("mixer")) rgb={r*mixRed/100,g*mixGreen/100,b*mixBlue/100};
         else if (kind == s("lookup") || kind == s("lut")) {
-            const auto lut = p.value(s("lut")).toObject();
-            if (!lut.isEmpty()) {
-                const int n=lut.value(s("size")).toInt(); const auto data=lut.value(s("data")).toArray(), low=lut.value(s("min")).toArray(),high=lut.value(s("max")).toArray();
-                if(n<2 || n>65 || data.size()!=n*n*n*3 || low.size()!=3 || high.size()!=3) throw std::runtime_error("Invalid LUT");
+            if (hasLut) {
                 std::array<double,3> position{},fraction{},out{}; std::array<int,3> base{};
-                for(int c=0;c<3;++c){ position[c]=std::clamp((rgb[c]/255-low[c].toDouble())/(high[c].toDouble()-low[c].toDouble())*(n-1),0.,double(n-1));base[c]=int(position[c]);fraction[c]=position[c]-base[c]; }
-                for(int z=0;z<2;++z)for(int yy=0;yy<2;++yy)for(int xx=0;xx<2;++xx){const double weight=(xx?fraction[0]:1-fraction[0])*(yy?fraction[1]:1-fraction[1])*(z?fraction[2]:1-fraction[2]);const int at=((std::min(n-1,base[2]+z)*n+std::min(n-1,base[1]+yy))*n+std::min(n-1,base[0]+xx))*3;for(int c=0;c<3;++c)out[c]+=data[at+c].toDouble()*255*weight;}
-                const double amount=parameter(p,"amount",100)/100;for(int c=0;c<3;++c)rgb[c]=rgb[c]*(1-amount)+std::clamp(out[c],0.,255.)*amount;
-            } else if(kind==s("lookup")) {const double amount=parameter(p,"amount",50)/100;rgb={r+(255-r)*.10*amount,g+(127-g)*.06*amount,b*(1-.15*amount)};}
+                for(int c=0;c<3;++c){ const double span=lutHigh[c]-lutLow[c]; position[c]=std::abs(span)>1e-12?std::clamp((rgb[c]/255-lutLow[c])/span*(lutSize-1),0.,double(lutSize-1)):0.;base[c]=int(position[c]);fraction[c]=position[c]-base[c]; }
+                for(int z=0;z<2;++z)for(int yy=0;yy<2;++yy)for(int xx=0;xx<2;++xx){const double weight=(xx?fraction[0]:1-fraction[0])*(yy?fraction[1]:1-fraction[1])*(z?fraction[2]:1-fraction[2]);const int at=((std::min(lutSize-1,base[2]+z)*lutSize+std::min(lutSize-1,base[1]+yy))*lutSize+std::min(lutSize-1,base[0]+xx))*3;for(int c=0;c<3;++c)out[c]+=lutData[size_t(at+c)]*255*weight;}
+                for(int c=0;c<3;++c)rgb[c]=rgb[c]*(1-lutAmount)+std::clamp(out[c],0.,255.)*lutAmount;
+            } else if(kind==s("lookup")) {rgb={r+(255-r)*.10*lutAmount,g+(127-g)*.06*lutAmount,b*(1-.15*lutAmount)};}
         }
         else if (kind == s("invert")) map([](double v) { return 255-v; });
-        else if (kind == s("posterize")) map([&](double v) { const double levels=parameter(p,"levels",4)-1;return std::round(v/255*levels)*255/levels; });
-        else if (kind == s("threshold")) rgb.fill(l>=parameter(p,"level",128)?255:0);
+        else if (kind == s("posterize")) map([&](double v) { return std::round(v/255*posterizeLevels)*255/posterizeLevels; });
+        else if (kind == s("threshold")) rgb.fill(l>=thresholdLevel?255:0);
         else if (kind == s("gradientMap")) {const std::array<double,3> a{double(start.red()),double(start.green()),double(start.blue())},bcol{double(end.red()),double(end.green()),double(end.blue())};for(int c=0;c<3;++c)rgb[c]=a[c]+(bcol[c]-a[c])*l/255;}
-        else if (kind == s("selective")) {const auto range=p.value(s("range")).toString();const double weight=range==s("reds")?std::max(0.,(r-std::max(g,b))/255):range==s("blacks")?1-l/255:range==s("whites")?l/255:1-(*std::max_element(rgb.begin(),rgb.end())-*std::min_element(rgb.begin(),rgb.end()))/255;rgb={r-(parameter(p,"cyan")+parameter(p,"black"))*2.55*weight,g-(parameter(p,"magenta")+parameter(p,"black"))*2.55*weight,b-(parameter(p,"yellow")+parameter(p,"black"))*2.55*weight};}
+        else if (kind == s("selective")) {const double weight=selectiveRange==s("reds")?std::max(0.,(r-std::max(g,b))/255):selectiveRange==s("blacks")?1-l/255:selectiveRange==s("whites")?l/255:1-(*std::max_element(rgb.begin(),rgb.end())-*std::min_element(rgb.begin(),rgb.end()))/255;rgb={r-(selCyan+selBlack)*2.55*weight,g-(selMagenta+selBlack)*2.55*weight,b-(selYellow+selBlack)*2.55*weight};}
         else throw std::runtime_error("Unknown adjustment");
         for(int c=0;c<3;++c)pixel[c]=uchar(byte(rgb[c]));
     }} return image;
@@ -71,7 +90,8 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
 int filterHalo(const QJsonObject &filter) {
     const auto kind=filter.value(s("kind")).toString(); const auto p=filter.value(s("values")).toObject(); const double r=parameter(p,"radius");
     if(kind==s("gaussian") || kind==s("usm") || kind==s("highpass"))return r?3*std::max(1,int(std::round(std::sqrt(4*r*r+1)/2-.5))):0;
-    if(kind==s("box") || kind==s("surface") || kind==s("motion") || kind==s("median"))return int(std::ceil(r));
+    if(kind==s("median"))return std::isfinite(r)?int(std::ceil(std::clamp(r,0.,100.))):0;
+    if(kind==s("box") || kind==s("surface") || kind==s("motion"))return int(std::ceil(r));
     return 0;
 }
 qint64 filterWorkspaceReservation(const QJsonArray &filters,int tileSize){
@@ -89,7 +109,7 @@ static std::vector<float> boxPass(const std::vector<float> &src,int w,int h,int 
     for(int line=0;renderingContinues(line,lines);++line){const int start=horizontal?line*w*4:line*4;std::array<double,4> sum{};
         if(!threshold){for(int k=-radius;k<=radius;++k){const int at=start+std::clamp(k,0,length-1)*step;for(int c=0;c<4;++c)sum[c]+=src[at+c];}
             for(int x=0;x<length;++x){const int at=start+x*step;for(int c=0;c<4;++c)out[at+c]=float(sum[c]/(2*radius+1));const int remove=start+std::max(0,x-radius)*step,add=start+std::min(length-1,x+radius+1)*step;for(int c=0;c<4;++c)sum[c]+=double(src[add+c])-src[remove+c];}
-        } else for(int x=0;x<length;++x){const int at=start+x*step;std::array<double,4> weighted{};double total=0;for(int k=-radius;k<=radius;++k){const int next=start+std::clamp(x+k,0,length-1)*step;double distance=0;for(int c=0;c<3;++c)distance=std::max(distance,double(std::abs(double(src[at+c])-src[next+c])));if(distance>threshold)continue;const double weight=std::exp(-k*k/(2*std::max(1.,radius*radius/4.)));total+=weight;for(int c=0;c<4;++c)weighted[c]+=src[next+c]*weight;}for(int c=0;c<4;++c)out[at+c]=float(weighted[c]/total);}
+        } else for(int x=0;x<length;++x){const int at=start+x*step;std::array<double,4> weighted{};double total=0;for(int k=-radius;k<=radius;++k){const int next=start+std::clamp(x+k,0,length-1)*step;double distance=0;for(int c=0;c<3;++c)distance=std::max(distance,double(std::abs(double(src[at+c])-src[next+c])));if(distance>threshold)continue;const double weight=std::exp(-k*k/(2*std::max(1.,radius*radius/4.)));total+=weight;for(int c=0;c<4;++c)weighted[c]+=src[next+c]*weight;}for(int c=0;c<4;++c)out[at+c]=float(total>0?weighted[c]/total:src[at+c]);}
     }return out;
 }
 QImage filterImage(const QImage &input,const QJsonObject &filter,QPoint origin,int factor,BeautyRenderCache *beauty) {
@@ -103,7 +123,8 @@ QImage filterImage(const QImage &input,const QJsonObject &filter,QPoint origin,i
         const auto smooth=filterImage(data,{{s("kind"),s("gaussian")},{s("values"),QJsonObject{{s("radius"),parameter(p,"radius")}}}});result=data.copy();
         for(int y=0;renderingContinues(y,data.height());++y)for(int x=0;x<data.width();++x){const auto *before=data.constScanLine(y)+x*4,*blurred=smooth.constScanLine(y)+x*4;auto *out=result.scanLine(y)+x*4;for(int c=0;c<3;++c){const double difference=int(before[c])-int(blurred[c]);out[c]=uchar(byte(kind==s("highpass")?128+difference:std::abs(difference)>=parameter(p,"threshold",3)?before[c]+difference*parameter(p,"amount",100)/100:before[c]));}}
     } else if(kind==s("median")) {
-        result=data.copy();const int r=int(parameter(p,"radius",1));std::vector<int> values;values.reserve((2*r+1)*(2*r+1));
+        const double raw=parameter(p,"radius",1);const int r=std::isfinite(raw)?int(std::clamp(raw,0.,100.)):1;if(r<=0)return data;
+        result=data.copy();std::vector<int> values;values.reserve(size_t(2*r+1)*(2*r+1));
         for(int y=0;renderingContinues(y,data.height());++y)for(int x=0;x<data.width();++x)if(data.constScanLine(y)[x*4+3])for(int c=0;c<3;++c){values.clear();for(int yy=std::max(0,y-r);yy<=std::min(data.height()-1,y+r);++yy)for(int xx=std::max(0,x-r);xx<=std::min(data.width()-1,x+r);++xx)if(data.constScanLine(yy)[xx*4+3])values.push_back(data.constScanLine(yy)[xx*4+c]);if(!values.empty()){std::nth_element(values.begin(),values.begin()+values.size()/2,values.end());result.scanLine(y)[x*4+c]=uchar(values[values.size()/2]);}}
     } else {
         const int w=data.width(),h=data.height();const double r=std::clamp(parameter(p,"radius"),0.,kind==s("surface")?20.:250.);

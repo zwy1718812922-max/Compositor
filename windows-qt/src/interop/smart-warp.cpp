@@ -32,7 +32,7 @@ struct Surface {
         const double a=(u-xs[col])/(xs[col+1]-xs[col]),b=(v-ys[row])/(ys[row+1]-ys[row]);
         const auto basis=[](int order,double t){std::array<double,4> w{};w[0]=1;for(int n=1;n<order;++n){w[n]=t*w[n-1];for(int k=n-1;k>0;--k)w[k]=w[k]*(1-t)+w[k-1]*t;w[0]*=1-t;}return w;};
         const auto bx=basis(uOrder,a),by=basis(vOrder,b);QPointF point;
-        for(int y=0;y<vOrder;++y)for(int x=0;x<uOrder;++x)point+=controls[size_t(row*(vOrder-1)+y)*columns+col*(uOrder-1)+x]*bx[x]*by[y];return placement.map(point);
+        for(int y=0;y<vOrder;++y)for(int x=0;x<uOrder;++x){const auto index=size_t(row*(vOrder-1)+y)*size_t(columns)+size_t(col*(uOrder-1)+x);require(index<controls.size(),"Invalid warp control index");point+=controls[index]*bx[x]*by[y];}return placement.map(point);
     }
 };
 Surface surface(const QJsonObject &object){
@@ -46,7 +46,7 @@ Surface surface(const QJsonObject &object){
     require(xx.size()==yy.size()&&xx.size()<=65536,"Invalid warp mesh dimensions");out.uOrder=int(numeric(warp.value(s("uOrder")),4));out.vOrder=int(numeric(warp.value(s("vOrder")),4));require(out.uOrder>=2&&out.uOrder<=4&&out.vOrder>=2&&out.vOrder<=4,"Unsupported warp surface order");
     out.xs=cuts(values(envelope,"quiltSliceX","quiltSliceX"),left,width);out.ys=cuts(values(envelope,"quiltSliceY","quiltSliceY"),top,height);
     out.columns=int(out.xs.size()-1)*(out.uOrder-1)+1;out.rows=int(out.ys.size()-1)*(out.vOrder-1)+1;
-    require(out.columns*out.rows==xx.size(),"Quilt slices and control lattice do not match");
+    require(out.columns>0&&out.rows>0&&out.columns<=65536&&out.rows<=65536&&qint64(out.columns)*out.rows==xx.size(),"Quilt slices and control lattice do not match");
     // Mesh points already include the warp's perspective controls. The non-affine
     // placement is applied afterwards; applying perspective twice distorts it.
     for(int i=0;i<xx.size();++i){require(xx[i].isDouble()&&yy[i].isDouble()&&std::abs(xx[i].toDouble())<1e7&&std::abs(yy[i].toDouble())<1e7,"Invalid warp control point");out.controls.emplace_back(xx[i].toDouble(),yy[i].toDouble());}return out;
@@ -56,13 +56,14 @@ struct Triangle {std::array<Vertex,3> v;QRect bounds;};
 double cross(QPointF a,QPointF b){return a.x()*b.y()-a.y()*b.x();}
 }
 TiledImage renderSmartWarp(const TiledImage &source,const QJsonObject &object,QSize cacheSize,std::shared_ptr<PagePool> pool){
-    using namespace psd;require(!source.isNull()&&cacheSize.isValid(),"Empty smart object warp");const auto map=surface(object);std::vector<Triangle> triangles;
-    const auto vertex=[&](double u,double v){return Vertex{map.at(u,v),{u*source.width(),v*source.height()}};};
-    const auto emitTriangle=[&](Vertex a,Vertex b,Vertex c){const double area=cross(b.p-a.p,c.p-a.p);if(std::abs(area)<1e-9)return;QPolygonF polygon;polygon<<a.p<<b.p<<c.p;const auto box=polygon.boundingRect().toAlignedRect().intersected(QRect({},cacheSize));require(triangles.size()<2000000,"Warp mesh exceeds geometry budget");if(!box.isEmpty())triangles.push_back({{a,b,c},box});};
+    using namespace psd;require(!source.isNull()&&!cacheSize.isEmpty(),"Empty smart object warp");const auto map=surface(object);std::vector<Triangle> triangles;
+    const auto point=[&](double u,double v){const auto p=map.at(u,v);require(std::isfinite(p.x())&&std::isfinite(p.y()),"Projective smart object warp is singular");return p;};
+    const auto vertex=[&](double u,double v){return Vertex{point(u,v),{u*source.width(),v*source.height()}};};
+    const auto emitTriangle=[&](Vertex a,Vertex b,Vertex c){const double area=cross(b.p-a.p,c.p-a.p);if(!std::isfinite(area)||std::abs(area)<1e-9)return;QPolygonF polygon;polygon<<a.p<<b.p<<c.p;const auto clipped=polygon.boundingRect().intersected(QRectF({},cacheSize));const auto box=clipped.isEmpty()?QRect():clipped.toAlignedRect().intersected(QRect({},cacheSize));require(triangles.size()<2000000,"Warp mesh exceeds geometry budget");if(!box.isEmpty())triangles.push_back({{a,b,c},box});};
     size_t subdivisions=0;const auto split=[&](auto &&self,double u0,double v0,double u1,double v1,int depth)->void{
         checkRenderCancellation();require(++subdivisions<=4000000,"Warp subdivision budget exceeded");const auto a=vertex(u0,v0),b=vertex(u1,v0),c=vertex(u1,v1),d=vertex(u0,v1);const double um=(u0+u1)/2,vm=(v0+v1)/2;
-        double error=QLineF(map.at(um,vm),(a.p+b.p+c.p+d.p)/4).length();
-        error=std::max({error,QLineF(map.at(um,v0),(a.p+b.p)/2).length(),QLineF(map.at(um,v1),(c.p+d.p)/2).length(),QLineF(map.at(u0,vm),(a.p+d.p)/2).length(),QLineF(map.at(u1,vm),(b.p+c.p)/2).length()});
+        double error=QLineF(point(um,vm),(a.p+b.p+c.p+d.p)/4).length();
+        error=std::max({error,QLineF(point(um,v0),(a.p+b.p)/2).length(),QLineF(point(um,v1),(c.p+d.p)/2).length(),QLineF(point(u0,vm),(a.p+d.p)/2).length(),QLineF(point(u1,vm),(b.p+c.p)/2).length()});
         if(depth<9&&(error>.15||std::max(QLineF(a.p,c.p).length(),QLineF(b.p,d.p).length())>64)){self(self,u0,v0,um,vm,depth+1);self(self,um,v0,u1,vm,depth+1);self(self,u0,vm,um,v1,depth+1);self(self,um,vm,u1,v1,depth+1);return;}
         emitTriangle(a,b,c);emitTriangle(a,c,d);
     };

@@ -22,6 +22,7 @@ namespace compositor {
 class PanelWorkspace;
 class BrushLibrary;
 class AdjustmentPanel;
+class CloudAiPanel;
 class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr,const QString &profile = {});
@@ -56,6 +57,7 @@ private:
     PanelWorkspace *panelWorkspace_=nullptr;
     BrushLibrary *brushLibrary_=nullptr;
     AdjustmentPanel *adjustmentPanel_=nullptr;
+    CloudAiPanel *cloudAiPanel_=nullptr;
     QList<QWidget *> panelContentRoots()const;
     void setupPanelDocking();
     void showPanel(const QString &name);
@@ -102,11 +104,11 @@ private:
     bool shapeFresh_=false,shapeProportion_=false;
     QColor workspaceBackground_=QColor(QStringLiteral("#262626"));
     int checkerSize_=16,historySteps_=25,recentLimit_=20;
-    void preferencesDialog();
+    void preferencesDialog(bool aiServices=false);
     void showHelp();
     void saveSettings();
     QMenu *recentMenu_=nullptr;
-    void rememberRecent(const QString &path);
+    void rememberRecent(const QString &path,std::optional<Snapshot> explicitState={});
     void refreshRecents();
     QLabel *documentStatus_=nullptr;
     std::unique_ptr<QTemporaryDir> ephemeralProfile_;

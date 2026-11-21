@@ -1,4 +1,5 @@
 """Build an isolated native candidate; never run its installer or commit Git."""
+import argparse
 import datetime
 import hashlib
 import json
@@ -9,6 +10,10 @@ import shutil
 import subprocess
 import zipfile
 from native_runtime import stage_runtime
+
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--include-private-source',action='store_true',help='Include committed application source archive for internal archival')
+args=parser.parse_args()
 
 root=Path(__file__).resolve().parents[1]
 workspace=root.parent
@@ -46,10 +51,12 @@ crt_records=stage_runtime(exe,payload,root,run)
 
 copy_tree(root/'licenses',payload/'licenses')
 shutil.copy2(root/'licenses/Compositor-MIT.txt',payload/'LICENSE.txt')
-(payload/'licenses/MSVC/runtime-files.json').write_text(json.dumps(crt_records,indent=2),encoding='utf-8')
-copy_tree(root/'ai',payload/'ai')
-copy_tree(root/'docs',payload/'docs')
+(payload/'licenses/MSVC/runtime-files.json').write_text(json.dumps([{k:v for k,v in item.items() if k!='source'} for item in crt_records],indent=2),encoding='utf-8')
+shutil.copytree(root/'ai',payload/'ai',ignore=shutil.ignore_patterns('__pycache__','*.pyc','.cache','migration-source.json'))
+(payload/'docs').mkdir()
+(payload/'docs/使用说明.txt').write_text('Prism Photo Studio '+version+'\n关闭程序后可覆盖安装已有原生版。用户工程与配置保存在程序目录之外。\n空格拖动平移画布，Alt+滚轮缩放。可选MCP自动化需Node.js。\n',encoding='utf-8')
 shutil.copytree(root/'automation',payload/'automation',ignore=shutil.ignore_patterns('node_modules','__pycache__'))
+(payload/'docs/compositor-mcp-ai-guide.md').write_text((root/'docs/compositor-mcp-ai-guide.md').read_text(encoding='utf-8').replace('产品0.12.0','产品'+version).replace('v16读写','v19读写'),encoding='utf-8')
 # Copy the existing frozen companion dependencies, never link the package to a
 # development directory or install the old application's dependency tree.
 dependencies=Path(os.environ.get('COMPOSITOR_MCP_DEPENDENCIES',str(workspace.parent/'Compositor/windows/mcp/node_modules')))
@@ -69,22 +76,16 @@ copy_tree(root/'.tools/sbom',sources/'qt-sdk-sbom')
 copy_tree(root/'.tools/mkspecs',sources/'qt-sdk-mkspecs')
 for name in ('qt-corresponding-source-lock.json','qt-sdk-lock.json','skia-native-lock.json'):
     shutil.copy2(root/'third_party'/name,sources/name)
-names=command('git-native-sources',['git','-C',workspace,'ls-files','--cached','--others','--exclude-standard','-z','--','windows-qt']).decode('utf-8').split('\0')
-names=sorted(set(filter(None,names))|{'LICENSE','NATIVE_CPP_QT_MIGRATION.md','DEVELOPMENT_CONTEXT.md','docs/native-qt-rollback.md'})
-with zipfile.ZipFile(sources/'Compositor-native-source.zip','x',zipfile.ZIP_DEFLATED) as archive:
-    for name in names:
-        file=(workspace/name).resolve()
-        if not file.is_relative_to(workspace):raise RuntimeError('Source is outside the worktree')
-        archive.write(file,name)
+copy_tree(root/'third_party/qtads',sources/'qtads')
+if args.include_private_source:
+    command('git-native-sources',['git','-C',workspace,'archive','--format=zip','--output',sources/'Compositor-native-source.zip','HEAD','--','windows-qt','LICENSE'])
 
 (payload/'运行界面预览.cmd').write_text('@echo off\nchcp 65001 >nul\nstart "" "%~dp0PrismPhotoStudio.exe" --profile "%~dp0PreviewProfile"\n',encoding='utf-8')
-evidence_pointer=root/'validation/latest-dialog-ui.txt'
-if evidence_pointer.is_file():
-    evidence=Path(evidence_pointer.read_text(encoding='utf-8').strip())
-    if (evidence/'UI示例.ccompx').is_file():
-        (payload/'examples').mkdir()
-        shutil.copy2(evidence/'UI示例.ccompx',payload/'examples/UI示例.ccompx')
-(payload/'PACKAGE-STATUS.txt').write_text('Prism Photo Studio '+version+' native UI update\nSee docs/UI-RESTORATION-RESULT.md for scope, actual GUI evidence and remaining platform limits.\nArtifact verification is recorded beside the ZIP and Setup after packaging.\nThe packager does not install, change file associations, migrate profiles, commit or push.\n',encoding='utf-8')
+(payload/'PACKAGE-STATUS.txt').write_text('Prism Photo Studio '+version+' Windows x64 installer\nApplication source archive and internal development documents are excluded by default.\nThird-party licenses and corresponding library sources are included.\n',encoding='utf-8')
+notice=payload/'licenses/THIRD_PARTY_NOTICES.md'
+if notice.is_file():
+    text=notice.read_text(encoding='utf-8').replace('E:/Compositor-qt/windows-qt/third_party/qtads','source/qtads').replace('(kept once, not copied into every preview)','(included in this installer)')
+    notice.write_text(text,encoding='utf-8')
 receipt={'product':'CompositorNative','version':version,'state':'candidate_unverified','executableSHA256':digest(payload/exe.name),'files':record_files(payload)}
 (payload/'payload-manifest.json').write_text(json.dumps(receipt,indent=2),encoding='utf-8')
 files=record_files(payload)
@@ -108,6 +109,8 @@ install_file,uninstall_file=run/'install-payload.nsh',run/'uninstall-payload.nsh
 install_file.write_text('\n'.join(install)+'\n',encoding='utf-8-sig')
 uninstall_file.write_text('\n'.join(uninstall)+'\n',encoding='utf-8-sig')
 compiler_candidates=sorted((Path(os.environ['LOCALAPPDATA'])/'electron-builder/Cache').glob('nsis-*/**/Bin/makensis.exe'))
+for extra in (root/'validation/github-release-0.18.22/nsis/Bin/makensis.exe',Path(shutil.which('makensis') or '')):
+    if extra.name and extra.is_file():compiler_candidates.append(extra)
 if not compiler_candidates:raise RuntimeError('Existing NSIS compiler missing; no system installation attempted')
 setup=run/('PrismPhotoStudio-'+version+'-x64-Native-Setup.exe')
 command('nsis',[compiler_candidates[-1],'/INPUTCHARSET','UTF8','/DVERSION='+version,'/DSETUP_PATH='+str(setup),'/DPAYLOAD_DIR='+str(payload),'/DPAYLOAD_INSTALL='+str(install_file),'/DPAYLOAD_UNINSTALL='+str(uninstall_file),root/'scripts/installer.nsi'])

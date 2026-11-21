@@ -36,14 +36,16 @@ bool hasLayerEffects(const Snapshot &snapshot){return std::any_of(snapshot.layer
 static int maskHalo(const Snapshot &snapshot){
     int halo=2;for(const auto &layer:snapshot.layers)if(layerIsRendered(snapshot,layer))halo=std::max(halo,int(std::ceil(layer.properties.value(s("mask")).toObject().value(s("feather")).toDouble()*3))+2);return halo;
 }
-static QRect surfaceBounds(const Snapshot &snapshot,const Layer &layer){
+static QRect surfaceBounds(const Snapshot &snapshot,const Layer &layer,QSet<QString> seen={}){
+    if(seen.contains(layer.id()))throw std::runtime_error("Cyclic layer hierarchy");
+    seen.insert(layer.id());
     const auto properties=layer.properties;
     const auto mask=properties.value(s("mask")).toObject();
     const double maskPad=!layer.mask.isNull()&&mask.value(s("enabled")).toBool(true)?mask.value(s("feather")).toDouble()*3:0;
     if(layer.type()==s("group")){
         QRectF bounds;bool first=true;
         if(properties.contains(s("artboard")))bounds=QRectF({properties.value(s("x")).toDouble(),properties.value(s("y")).toDouble()},layerSize(layer));
-        else for(const auto &child:snapshot.layers)if(child.properties.value(s("parentId")).toString()==layer.id()&&child.type()!=s("adjustment")&&child.properties.value(s("visible")).toBool(true)&&child.properties.value(s("opacity")).toDouble(1)>0){const auto rectangle=surfaceBounds(snapshot,child);bounds=first?QRectF(rectangle):bounds.united(rectangle);first=false;}
+        else for(const auto &child:snapshot.layers)if(child.properties.value(s("parentId")).toString()==layer.id()&&child.type()!=s("adjustment")&&child.properties.value(s("visible")).toBool(true)&&child.properties.value(s("opacity")).toDouble(1)>0){const auto rectangle=surfaceBounds(snapshot,child,seen);bounds=first?QRectF(rectangle):bounds.united(rectangle);first=false;}
         const double pad=effectPadding(properties)+maskPad;return bounds.adjusted(-pad,-pad,pad,pad).toAlignedRect();
     }
     QRectF local(QPointF(),layerSize(layer));double stroke=0;
@@ -56,6 +58,7 @@ static QRect surfaceBounds(const Snapshot &snapshot,const Layer &layer){
 }
 QByteArray presentationIdentity(const Snapshot &snapshot){
     auto properties=snapshot.properties;properties.remove(s("activeId"));QCryptographicHash hash(QCryptographicHash::Sha256);hash.addData(QJsonDocument(properties).toJson(QJsonDocument::Compact));
+    hash.addData(snapshot.colorProfile?QByteArray("icc:")+snapshot.colorProfile->digest():QByteArray("icc:none"));
     for(const auto &layer:snapshot.layers){auto p=layer.properties;for(const auto &key:{s("name"),s("locked"),s("collapsed")})p.remove(key);hash.addData(QJsonDocument(p).toJson(QJsonDocument::Compact));hash.addData(layer.pixels.contentIdentity());hash.addData(layer.mask.contentIdentity());for(auto it=layer.attachments.cbegin();it!=layer.attachments.cend();++it)if(it.key().startsWith(s("pattern/"))){hash.addData(it.key().toUtf8());hash.addData(it.value());}}return hash.result();
 }
 static QRect presentationDamage(const Snapshot &before,const Snapshot &after){
@@ -157,6 +160,10 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
     }
     else{timer.start();output=renderTiled(snapshot,QRect({},snapshot.size()),pool,true,cancelled);measured.composeMs=timer.nsecsElapsed()/1e6;warm();}checkRenderCancellation();if(stats)*stats=measured;return output;
 }
+QImage renderRetouchRegion(const Snapshot &snapshot,QRect rectangle){
+    const QScopedValueRollback<bool> cacheScope(presentationCacheActive,true);
+    return renderTiled(snapshot,rectangle,std::make_shared<PagePool>(),false).region(QRect({},rectangle.size())).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
 TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof,const std::function<bool()> &cancelled,bool whiteBackground){
     const RenderCancellationScope cancellation(cancelled);const auto check=[]{checkRenderCancellation();};check();
     const FilterRenderSession filterSession;
@@ -172,14 +179,14 @@ TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<
     for(const auto &[depth,id]:styled){
         Q_UNUSED(depth);check();const auto *found=prepared.find(id);if(!found)continue;const auto owner=*found;
         auto raw=prepared;QSet<QString> members;
-        for(const auto &layer:prepared.layers){const Layer *current=&layer;while(current&&current->id()!=id)current=prepared.find(current->properties.value(s("parentId")).toString());if(current)members.insert(layer.id());}
+        for(const auto &layer:prepared.layers){const Layer *current=&layer;QSet<QString> seen;while(current&&current->id()!=id){if(seen.contains(current->id()))throw std::runtime_error("Cyclic layer hierarchy");seen.insert(current->id());current=prepared.find(current->properties.value(s("parentId")).toString());}if(current)members.insert(layer.id());}
         if(presentationCacheActive&&owner.properties.value(s("parentId")).toString().isEmpty()&&std::none_of(prepared.layers.begin(),prepared.layers.end(),[](const Layer &layer){return layer.type()==s("adjustment")||layer.properties.value(s("clipping")).toBool();})&&!surfaceBounds(prepared,owner).intersects(rectangle.adjusted(-maskHalo(prepared),-maskHalo(prepared),maskHalo(prepared),maskHalo(prepared)))){std::erase_if(prepared.layers,[&](const Layer &layer){return members.contains(layer.id());});continue;}
         std::erase_if(raw.layers,[&](const Layer &layer){return !members.contains(layer.id());});auto *root=raw.find(id);
         root->properties[s("parentId")]=QJsonValue();root->properties[s("stylesEnabled")]=false;root->properties[s("opacity")]=1;root->properties[s("fillOpacity")]=1;root->properties[s("blend")]=s("source-over");root->properties[s("visible")]=true;root->properties[s("clipping")]=false;
         auto bounds=surfaceBounds(prepared,owner);
         // Match the existing editor's bounded local surfaces and its document fallback.
         if(bounds.isEmpty()||bounds.width()>16384||bounds.height()>16384||qint64(bounds.width())*bounds.height()>32LL*1024*1024)bounds=QRect({},snapshot.size());
-        const auto effectKey=presentationIdentity(raw)+QJsonDocument(owner.properties).toJson(QJsonDocument::Compact);static QMutex effectMutex;static QCache<QByteArray,TiledImage> effectCache(96*1024*1024);TiledImage effected;{QMutexLocker guard(&effectMutex);if(presentationCacheActive)if(auto *cached=effectCache.object(effectKey))effected=*cached;}
+        const auto effectKey=presentationIdentity(raw)+QJsonDocument(owner.properties).toJson(QJsonDocument::Compact)+QByteArray(":")+QByteArray::number(pool?pool->storageIdentity():0,16);static QMutex effectMutex;static QCache<QByteArray,TiledImage> effectCache(96*1024*1024);TiledImage effected;{QMutexLocker guard(&effectMutex);if(presentationCacheActive)if(auto *cached=effectCache.object(effectKey))effected=*cached;}
         if(effected.isNull()){
         QElapsedTimer stageTimer;stageTimer.start();const int halo=maskHalo(raw);TiledImage pixels(bounds.width(),bounds.height(),pool);
         for(int y=0;y<bounds.height();y+=512)for(int x=0;x<bounds.width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},bounds.size()));const auto region=part.translated(bounds.topLeft()).adjusted(-halo,-halo,halo,halo);pixels.replaceRegion(part.topLeft(),render(raw,region,1,false).copy(halo,halo,part.width(),part.height()));}

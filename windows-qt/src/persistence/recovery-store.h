@@ -9,6 +9,7 @@ class RecoveryStore {
 public:
     struct Candidate { QString session,document,path,name; bool previousGeneration = false; };
     explicit RecoveryStore(const QString &profile,qint64 quota = 2LL*1024*1024*1024);
+    ~RecoveryStore();
     quint64 epoch(const QString &document);
     void invalidate(const QString &document);
     void checkpoint(const QString &document,const Snapshot &snapshot,quint64 expectedEpoch,

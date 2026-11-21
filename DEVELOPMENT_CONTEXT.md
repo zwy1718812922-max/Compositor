@@ -1,242 +1,386 @@
-# Prism Photo Studio 开发交接（2026-10-29，Asia/Shanghai）
+# Prism Photo Studio 开发交接
+更新：2026-11-07，Asia/Singapore。用于新对话接续；下列历史验证不是本次重新执行的测试。
 
-## 1. 先确认目录与授权
+## 待开发需求 API 图像处理三服务商（2026-11-07）
 
-- **实际开发根目录：E:/Compositor-qt**。本文同步放在 E:/Compositor/DEVELOPMENT_CONTEXT.md，防止新对话从旧目录走错。
-- E:/Compositor 是保留的旧 macOS/Windows WebView2 工作树，不能把其旧框架决策当成当前方案。
-- 当前目标：独立 Windows C++/Qt 中文图像编辑器，支持 PSD 分层编辑、颜色、图层/蒙版/文字/曲线、工作区及清晰流畅的交互。
-- 开始时读实际根目录 AGENTS.md；其中 Swift/Xcode 仅适用于原 macOS 项目。Windows 独立版本化，不改 macOS ProjectManifest.current。
-- 最新任务第035条：用户最终选定新名称Prism Photo Studio。已完成0.18.3改名并替换正式原生安装；中文界面、内部配置身份与用户项目保留。前序画笔/曲线功能继续有效。
-- 当前交付0.18.3，预览运行目录和正式原生安装均更新；实际安装目录在裁剪PATH下启动/打开/点画/撤销passed=true。保存格式仍v19，继续读取旧格式；含平滑曲线不能另存旧JSON .ccomp。等待新任务，不重复实施。
-- 用户后续确认执行时，一次完成授权范围，不逐阶段询问；只做必要验证，原位更新运行目录，不要ZIP、不覆盖用户项目。第034条用户已明确授权替换正式原生安装，该授权覆盖此前“不安装到正式目录”的限制。
-- 本轮允许提交Git、不推送。不要reset/clean或丢弃其他改动；新任务以届时最新授权为准。
-- 不重复安装依赖、不重做研究、不扫描整个仓库；只查任务相关入口。不要结束用户正在使用的程序。
-- 持续将用户需求与助手文字回复追加到 E:/Compositor-qt/需求与回复记录.md；无需在新对话读取整份长历史，已执行需求及回复见第024/025/026/027/028/029/030/031/032/033/034/035条及本文。
+用户要求增加API图像处理功能并整理开发建议，进一步明确首版支持：火山、腾讯混元、OpenAI。当前仅完成方案核对，未实施代码或进行用户图片API测试。
+- 用户指定火山模型ID为 `doubao-seedream-5-0-260128`。本轮临时授权测试但强调剩余额度少；实际只执行1次GET /api/v3/models，HTTP 200且目录包含该ID，生成请求0次。仅验证鉴权与模型可见，尚未验证生图权限、余额或出图；不批量、不自动重试付费请求。临时密钥只通过不回显输入送入本次请求，未写入项目、文档、日志或界面原型，不要把密钥抄入交接。
+- 火山按方舟Seedream图像接口适配，支持API Key及Model ID/Endpoint ID配置；OpenAI按Images生成/编辑接口适配。
+- 腾讯优先按TokenHub当前Hy生图文档适配：hy-image-v3与hy-image-v3.5-preview是不同请求结构，文档当前为同步返回；不能把旧AIART异步接口、混元聊天接口或CAM密钥与TokenHub API Key混用。旧账号原生云API可另设适配。
+- 三家统一面板、独立适配器与能力表。文生图和参考图编辑为首版基础，蒙版/扩图/透明背景/多图等按服务商和模型能力启用，不假定只改base URL即可全兼容。
+- 明确选择上传范围及目的服务商，用户点击发送后才上传；不自动发送当前工程、隐藏图层或个人作品，不因失败自动把作品转发到另一家。密钥隔离保存在系统凭据库，不进入工程/日志/安装包。
+- 用户最新明确：**不要结果预览，完成后直接生成新图层**，取消预览/确认应用这一步；一次撤销，保留原图。网络等待与图像编解码分离，复用现有内存预算与文档版本校验。付费请求超时不盲目重发。
+- 用户纠正面板布局：指**AI面板内部上下纵向排列**，不是AI与图层两个面板上下分区；放入右侧现有面板栏。API配置建议位于编辑→首选项→AI服务，AI标题栏齿轮作为同一设置页快捷入口。
+- 操作体验待落地：统一AI图像处理面板，设置页只配置密钥，面板选择服务商/模型、处理方式及输入提示；发送对象和上传范围必须清楚。生成后台进行、结果绑定发起任务的原文档和目标坐标，不能因切换文档而插错。完整图层编辑、局部编辑和扩图分别设计结果图层与撤销行为；具体交互仍处方案阶段，不代表已实现。
+- 官方参考：火山 https://console.volcengine.com/ark/region:cn-beijing/docs/image-generation-api ；腾讯 https://cloud.tencent.cn/document/product/1823/135745 ；OpenAI https://developers.openai.com/api/docs/guides/image-generation 。模型可用性和参数需在实际接入时复核。
 
-## 最新更新：0.18.3 Prism Photo Studio
+## 推文素材使用约束（2026-11-07）
 
-- 用户经过中文/英文命名讨论，最终选定Prism Photo Studio。当前产品全名、窗口标题、欢迎页、关于/帮助、项目筛选器、EXE元数据、安装项与快捷方式统一；启动文件PrismPhotoStudio.exe。欢迎页侧栏Prism / Photo Studio两行，截图确认没有遮挡。图标沿用，未做商标或域名核查。
-- 实际安装C:/Users/17188/AppData/Local/Programs/CompositorZH-Native/PrismPhotoStudio.exe；桌面Prism Photo Studio.lnk、开始菜单Prism Photo Studio/Prism Photo Studio.lnk均指向新文件。预览目录仍windows-qt/run/Compositor-Native，预览快捷方式也改名，仍使用PreviewProfile。
-- 保留applicationName=CompositorNative、organizationName=Compositor、安装目录及卸载注册表键；新旧--diagnostics对比确认defaultProfile完全一致。项目格式仍v19，版权/第三方许可保留，历史证据不改写，旧WebView版保持。
-- Release构建通过，候选和正式安装startup/open/editProof（点画及撤销）均passed=true；正式安装裁剪PATH验证，245项更新文件及清单校验通过，修改过的Python脚本语法检查通过。证据windows-qt/validation/branding-0.18.3，欢迎页candidate/prism-welcome.png及installed-final/prism-welcome.png。未跑无关全量测试。
-- 三处EXE SHA256相同：37470984fc0505e0f2f2188cb034c82df4173d334505669711ad0c4699bff0e8。旧0.18.2文件和快捷方式备份E:/Compositor-backups/prism-0.18.3-20261029。无依赖安装、无ZIP、未终止用户进程、未改用户项目或推送。
-- 源码基线bd8b808，提交主题Rename native app to Prism Photo Studio。名称改动限原生应用与活动入口，工作树路径/内部命名空间保留，避免失效路径或迁移设置。outputs/仍未跟踪并保持。
+用户明确反对把用于排查卡顿的个人工程截图放入对外推文。反馈截图和作品仅能用于问题排查；未获得单独授权，不得复用于宣传、示例、配图或云端文档转换。本轮Word已移除作品截图，用自制纯功能示意图替换；桌面旧交付也已修正，含作品的本地QA预览已删除，原始素材未改。修正版位于桌面 `Prism_Photo_Studio_0.18.22_图文更新推文_修正版.docx`。推文未发布到公众号，该截图未加入GitHub安装包。之前Adobe上传/初始化接口均报内部错误，之后查询也报错，无法确认失败请求是否留有云端副本；不能宣称从未传出或云端已清理。后续文档检查仅本地处理，除非用户明确授权具体素材和云端服务。
 
-## 历史更新：0.18.2 应用命名与替换安装
+## 最新发布补充：独立公开下载仓库（2026-11-07）
 
-- 当前源码的窗口标题、帮助、应用显示名、EXE元数据、CMake输出、安装器、部署/自动化/验证入口统一为Compositor / Compositor.exe。中文界面保留；applicationName仍为CompositorNative，安装目录和卸载注册表键仍为CompositorZH-Native，避免丢失已有配置。
-- 实际安装路径C:/Users/17188/AppData/Local/Programs/CompositorZH-Native/Compositor.exe；桌面Compositor.lnk与开始菜单Compositor/Compositor.lnk均指向该文件。正式原生版从0.12.0更新到0.18.2，旧WebView版CompositorZH-Lite保留；旧桌面入口归档，旧版开始菜单保持可用。
-- 备份E:/Compositor-backups/native-0.18.2-20261029，含被覆盖文件、旧EXE/卸载器/清单及旧快捷方式。运行目录PreviewProfile及用户设置、项目未迁移或重置；旧预览EXE/快捷方式移入备份。
-- 使用已有Qt/NSIS生成本机更新安装器（无ZIP、不重新安装依赖）。实际候选与正式安装均启动/打开/点画/撤销passed=true，正式安装使用裁剪PATH验证部署依赖齐全。证据windows-qt/validation/branding-0.18.2，项目格式仍v19。
-- 三处EXE（构建/运行/正式安装）SHA256均为cb5dd6f6f99f6d2755058af9dc088fe54cabd8df94946ba36d336a933ef2b3c3。历史发布文档、冻结旧版测试素材来源名称和旧版独立安装保留原样，不伪改历史证据。源码基线cb08f6d，提交主题Unify Compositor branding and update native installation。
+用户明确授权新建公开下载仓库，仅放安装包与校验文件，源码保持私有，并把链接补入公众号推文。已完成。
+- 公开仓库：`https://github.com/zwy1718812922-max/PrismPhotoStudio-Releases`，仓库ID1449248669；源码仓库`zwy1718812922-max/Compositor`仍为private，未改可见性或源代码。
+- 最新Release：https://github.com/zwy1718812922-max/PrismPhotoStudio-Releases/releases/tag/v0.18.22，ID `437502301`，tag `v0.18.22`。公开仓库main仅有`SHA256SUMS.txt`，tag指向校验文件提交`fb747ece0eaa64caed0c2c064b232de6389e43fe`；没有复制源码提交或历史。Release仅有Setup与校验文件两个上传附件。
+- **必须使用公开重打包的安装器**：77,663,114字节（约74MiB），SHA256 `1451061586e1a4b235bd59fbec7220ee64909374a25d7d2090d09466ee3c1f5b`。私有仓库先前的161MiB安装包带完整项目源码ZIP，不能转发到公开仓库。
+- 公开包移除了`Compositor-native-source.zip`、内部开发文档、迁移来源记录、调试符号和本地验证示例。保留必需的AI/MCP运行脚本、用户操作文档、许可与对应第三方库源码；QtADS库源码单独随包，第三方许可告知已改为实际相对路径。应用EXE仍是已验证0.18.22，哈希`35f3a3787c298e1ce696af2c53e59d4f67adfa40418b8a93765a834debc3824f`。
+- 候选目录：`E:\Compositor-qt\windows-qt\dist\candidate-20261107-182734`。打包适配脚本、privacy-audit.json、匿名下载验证都在`windows-qt/validation/public-release-0.18.22/`。默认package.py仍会打入项目源码，不可直接用它的旧包公开发布；后续公开分发应沿用本轮过滤并复核。
+- 解包逐文件核对、运行库/PE、启动、旧格式往返渲染及实际MCP工具检查通过；权威验证`E:\Compositor-qt\windows-qt\validation\package-20261107-182847/summary.json`。第一次公开候选漏了MCP用户手册，最终候选已补齐后才验证发布，未上传中间包。
+- 通过完全不带认证信息的请求，完整下载两个公开附件并重新计算SHA256，与本地及GitHub服务器digest一致。published.json中的正式download字段已替换draft的untagged路径。
+- 下载入口：`https://github.com/zwy1718812922-max/PrismPhotoStudio-Releases/releases/latest`；0.18.22直链见published.json。推文下载段应改为公开仓库入口和约74MiB，不再写私有仓库或161MiB。
+- 未改本地已安装程序、源码仓库可见性或业务代码；原有未提交交接、需求记录和outputs继续保留。本节同步到旧根交接。
 
-## 历史修复：0.18.1 默认曲线两端点
+## 最新发布补充：GitHub 安装包（2026-11-07）
 
-- editableAdjustmentValues在缺少points且amount=0时只生成(0,0)/(255,255)；非零旧amount继续原转换，显式已有points原样保留。createParameterLayer新建曲线不再套用记住的adjustment控制点，其他默认属性仍使用layerDefaults。
-- 新建/重置/标准预设都是两点，中间点单击添加；旧密集曲线可手动重置（会恢复标准曲线，可撤销），不静默删除用户节点。仍为项目格式v19。
-- adjustment_panel_tests 6 passed/0 failed：默认两点、加点、重置和撤销/重做、记忆预设不带入新曲线，旧值转换/渲染/保存/交互通过。证据validation/adjustments-0.18.1/final，截图default-two-points.png；实际EXE启动/打开/点画/撤销runtime-verified passed=true。
-- 已原位更新0.18.1，旧0.18.0备份E:/Compositor-backups/native-0.18.1-20261029。EXE SHA256 ffc012a8bff3831192b3abb1a94a997f94439fe8ab7868e136e172377b707498。基线22c2558，提交主题Start new and reset tone curves with two endpoints。
+用户随后明确要求“更新GitHub上面的安装包”，已完成；本节覆盖历史“不创建安装器/ZIP”的交付范围。
+- 最新正式Release：`windows-v0.18.22`，ID `437462926`，页面 https://github.com/zwy1718812922-max/Compositor/releases/tag/windows-v0.18.22 。源码仍为 `740603088a050d6cc501e39ac96301e1c0c31bba`；未改应用代码，旧0.10.0发布保留。
+- **仓库为私有，保持原可见性**，浏览器下载须登录有权限的GitHub账号。匿名404不是文件缺失。正式附件URL在published.json/public-release.json中，不能使用draft上传响应里的untagged URL。
+- Setup：`PrismPhotoStudio-0.18.22-x64-Native-Setup.exe`，168,989,480字节（约161MiB）；SHA256 `7f18f62285f859031aacb30a51a0d906ba491fd906b01f4d382d5adecbb63d65`。同时发布SHA256SUMS.txt；两项服务器digest与本地一致，校验文件通过认证下载读回验证。
+- 安装器为未签名NSIS原生版，包含Qt/Skia/CRT、许可及对应源码。默认独立原生版目录，可覆盖同目录原生版；旧版程序目录保留。日常编辑无需Node，附带可选MCP需要Node。
+- 复用已验证的0.18.22二进制和冻结依赖。旧NSIS缓存缺失，下载官方electron-builder-binaries的便携nsis-3.0.4.1，来源哈希见compiler-source.json。现有package.py一次性内存适配：源码ZIP使用git archive HEAD的已跟踪文件，排除本地交接和validation示例；未打包用户作品或未提交内容。
+- 候选：`E:\Compositor-qt\windows-qt\dist\candidate-20261107-171029`；ZIP也生成并验证，但仅上传Setup及校验文件。解包逐文件哈希、x64 PE依赖、隔离系统PATH启动、旧格式往返/渲染、实际MCP launcher和9个工具检查通过。权威结果：`E:\Compositor-qt\windows-qt\validation\package-20261107-171345/summary.json`。
+- 旧MCP测试假定启动即有文档而首次失败；一次性测试副本先在空欢迎页创建合成原始文档，保留全部断言后通过，未修改产品行为。仅结束已确认由测试launcher启动的进程。
+- 本轮未执行安装器或覆盖本机安装，正式EXE保持原哈希。默认设置相较上一轮已变化，最后写入17:06:43，早于此次解包验证；未恢复或改写用户状态，不能声称与上一轮设置哈希一致。
+- 证据根 `windows-qt/validation/github-release-0.18.22/`：published.json、public-release.json、provenance.json、package-verification-path.txt。凭据只从现有Git credential helper在内存读取，未保存到证据。未改仓库可见性，未合并main。
+- 原有未提交交接/需求文档及outputs保留；以下历史验证不必重跑。
 
-## 历史功能：0.18.0 分类调整面板与平滑曲线
+## 最新接续：0.18.22（2026-11-07）
 
-- 选定视觉目标为生成图第二张exec-56b3a3c3-7ba3-4790-8cc9-ab2258398e13.png：明暗/色彩/风格分类、下方参数区。不是第一版全部展开，也不是第三版列表。早期独立HTML预览被用户叫停，未接入应用。
-- 新ui/adjustment-panel.*替换旧文字按钮网格。16项分成4/6/6，点击通过createParameterLayer(...,true)创建真实调整图层并直接编辑；原菜单对话框保留。选中同种类按钮编辑已有层，同类型新层用菜单创建。复用选区蒙版准备、父组和默认值。
-- slider/数值双向绑定，预览事务单次撤销，Esc取消未提交；跨文档/外部点击/隐藏提交。按住对比临时隐藏当前调整，释放/隐藏/窗口停用取消，不写历史；预览复选框是可撤销、可保存的当前调整层visible状态。锁定/无文档禁用。
-- 曲线通道与预设并排，输入/输出节点编辑；标准/增强对比/提亮/压暗。render/tone-curve.h提供保形三次Hermite，UI与渲染共用，预计算256级RGB映射；旧缺失interpolation的曲线保持线性，编辑节点/应用预设后smooth。效果图背景直方图未实现，已告知；不声称PSD跨软件像素一致。
-- 项目格式升级v19（CCOMP19/CCEND19），读取v16/17/18及旧JSON；新增values.interpolation=linear/smooth，旧值缺失为linear。含smooth拒绝另存旧JSON，macOS ProjectManifest.current未改。docs/windows-format-v19.md及project-format.md已更新。
-- adjustment_panel_tests在100%/150%最终各6 passed、0 failed；含平滑导数、范围、像素、存储/旧v18/旧格式拒绝、撤销/重置/对比/锁定及分类创建。核心保存/容器/损坏/旧滤镜基准7 passed；原菜单19组预览通过。蒙版队列测试先等画布任务归零后3 passed；初次失败为前置条件混入后台任务，未放宽断言。
-- 证据windows-qt/validation/adjustments-0.18.0/final、hidpi-final、mask-final、regression；runtime-final/result.json passed=true；最终对比结束状态同步专项3 passed。旧0.17.1备份E:/Compositor-backups/native-0.18.0-20261029。EXE SHA256 1452c6c97a6a340ada07998a0cd9bec132820ee439b3bc34411080ad4dce3b24。
-- 源码基线c40a1f7；提交主题Add tabbed adjustment editing and smooth tone curves。未安装依赖、未推送、未覆盖用户项目；outputs/保留。
+本节覆盖下方历史记录中的当前状态。实际项目 `E:/Compositor-qt`，分支 `codex/qt-native-migration`，格式仍 v19。
+- 用户明确反馈“滚轮缩放还是卡”，随后确认 **拖动素材后更卡**；继续要求运动时保持画质、素材拖动不得抖动。此前更新云端与本地覆盖安装授权持续有效。
+- 最终 HEAD / origin 同为 `740603088a050d6cc501e39ac96301e1c0c31bba`；本轮含 `587990d` 与 `7406030` 两个提交，已更新 Qt 开发分支，未合并 main。Windows 版本 **0.18.22**，正式安装与预览已覆盖并验证。
+- 旧的单步滚轮测量不能代表连续滚动。现用只读 FROST X PSD（8000×4500、188,469,152 字节）、实际视口2142×848、100次/8ms滚轮输入、正反向与最后交替输入；分别测试刚打开与拖动N01后立刻滚动。用户保存的步进为1.19，默认习惯保持（Alt+滚轮缩放）。
+- 主要修复：缓存相机变化期间不变的变换框几何；裁剪透明中间表面且保留混合顺序；纯平移保留关联蒙版线性参数；源缓存按平移损伤局部更新，继续在后台完成；清晰视口和对应相机一起发布，连续缩小时允许有效中间帧推进；完整缓存到达时保留相同相机的最终清晰帧；旧分页资源在后台释放；缩略图独立读取缓存，邻近显示页批读。
+- 清晰视口密度最终取 `min(1, zoom * DPR)`，不加推测性过采样，避免跨越原生表面内存阈值。没有低清图放大或停止后锐化。大图 mip 仍全量重建。
+- 大型纯色栅格仅复用**逐字节一致的RGBA源区域**，仍走原来的裁剪/采样/混合路径。`QColor`无效值必须明确写 `QColor()`，不能用赋值 `={}`（会选到Qt颜色重载）。非纯色、编辑后失效与COW验证通过。
+- **最终正式安装版**19%步进：拖动后输入+绘制平均 **6.50 ms**，p95 **11.36 ms**，峰值 **15.54 ms**；另计最长“目标仍在变化但显示缩放未推进” **61.31 ms**。前3个采样仍显示旧修订，随后持续发布当前清晰帧，最终目标未丢失。8%共同条件刚打开滚轮均值57.08→7.28ms。不能把输入耗时当成可见响应时间，也不能把32倍/最小倍率停留当卡顿；仍有约60ms首次跨倍率等待，不能声称零卡顿。
+- 定向核心/GUI/缩放检查共303个QtTest通过计数（含重复初始化/清理和DPR场景，不是303个独立测试），0失败/跳过。真实PSD的417,286静止区域像素一致；移动后的实际完整源缓存逐512块与串行参考一致，SHA256仍 `8f517c3046ac6e090854d8556d17365b3325d22bca586eab895aa40d4a1c9eb3`；1×/2×DPI缩放停止前后逐像素一致。
+- 候选/安装版隔离系统PATH启动、编辑撤销、保存重开和渲染通过；构建/预览/安装EXE与QtADS哈希一致，默认设置与用户原件哈希保持。没有结束用户进程，没有保存或导出用户原件，没有将真实作品截图写盘。
+- **权威证据**：`windows-qt/validation/wheel-0.18.22/verification.json`、`focused-summary.json`、`installed-delivery-user-summary.json`、`installed-delivery-runtime/summary.json`。`final-*.xml`为最终像素检查；核心代码未变后复用了最终core结果，UI/缩放/真实图测试在最后相机修改后重跑。
+- 中间试验不代表交付：直接用纯色填充替代原采样、局部大mip重建、全局预乘页缓存均未交付；连续取消过时相机任务会饿死中间帧、完全推迟源缓存重建也未改善，均撤回。`installed-user`是中间版，曾测到146ms等待；最后`installed-delivery-user`才是交付结果。
+- 可回退0.18.21的原始备份：`E:/Compositor-backups/release-0.18.22-20261107-wheel`；最后覆盖前的中间0.18.22备份：`E:\Compositor-backups\release-0.18.22-20261107-wheel-delivery`。匹配符号路径见verification。没有创建新安装器或ZIP。
+- 最终云端Qt CI（42357331063）交付时pending，Verify（42357331057）in_progress；不能声称远端通过。状态保存在ci-status.json。
+- 原有 `DEVELOPMENT_CONTEXT.md`、`需求与回复记录.md`、`outputs/`保持未提交；交接同步到旧根 `E:/Compositor/DEVELOPMENT_CONTEXT.md`。后续仅检查新任务相关代码，不重装依赖或重扫仓库。
 
-## 历史修复：0.17.1 属性布局紧凑化
+## 历史接续：0.18.21（2026-11-07）
 
-- 画笔分类取消88px固定宽度，按内容和下拉箭头尺寸显示；搜索提示缩短，搜索功能保持。
-- 工具属性通过CompactPropertyRow成组并排：画笔大小/硬度、不透明度/流量；曲线阶数/线宽、线型/端点、虚线长度/间距。空间不足时整组换行并增加行高。
-- 单值数字框最大104px，保留至少64px；图片不透明度/圆角缩短，变换配对保持。未缩小字体、重置工作区或修改项目格式（18）。
-- curve_properties_tests 5 passed；150%布局和同步专项4 passed；panel_workspace_tests editingRequirements在100%/150%均3 passed（含初始化/清理），0 failed。220/260/300/360逻辑像素宽度检查控件边界、相互遮挡和分类文字空间；实际截图复核。
-- 证据windows-qt/validation/property-layout-0.17.1：final、hidpi、inspector-verified、inspector-hidpi为最终UI；normal、inspector-final包含修复前中间截图，勿作为最终结果。原位EXE启动、打开、点画及撤销passed=true。
-- 旧0.17.0备份E:/Compositor-backups/native-0.17.1-20261029；当前EXE SHA256 d959401fb04329e8cf99d198c0f634ba9a7134364d8dac6b7387485ce3341cda。用户原进程保持运行，没有覆盖用户设置/项目。
-- 源码基线66747a2，提交主题Compact property controls and prevent clipped labels；准确HEAD用git log -1获取。发布说明windows-qt/docs/RELEASE-0.17.1.md。
+本节覆盖后文历史版本和限制。实际根目录仍为 `E:/Compositor-qt`，分支 `codex/qt-native-migration`。
+- 最近用户要求优化素材拖动、缩放，运动时保持画质，尤其不得抖动。实际只读复现文件为 `D:/2026/2026中山市工业设计大赛/FROST X 零界_展板01.psd`（188,469,152 字节、8000×4500），截图对应 N01 主视觉素材。
+- **当前版本 0.18.21，保存格式 v19**。提交 `222b65ec147d9ddadb4d4eb0c08b8dc14c174fd1` 已推送 origin 的 Qt 开发分支；已覆盖正式安装和预览，未合并 main。沿用本轮此前授权的推送和本地覆盖交付方式。
+- TranslationPlan 固定手势基线，仅逐次校验变化图层；移动按下即准备缓存。超大无效果栅格预热当前显示密度，但不把该显示图写入全尺寸合成表。
+- 移动显示保持未受影响像素、统一物理像素坐标、只重绘原位置和当前位置；移动素材 mip 满足当前屏幕密度。最终清晰帧在同一相机上保留，后台缓存完成不再次跳图；相机/内容变更仍失效。
+- 吸附获取/释放为 6/9 屏幕像素，保持相邻参考线稳定。变换框使用本次计算内的图层索引，避免逐层扫描；fit/actualSize 不再触发全图层面板刷新。
+- 本机基线关闭吸附/变换框：拖动输入+绘制平均 24.30 ms、峰值135.94 ms、首次准备339.02 ms。候选同条件平均3.38 ms、峰值4.26 ms、准备28.39 ms。
+- **正式安装版**开启自动选择、吸附和变换框：平均 **3.07 ms**、峰值 **6.47 ms**、准备 **25.39 ms**；滚轮缩放约3.44–4.36 ms、实际像素4.24 ms、末次fit2.60 ms。首次fit26.91 ms；不是所有文件/硬件的帧率保证。吸附使输入保持同一位置时，有效修订数减少不能视为丢帧；后台空闲等待也不能视为首帧延迟。
+- 定向验证去重 **99 个计数**（含初始化/清理及1×/2× DPI场景），0失败/跳过；未跑全套。真实 PSD 417,286 个静止区域像素完全一致，移动帧与松开后帧完全一致；移动后完整源合成与串行参考 SHA256 同为 `8f517c3046ac6e090854d8556d17365b3325d22bca586eab895aa40d4a1c9eb3`。撤销恢复原元数据。
+- 候选和安装版通过隔离系统 PATH 启动、编辑撤销、保存重开和渲染检查；三处 EXE/DLL一致，默认设置/用户原件哈希保持；未保存、导出、截图用户作品到文件，未结束用户进程。
+- 证据根目录：`windows-qt/validation/motion-0.18.21/`。以 `verification.json`、`focused-summary.json`、`installed-controls-measurement.json` 为准；中间 candidate-fit/warmed-fit 的首次缓存等待失败已由最终结果覆盖。
+- 备份 `E:/Compositor-backups/release-0.18.21-20261107-motion`，匹配符号路径见 verification。Qt 远端 CI 已触发（run 42348043001），交付时仍运行，不能声称远端通过。
+- 保留原有未提交 `DEVELOPMENT_CONTEXT.md`、`需求与回复记录.md` 和 `outputs/`；本节追加仍为本地文档改动。下一步按用户新任务定向检查，不重扫仓库、不重装依赖。
 
-## 历史功能：0.17.0 设备校准、诊断、稳定及导入
+## 历史接续：0.18.20（2026-11-07）
 
-- 用户选择建议1–4，第5项改为多格式画笔导入，并明确最常用Photoshop ABR。入口：画笔库顶部“导入”；工作室“压力响应 / 压感诊断 / 笔迹与稳定”。
-- 修复零压仍出墨和抬笔沿用上帧压力延伸到离开坐标；低压连续、稳定器补最后接触点，鼠标等宽及单击点画保持。忽略笔侧键的非左键接触/释放，不把悬停当作绘画。
-- 新PressureDevices按设备序列（缺失时型号+笔端）保存轻/重压范围；画笔独立保存gamma。旧非默认画笔范围通过useDevicePressure=false保留独立校准，新画笔默认共用设备校准。实际CanvasView和试画区都在笔画开始选择有效profile，保持原始压力逐落点插值。工作室取消不提交设备修改，恢复画笔默认不清除设备范围。
-- 压感诊断显示设备、能力、样本数、压力范围和最近一笔原始/输出轨迹；可提示鼠标输入、未收到正压力、恒压和画笔压力控制未开启。三档稳定写入smoothing 0/.3/.75，仍可自定义；直接模式清除隐藏逐落点跟踪。
-- 新interop/brush-import独立限界读取ABR 1/2/6.1/6.2/10.1/10.2的8位采样笔尖（原始/RLE、多笔尖），MYB v3、GBR v1/v2灰度/RGBA、PNG。后台读取、缩略图预览、勾选、取消和重复跳过，导入“我的画笔”。自定义tipPng参与实际渲染，随QSettings保存，项目格式仍18。
-- 不宣称完整Photoshop画笔引擎兼容。ABR高级动态/双重画笔/纹理/混色未还原；现代ABR顺序名称和默认间距。位图笔尖保留边缘/颗粒，禁用不适用的硬度/颗粒控件，其他主要设置可用。超过512像素的笔尖等比缩小；文件/解压/素材/库容量有限界，详见RELEASE-0.17.0.md。
-- brush_tests完整36 passed/0 failed，1辅助fixture按设计跳过、子进程验证设备/旧设置/导入笔尖重启恢复；150%专项11 passed。最终导入UI样式后100%/150%交互及重启专项通过。合成抖动方差3.13/2.76/1.59；快速输入P95约1.9ms，普通/大画布预览帧年龄约22/21ms（150%约33/28ms）。
-- 真实外部ABR测试样本解码31笔尖，两个GBR通过；样本只在validation不提交/分发。证据windows-qt/validation/brush-0.17.0，最终UI截图ui-final/hidpi-ui-final。实际部署EXE启动/打开/点画/撤销passed=true。真实数位板尚未实机验证，既有缩小采样失败保持原记录。
-- 源码基线e15d16d；提交主题Improve pen input and add multi-format brush import，准确HEAD用git log -1获取。发布说明windows-qt/docs/RELEASE-0.17.0.md。
+本节覆盖下方 0.18.19 历史记录中的当前版本、HEAD、推送限制和性能状态；历史证据保留。
+- 用户本次明确要求继续优化、更新云端仓库并覆盖安装，已授权本次提交和推送。
+- 实际工作树仍为 `E:/Compositor-qt`，分支 `codex/qt-native-migration`。HEAD/远端同为 `4be6373288f5af3255b6fd0734a6a0eff59e37f9`，已推送到用户自己的 origin；没有合并 main。
+- 当前 Windows 版本 **0.18.20**，格式仍 v19。效果计算改为每个表面解析一次 range/noise/fxContour，保留原数值计算顺序；新增 raw/effects/finalTiles 分段计时。
+- 定向 core/gui/zoom 共 **400 个 QtTest 计数通过，0 失败/跳过**（含初始化/清理）。真实工程合成 SHA256 与历史相同；即时/停止后缩放、派生投影移动撤销通过。
+- 旧安装版与候选版各三次：首清晰画布中位数 **4.354→3.342 秒**，读取后等待 **3.028→2.014 秒**，合成 **2.703→1.688 秒**。效果计算约 1.70→0.68 秒，最终分页约 0.92 秒；仅此本机样本。
+- 正式安装和预览均已覆盖，候选/正式版系统 PATH 隔离启动、编辑撤销、保存重开和渲染一致通过；三处 EXE/DLL 哈希一致。正式版单次复查首画布 3.623 秒、读取后 2.263 秒。默认设置及用户原件哈希未变，没有结束用户进程。
+- 证据：`windows-qt/validation/canvas-0.18.20/verification.json`、`comparison.json`、`focused-summary.json`、`installed-final/result.json`。
+- 备份：`E:/Compositor-backups/release-0.18.20-20261107-display`；匹配符号见 verification 中 symbols。
+- 云端 Qt CI 已触发，交付时尚在运行，不能声称远端通过；旧 WebView2 Windows 流程在 npm ci 因 temp@^0.10.0 不存在（ETARGET）失败，未修改旧项目；详见本轮 ci-status.json。
+- 本次仅提交 8 个代码/测试/版本/发布说明文件；保留原有 `DEVELOPMENT_CONTEXT.md`、`需求与回复记录.md` 未提交内容及 `outputs/`。本节追加在本地交接文件中。
 
-## 历史功能：0.16.4 压感校准与实时压力反馈
+## 1. 目录、任务边界与用户偏好
+- **实际开发根目录：`E:/Compositor-qt`**；本文同步到 `E:/Compositor/DEVELOPMENT_CONTEXT.md`。
+- `E:/Compositor` 是保留的旧 Swift/macOS + Windows WebView2 工作树，不是当前 Windows 实现。
+- 开始开发先读实际根目录 `AGENTS.md`。其中 Swift/Xcode 指原 macOS 项目；Windows 使用下面的 Qt 命令。
+- 当前请求仅更新交接文档：**不修改业务代码，不擅自提交 Git**。后续提交以用户当次授权为准。
+- 持续约束：**不推送；只做必要的定向验证；不能牺牲缩放清晰度和流畅度**。
+- 之前已授权优化完成后覆盖正式安装；不要重复询问已授权动作，也不要把历史授权扩展到无关操作。
+- 不结束用户正在使用的编辑器，不覆盖用户作品或默认工作区配置，不重复安装依赖，不制作 ZIP/新安装器。
+- 保留未提交文件和 `outputs/`；不要 `git reset/clean`。不为接续工作重扫整个仓库或重读全部长历史。
 
-- 入口「画笔工作室 → 压力响应」。当前画笔独立保存pressureMin/pressureMax，默认0/1，沿用已有pressureGamma；提供轻手感/标准/重手感曲线和重置原始压力。项目格式仍18，QSettings向后兼容。
-- 点击采集轻压/重压，在试画区用数位笔画一段，抬笔取中位数/第90百分位；至少3个正压力样本、区间至少5%。鼠标不参与采集，无效采样可重试或取消。
-- 新PressureFeedback只观察输入，画笔库/试画区显示原始与输出压力，曲线显示实时采样点；抬笔归零，鼠标显示固定粗细。绘画端仍逐落点插值原始压力后映射，未添加模拟压感或渐尖。
-- 工作室预览设置更新等待当前笔画结束，避免中途重置。880×590与150%显示缩放无横向溢出，压力控制勾选在页面上方。
-- brush_tests完整30 passed/0 failed，1个辅助fixture按设计跳过，由子进程完成重启保存验证；最终布局在100%/150%单独通过。150%起笔等宽、反馈及快速绘画通过。带反馈普通/大画布输入P95约2.12/1.84ms，预览帧年龄约25/24ms（150%约36/28ms）。
-- 证据windows-qt/validation/brush-0.16.4，最终布局截图在studio-final和hidpi-studio；初轮布局失败已修复，勿将旧hidpi.txt的布局失败误判为最终状态。实际交付EXE启动/打开/点画/撤销passed=true。真实数位板硬件仍未实机验证；既有底层采样失败未扩大修复。
-- 发布说明windows-qt/docs/RELEASE-0.16.4.md；源码基线f6430d6，提交主题Add brush pressure calibration and live feedback，准确HEAD用git log -1获取。
+## 2. 项目目标与关键架构（已确认）
+- 产品：Prism Photo Studio，独立中文 Windows 图像编辑器，支持分层合成、PSD 编辑、文字/蒙版/样式及绘画。
+- 技术栈：C++20、Qt 6.11.3 Widgets、CMake/MSVC；Skia、LittleCMS、QtADS 项目分支、libmypaint/json-c、libpng/libjpeg。
+- 当前 Windows 版本 **0.18.19**；原生 `.ccompx` 保存格式 **v19**，保留旧 `.ccomp` 兼容路径。
+- Windows 独立版本化；不要因 Windows 修改去改 macOS `ProjectManifest.current`。持久化结构变更须核对对应格式文档。
+- `Snapshot/Document` 使用不可变/COW 状态及事务；一次操作一次撤销，异步结果必须校验 revision/transaction。
+- `TiledImage` 为 512×512 分页，边缘页只保留实际范围；共享 PagePool 预算为驻留 192 MiB、磁盘 2 GiB。
+- 冷页压缩与 COW 共用预算；Scheduler 工作区准入预算 512 MiB，支持 owner 取消及过期结果丢弃。
+- 原尺寸分页合成缓存 + 满足当前显示密度的 mip；放大使用原像素页，不允许低清图放大后停止才锐化。
+- 全局效果按视图缓存；并行块最多 2 个，准入必须计算 halo 扩展后的实际工作区；取消须 join 后再释放捕获对象。
+- 主要入口（相对实际根目录）：`windows-qt/src/ui/canvas-view.*`、`windows-qt/src/render/paged-compositor.cpp`、`windows-qt/src/raster/tiled-image.*`、`windows-qt/src/jobs/scheduler.*`。
 
-## 历史修复：0.16.3 起笔大圆点与线宽规则
+## 3. 已完成功能与重要决策
+- 已有原生图层/组/蒙版、可编辑文字、曲线与颜色、选择/修复/变换、26 笔刷库及工作区持久化。
+- PSD 支持上述多类内容及智能对象，但不声称覆盖 Photoshop 全部语义；兼容边界保留在现有文档/测试中。
+- 0.18.13：修复全面审查的 8 项问题及相关崩溃/测试失败，接入 `.github/workflows/windows-native.yml`。
+- 该阶段曾完成 18 套测试、1696 通过/0 失败/15 明确可选跳过，以及生命周期检查；这是历史结果，不必重跑。
+- Qt 原生 CI 仅完成本地配置/验证；用户明确拒绝推送，**没有实际远端 Actions 验证**。
+- 0.18.14：完成第 3～5 阶段，原生 PNG 分带流式读入、同资产 COW 复用、大附件临时映射、取消/预算保护。
+- 旧 JSON 格式仍需整体解析，可能因预算拒绝；不能声称所有格式路径已完全流式化。详见 `windows-qt/docs/STAGES-3-5.md`。
+- 0.18.15：选择/修复等移到后台、笔划队列独立撤销、预览避免多余 alpha 计算；这些有效修复保留。
+- **已否决决策**：0.18.15 的低清概览即时重投影导致“拖动模糊、松开才清晰”，用户明确不接受，不能重新引入。
+- 0.18.16～18：恢复完整源像素准备、复用图层表面、预编译 PresentationPlan、限制并发、PixelReadScope 和逐行精确合成。
+- 大小图九个缩放级别的即时/停止后画面已逐像素对照；之前 188 MB PSD 的时间不能代表下面的原生工程。
 
-- 用户明确：鼠标无压感，线宽不随快慢改变；数位板按实际压力及已有设置变化，不人为加起笔渐尖/渐粗；单击点画保留。
-- 复现确认部分预设隐藏的速度、笔程尺寸和硬度映射造成首印粗、线身细。24px精细钢笔修复前起笔/慢画/快画为26/16/12px，修复后24/24/24px。
-- ArtisticStroke清除隐藏半径和随机半径映射，重建用户压力大小映射；清除非压力硬度映射及额外压力增益。首样本以真实压力/倾斜初始化，仍立即产生正常大小的首印。无需重置已保存预设。
-- brush_tests 27 passed/0 failed，辅助fixture跳过1项；150%显示缩放的4组起笔、7组稳定性通过。鼠标精确比较起笔/慢画/快画/单击宽度；笔输入轻重粗细有效，恒压不随速度变细。实际部署EXE打开/点画/撤销passed=true。
-- 证据windows-qt/validation/brush-0.16.3；发布说明windows-qt/docs/RELEASE-0.16.3.md。真实数位板仍未实机验证；旧底层缩小采样失败记录保持，未扩大本轮范围。
+## 4. 最近任务：原生工程读完后画布迟显（已交付 0.18.19）
+- 用户截图工程名“跟着暴宝旦宝游恐龙园”，反馈“打开还好，显示画布特别久”。已完成针对性优化和正式安装覆盖。
+- 实际只读样本：
+  `D:/2026/重生纪元·恐龙AI创作专项赛/跟着暴宝旦宝游恐龙园/06_展板交付/跟着暴宝旦宝游恐龙园.ccompx`
+- 文件 67,456,336 字节，3508×4961，31 层（22 栅格、9 可编辑文字）、15 个 spread=0 投影，多处非整数位置。
+- 原件没有保存、修改、截图或导出；使用元数据、只读测量与像素哈希验证。旧 PSD 快路径不足以覆盖此文件。
+- `windows-qt/src/render/effects.cpp`：spread=0 投影/外发光跳过无贡献的距离场与增长数组，alpha 范围逐行扫描。
+- `windows-qt/src/render/canvas-blur.h/.cpp`：共享 `lineBlur<Channels>`，新增 Alpha8 路径，保持旧 RGBA 整数窗口/除数/舍入。
+- `windows-qt/src/render/paged-compositor.cpp`：精确合成使用有界 PixelReadScope；最终块在原预算内最多双块并行，顺序写出。
+- `SourcePresentationStats.layerSurfaces` 保留已生成的派生页及 worldBounds，避免尾部再次计算同一投影。
+- 派生页只收集非组/非调整层；单层 ≤16 MP，总名义大小 ≤64 MiB，仍受共享 PagePool 管理。
+- `windows-qt/src/ui/canvas-view.*`：MoveScene 复用派生页，保留分数世界坐标、位移、混合/不透明度/父组/剪贴关系。
+- 复用检查除 activeId 外的全局绘制属性、颜色配置、图层/像素/蒙版/附件；画布尺寸等上下文改变必须失效。
+- MoveScene 准备完成递增 `previewSerial`，修复首次拖动要等下一次输入才能刷新的问题。
+- `windows-qt/src/app/ui-benchmark.cpp`：actualSize/fit 也记录即时派发和实际首帧，区分画面与后台队列空闲。
+- 新增 `windows-qt/tests/alpha-blur-tests.cpp`；相关移动/原生像素 oracle 位于 `windows-qt/tests/gui-tests.cpp`。
+- 尝试过的全局文字缓存未交付；分数坐标仍会走回退。不要取整图层位置或改变插值以换取速度。
 
-## 历史优化：0.16.2 快速画线与自然压感
+## 5. 最近验证与性能事实
+- 证据根目录：`E:/Compositor-qt/windows-qt/validation/canvas-0.18.19/`。
+- 以 `verification.json` 和 `focused-summary.json` 为最终汇总：63 个 QtTest 计数通过（含 4 套初始化/清理），0 失败/跳过。
+- 仅执行相关测试，没有跑现有全 22 套。覆盖 Alpha8/旧模糊一致、零 spread oracle、分页/取消、分数投影移动/撤销和清晰缩放。
+- 用户工程完整合成与独立串行参考 RGBA SHA256 一致：
+  `cdb369501f6c66e294f18cac445ee03b45235e9f42e3d717f5b0a47622ed4006`
+- 候选与正式安装均通过隔离配置、系统 PATH 下的启动、编辑撤销、保存重开和渲染一致性检查。
+- 同一用户样本，本机单次测量（毫秒；受系统缓存/负载影响，不能泛化或保证）：
 
-- 原始压力由libmypaint逐落点插值，流量/不透明度在落点求压力曲线，大小使用64点映射；零压力移动有效。画布与试画区按输入时间戳计算速度，快画降低稳定器滞后。
-- 缓存着色笔尖、最多16个工作瓦片；压力覆盖仅处理笔尖局部。普通根级像素层按变化页合成，复用清晰源；整数原比例变换无需额外邻接瓦片。全局效果/滤镜/组/智能对象仍保守处理。
-- 160次输入计算耗时从291/716ms降至139/308ms（普通压力大小/压力不透明度）。4ms定时器模拟笔输入，普通/大画布输入P95约1.94/1.88ms，预览帧年龄P95约21/24ms；150%显示缩放约28/25ms。并非真实硬件端到端延迟。
-- brush_tests 23 passed/0 failed，辅助重启fixture主流程跳过1项；高分屏9个主要场景、清晰缩放、核心笔画及事务通过；实际交付EXE打开/绘画/撤销passed=true。落笔稳定性仍为未涂画区域0像素变化。
-- 额外核心测试tiledRasterSamplingPreservesFullSourceAcrossViewports在zoom=.15 angle=0失败（alpha125/color164）。隔离重编本次改动的三个核心实现单元为898dc71版本后同样失败，确认既有问题，本轮未修。不要把全部核心测试写成通过。
-- 证据：windows-qt/validation/brush-0.16.2，发布说明windows-qt/docs/RELEASE-0.16.2.md。真实数位板手感仍未验证。
+| 阶段 | 旧正式版 0.18.18 | 新正式版 0.18.19 |
+|---|---:|---:|
+| documentReady | 1326.60 | 1473.84 |
+| 实际首张清晰画布 | 8444.55 | 4860.58 |
+| 像素合成 compose | 4846.69 | 3019.87 |
+| 尾部 warm | 2059.74 | 310.61 |
+| 读取完成后的画布等待 | 7117.95 | 3386.74 |
 
-## 历史修复：0.16.1 落笔显示稳定性
+- 安装版缩放实际首帧约 4～39 ms，actualSize 约 11 ms、平移约 8 ms；峰值 commit 约 487.39 MiB。
+- 某些步骤约 2.8 秒是在等恢复等后台任务全部空闲，不能当成界面冻结或停止后锐化。
+- `baseline/result.json` 为旧安装；`final/result.json` 为候选（首帧约 4.35 秒）；正式安装以 `installed-project/result.json` 为准。
+- `installed-project-measurement.json` 记录进程内存/原件保持；`candidate-runtime/summary.json`、`installed-runtime/summary.json` 为运行时验证。
+- 中间移动失败已由最终 `move-guards.xml` / `gui-delivery.xml` 通过结果覆盖；不要把旧失败日志当成尚未修复。
 
-- 根因是静态源/交互预览采样不同，以及小画布落笔GPU/CPU切换；并非笔迹坐标需要取整。
-- 画笔/橡皮擦使用一致的原像素清晰源和缩放层级；大画布保留清晰视口的范围、采样密度及插值。后台增量合成，同一事务允许连续发布中间帧；取消后的过期任务主动刷新当前版本。
-- 7组新增测试覆盖小/中/6500×4200大画布、37%/83%/137%缩放、橡皮擦、连续绘画、撤销和Esc；100%和150%显示缩放下，未涂画区域变化像素均为0。
-- brush_tests 17 passed/0 failed（辅助重启fixture主流程跳过1项）；sourcePixelsAndToolbar通过；实际交付EXE打开/落笔/撤销通过。
-- 证据：windows-qt/validation/brush-0.16.1；发布说明：windows-qt/docs/RELEASE-0.16.1.md。后文0.16.0测试记录保留为历史，不混作本轮结果。
+## 6. 未解决问题、限制与推测
+- **确认仍有性能空间**：该文件读取后仍等约 3.39 秒才能显示完整清晰画布，主要成本是约 3.02 秒 compose，尚非瞬时。
+- **确认当前状态**：最近任务实现、定向验证、正式安装均已完成；没有记录中的未处理生产正确性失败。本次只做交接。
+- **未验证推测**：效果预处理、最终精确块合成/复制可能继续优化；必须重新分段测量，不把推测写成已定位热点。
+- 不能由本机单样本推导所有大文件性能；旧 188 MB PSD、候选版与正式版测量需分别标注。
+- 未完成真实数位板硬件、所有外部 PSD、高 DPI/断电故障的穷尽验证；CI Mesa 只用于正确性，不能声称实测硬件 GPU 性能。
+- 历史测试已通过不代表新修改免测；也不构成重跑全套的理由。后续按影响范围选必要用例。
 
-## 2. 技术栈与关键架构（已确认）
+## 7. Git、安装与证据位置
+- 实际根目录分支：`codex/qt-native-migration`。
+- HEAD：`854f10d530bc8df46240de8a2cb434a17dfe38fb`。
+- 提交标题：`Avoid repeated shadow preparation and accelerate exact native canvas display in 0.18.19`；仅本地提交，没有推送。
+- 交接前未提交状态：`M DEVELOPMENT_CONTEXT.md`、`M 需求与回复记录.md`、`?? outputs/`；业务代码已在上述提交。
+- 旧根 `E:/Compositor` 分支 `codex/windows-advanced`；其交接文档被 `.gitignore` 忽略，因此同步后可能仍显示 Git 干净。
+- 正式程序：`C:/Users/17188/AppData/Local/Programs/CompositorZH-Native/PrismPhotoStudio.exe`。
+- 预览程序：`E:/Compositor-qt/windows-qt/run/Compositor-Native/PrismPhotoStudio.exe`。
+- 构建程序：`E:/Compositor-qt/windows-qt/build/Release/Release/PrismPhotoStudio.exe`。
+- 三处 EXE SHA256 一致：`7c30f600d37ccabbcb0108ac99db4cbe393f799631191bed55406f809fe82b61`。
+- QtADS DLL、PE/注册 DisplayVersion、payload/preview 清单已核对；详细哈希见 `verification.json`。
+- 正式安装注册项：`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\CompositorZH-Native`。
+- 用户设置：`C:/Users/17188/AppData/Local/Compositor/CompositorNative/native-settings.ini`，此次部署前后哈希不变。
+- 旧版备份：`E:/Compositor-backups/release-0.18.19-20261107`；符号：`E:/Compositor-backups/symbols/prism-0.18.19/<EXE SHA256>`。
+- 发布说明：`E:/Compositor-qt/windows-qt/docs/RELEASE-0.18.19.md`；长历史按需查 `需求与回复记录.md`。
+- 验证目录中的 `update-local.py` / `finalize-local.py` 是一次性交付脚本，含排他备份/输出要求，不要直接重跑。
 
-- C++20、Qt 6.11.3 Widgets、CMake、MSVC；Qt Advanced Docking System 管理停靠/浮动/自动隐藏面板。
-- 源码在 windows-qt/src：domain（Snapshot/Document/事务与历史）、raster（512像素瓦片/共享分页）、render、jobs、ui、interop、persistence。
-- Document 使用快照、写时复制像素及视觉版本；编辑事务对应一次撤销，不能为了提速丢掉最终输入或撤销语义。
-- QPainter/CPU 是主要显示路径，部分场景支持 GPU，不是“全部已GPU化”。清晰显示源、原像素表面、可见区域缓存共同支撑交互。
-- Scheduler 使用独立 QThreadPool，后台工作返回 GUI 线程发布；缩略图/恢复检查点低优先级。相机工作有独立调度器。
-- 默认像素分页驻留192MiB；原像素表面256MiB、显示表面64MiB；近期清晰源逻辑上限256MiB/4份，显示效果分页缓存96MiB。
-- 项目格式18，PSD 由原生导入/导出模块处理。保留用户源文件，不把扁平预览当成完成分层兼容。
-- 必要时查 docs/windows-format-v18.md、windows-qt/docs/PSD-ADVANCED-EDITING.md；格式改变才按规范升版本。
+## 8. 下一步可直接执行的任务（若用户继续要求优化）
+1. 进入实际 Qt 根目录，检查 Git 状态；保留上述文档改动和 outputs，不从旧 WebView2 工作树着手。
+2. 复用第 4 节真实工程，只读打开；新建唯一 benchmark outputRoot 和隔离 profile，不修改用户工程/默认配置。
+3. 先分开记录 documentReady、firstPaint、compose、warm、后台 idle；优先测量仍占主导的精确 compose 阶段。
+4. 优化时保持分数坐标、可编辑文字/样式、像素 oracle、剪贴基底、halo 预算、取消/join 和缓存失效规则。
+5. 仅按改动选择 alpha/core/paged/gui/zoom 用例；原生 oracle 与派生投影移动检查适合本次路径。
+6. 若进入已授权交付，备份并覆盖预览/正式程序，核对 EXE/PDB/DLL 和隔离运行结果；不杀用户进程、不推送。
 
-## 3. Git、版本与运行目录（本次核对）
-
-- 原生仓库：E:/Compositor-qt，分支 codex/qt-native-migration。0.17.0基线e15d16d；提交主题 Improve pen input and add multi-format brush import，准确HEAD用git log -1获取。
-- 产品版本 **0.18.3**；构建入口 windows-qt/CMakeLists.txt。
-- 本轮修改BrushProfile/ArtisticStroke、CanvasView笔输入、画笔库/工作室、设备校准/诊断、画笔导入、相关UI及回归、版本和文档。outputs/是既存未跟踪设计输出，不加入Git；以git status为准。
-- 原运行目录：E:/Compositor-qt/windows-qt/run/Compositor-Native。
-- 预览快捷方式：该目录/Prism Photo Studio.lnk；EXE为PrismPhotoStudio.exe，快捷方式使用该目录/PreviewProfile隔离配置。日常正式运行用桌面Prism Photo Studio.lnk。
-- 最终0.17.0 EXE SHA256：0e8e6dd04507987a2c957a8884a62076a782409e1279d23d8b0837fdcecae119。
-- 本轮回退：E:/Compositor-backups/native-0.17.0-20261029，含旧0.16.4 EXE与rollback.json；源码基线e15d16d。此前备份保持不变。
-- 本轮部署时未发现运行中的Compositor。此前0.16.3部署保留的运行目录/Compositor 中文版.previous-0.16.2.exe仍保留，不在本轮清理。
-- 旧仓库：E:/Compositor，分支 codex/windows-advanced，HEAD 9b43e80；核对时27项已跟踪修改、25项未跟踪条目。
-- 旧仓库改动集中在 windows/宿主、前端、存储、测试及 docs/，包含未提交迁移任务书等。它们是历史遗留，全部保留，不代为提交或清理。
-- 本轮只同步旧根目录的交接说明；精确状态用下方Git命令获取，勿把旧业务工作树当干净基线。
-
-## 4. 已完成与必须保留的产品决策
-
-- 已从WebView2迁至独立C++/Qt；当前开发不回到旧前端，也不再讨论更换框架。
-- 启动默认首页，不自动创建画板；首页与编辑工作区分开。布局按已审核设计实现，灰色系、圆角、小图标可原创调整，不能擅自重排。
-- Alt+滚轮缩放，普通滚轮上下滚动；空格/抓手平移。移动工具只移动素材，画板移动由画板工具负责。
-- 缩放步进滑轨位于顶部工具选项后的内部空白处，不能放回最左或窗口最右边；面板边缘留白保留。
-- 现有停靠/浮动/拖放组合/大小调节功能已存在，不能为简化按钮而删掉窗口管理能力。
-- 曲线两种模式、实时预览、双击节点编辑、悬停提示和工具属性跟随已在0.15.7交付，见 RELEASE-0.15.7.md。
-- 0.15.8优化PSD首次清晰源准备；0.15.9优化公共刷新、局部重绘、撤销缓存、属性预览、相机复用、分页锁和在途任务合并。
-- 0.15.9不再因任务开始/结束重建整棵图层树；结构不变时保留行对象。无实际内容变化不再上涨视觉版本。
-- 数值拖调仍一次事务，松手完整校验，Esc回滚；位置/透明度可复用已准备场景。其他属性保留后台预览。
-- 局部编辑保留小数坐标与精确像素；全局调整、填充、剪贴等保守走完整路径。绝不能用低清放大或强制坐标取整换取速度。
-- 先前高级PSD、智能对象、图层效果等兼容范围见 RELEASE-0.14.0.md、REQUIREMENTS-FIX-STATUS.md；不宣称完整Photoshop兼容。
-
-## 5. 九项清单已完成（0.15.10，第024条授权）
-
-| 项目 | 已交付行为 |
-| --- | --- |
-| 锁定图层 | 图层行锁标识；移动工具仍可选，属性跟随；不能移动/缩放/旋转/改内容。隐藏交互手柄，禁止行重命名与拖动。 |
-| 属性旋转 | 绕图片自身中心，中心不漂移；独立旋转图标和提示。 |
-| 角外旋转 | 角外旋转光标、角点与边缘缩放光标，命中互不冲突。 |
-| 点击防抖 | 超过系统拖动阈值才开始移动事务、场景准备和吸附；单击不改坐标、不增加撤销记录。 |
-| 图层右键 | 重命名/复制/删除/锁定解锁/编组取消编组/样式；保留已有多选，锁定和类型控制可用项。 |
-| 整数不透明度 | 属性面板和图层列表均整数0～100%、1%步进；内部仍0～1。 |
-| 面板简化与恢复 | 去掉重复收起、单独浮动及重复最小化按钮；保留拖放停靠/浮动/组合/宽高调节。重开和重启恢复；侧栏展开状态、收起组位置尺寸及整体隐藏标记都保存。 |
-| 顶部双箭头 | 已删除撤销/重做两个图标按钮及空位，保留命令和快捷键。 |
-| 上次颜色 | 选色确认即持久化并同步所有文档，新建/重启继承双颜色；蒙版临时黑白不污染。 |
-
-- 工作区先恢复再显示，首页保存编辑布局快照，避免启动/新建时把列宽挤成160px；用户未重置就不恢复默认布局。
-- “展开并停靠”恢复组顺序、当前标签、隐藏成员及原邻接位置。浮动窗口位置超出当前屏幕时仍有找回逻辑。
-- 详情 windows-qt/docs/RELEASE-0.15.10.md，实际界面 windows-qt/validation/interaction-0.15.10/runtime-verified/workspace-restored.png。
-- 历史原件：E:/Compositor/需求文档/Compositor统一需求文档_20261028.docx；UI稿：E:/Compositor-qt/outputs/ui-review-20261027/Compositor全套UI设计审核稿.docx。
-
-## 5A. 画笔库与工作室已完成（0.16.0，第025条）
-
-- 26支内置笔刷（22支CC0 MyPaint classic参数＋4支本项目定义），分类、搜索、收藏、最近使用、自定义副本、重命名、重置/删除。
-- libmypaint 1.6.1（ISC），json-c 0.18（MIT），fastapprox（BSD）；没有引入Krita/MyPaint应用GPL代码。依赖源码已在third_party，不重新下载/安装。
-- 自建Qt画笔工作室：六组设置、真实引擎试画、暖白/深色底、保存/另存/取消。大小1～1000，硬度、不透明度、流量、间距、稳定、圆度、角度、颗粒、散布、压力大小/流量/不透明度、最小直径、曲线、喷枪。
-- 保留选区、图层变换、蒙版、橡皮、锁定拦截、一笔一次撤销/Esc；修复初次单击未产生笔迹，并在收笔补齐平滑末点。
-- 压力不透明度是逐区域覆盖上限，与可累积的压力流量不同。鼠标恒定压力。数位笔压力/倾斜事件已接入并做Qt事件模拟测试，但没有真实数位板硬件手感验证。
-- 参数按笔刷保存；画笔/橡皮分别记住选中笔刷。独立进程重启及新建文档继承已验证。
-- 画笔专项8个主要用例通过；旧画笔/选区/事务3项、上一轮编辑交互/面板重启2项通过。未跑全量测试。
-- 16000×12000画布、1000px柔边、24次输入引擎合计164ms，驻留22MiB；不是帧率/复杂PSD性能保证。
-- 原位运行EXE首页、打开测试画布、真实单击绘画及撤销验证passed=true。证据windows-qt/validation/brush-0.16.0/；界面截图verified/，最终专项verified/，runtime-verified/为交付EXE验证。
-- 使用说明windows-qt/docs/BRUSH-STUDIO.md；发布说明RELEASE-0.16.0.md；许可证licenses/BRUSH-NOTICES.md。
-- 尚不支持Procreate笔刷文件、任意图像笔尖导入、双重笔刷或完整湿颜料模拟。旧版性能与PSD边界仍适用。
-
-## 6. 相关代码入口（只检查本次需要的部分）
-
-- 画笔：src/raster/brush-profile.*、artistic-stroke.*、brush-stroke.*；UI：src/ui/brush-library.*、brush-studio.*；资源：src/brushes/；输入：canvas-view.*；专项：windows-qt/tests/brush-tests.cpp。
-
-- 锁定选择/点击手势/移动预览：windows-qt/src/ui/canvas-view.cpp、canvas-view.h。
-- 变换命中、光标：windows-qt/src/ui/transform-view.cpp；几何语义：src/domain/free-transform.cpp、affine.cpp、layer-commands.cpp。
-- 属性旋转/不透明度/图标：src/ui/layer-inspector.cpp、inspector-layout.cpp、editor-number.h；图标资源在src/ui/icons/。
-- 图层行、锁图标、右键菜单：src/ui/main-window.cpp、layer-thumbnails.cpp、workspace-compatibility.cpp；复用现有QAction/图层命令。
-- 面板标题栏/保存恢复：src/ui/panel-workspace.cpp、panel-workspace.h、panel-rail.cpp、reference-workspace.cpp；配置入口main-window.cpp、preferences-dialog.cpp。
-- 顶部撤销/重做图标：src/ui/reference-workspace.cpp及workspace-compatibility.cpp，定位按钮而不是删除其命令。
-- 前景/背景色：src/ui/canvas-view.cpp::setToolColors、color-sampling.cpp、main-window.cpp和preferences-dialog.cpp中的初始化/设置保存。
-- 性能约束：src/render/paged-compositor.cpp、compositor.cpp；src/raster/tiled-image.cpp；src/jobs/scheduler.cpp。
-- 现有专项：windows-qt/tests/panel-workspace-tests.cpp、curve-tools相关测试入口curve_properties_tests、zoom-presentation-tests.cpp、psd-open-tests.cpp、core-tests.cpp。
-
-## 7. 已知问题与证据边界
-
-### 已确认
-
-- 本轮根因：移动命中跳过锁定图层；点击松开仍执行吸附；排版阶段覆盖不透明度精度；ADS未保存侧栏弹出状态；首次首页恢复顺序覆盖默认列宽。这些已修复。
-- 本轮专项通过：editingRequirements、restartPersistence、dragAndColumn、persistentFlyoutAndColumnResize、collapsedGroupPlacement（panel_workspace_tests）。没有运行全量测试。
-- 独立进程连续两次重启：分组、标签、关闭成员、侧栏展开、双颜色一致；面板340×425、浮动(168,157,340,420)；收起再停靠300×313。
-- 最终原运行目录EXE真实PSD打开/连续拖动/撤销通过，runtime-verified/result.json passed=true。41个不同状态34次显示更新；打开8.73s、撤销131ms。这不是帧率保证。
-- 首次GUI计划缺少immediateScreenshot而退出，修正计划后在runtime-final重新运行；原runtime失败证据保留，不是像素或拖动断言失败。
-- 0.15.9既有性能证据：局部更新445ms vs全幅13.25s，RGBA差0；大图重采样准备仍33.97s、辅助工作约4.99s。本轮未重跑这些基准，仍可能等待。
-- Qt测试期间已有QFont::setPointSize(-1)警告，本轮未扩展修复字体初始化。
-- 不宣称所有PSD/复杂效果完整兼容；兼容边界见PSD-ADVANCED-EDITING.md及RELEASE-0.14.0.md。
-
-### 未验证
-
-- 本轮没有对所有外部PSD、跨显示器DPI组合、异常断电做穷举验证；不能把已通过的正常退出重启说成异常断电保证。
-- 新的流畅度问题应先复现并定位，不假定都由同一缓存或刷新路径造成。
-
-## 8. 下一步直接入口
-
-1. 切到E:/Compositor-qt，读取本文、AGENTS.md、git status和git log -1。当前九项交互与画笔库/工作室已交付，等用户给出新的任务，不重复实施。
-2. 若用户反馈面板，先保留其PreviewProfile/native-settings.ini；从panel-workspace.cpp及0.15.10专项复现。不要默认重置用户布局。
-3. 新问题只检查相关代码；延续原生架构和现有布局，不降低清晰度，不重复安装依赖。
-4. 有明确修改授权后完成必要GUI验证，原位更新运行目录；按当轮授权提交，不推送、不ZIP。
-
-## 9. 必要命令（PowerShell）
-
+## 9. 必要命令（PowerShell；按需执行，不是要求现在重测）
 ```powershell
 Set-Location E:/Compositor-qt
 git status --short --branch
-git log -1 --oneline
-git -C E:/Compositor status --short --branch
-$env:PATH='E:/Compositor-qt/windows-qt/.tools/bin;'+$env:PATH
+$env:PATH = 'E:/Compositor-qt/windows-qt/.tools/bin;' + $env:PATH
 cmake --build windows-qt/build/Release --config Release --target compositor --parallel 4
-# 按改动选择已有目标；不要默认构建/运行整个测试集。
-cmake --build windows-qt/build/Release --config Release --target panel_workspace_tests --parallel 4
-& 'windows-qt/build/Release/Release/panel_workspace_tests.exe' -functions
-# 从列出的实际函数中选择必要用例，勿猜测函数名或改低验收阈值。
-& 'windows-qt/run/Compositor-Native/Compositor 中文版.exe' --diagnostics
-# 实施并验证后才运行以下原位更新；无ZIP/安装步骤。
-python -X utf8 windows-qt/scripts/deploy-preview.py
+# 仅构建受影响测试；其他 target 先核对 CMakeLists.txt
+cmake --build windows-qt/build/Release --config Release --target gui_tests --parallel 4
+& ./windows-qt/build/Release/Release/gui_tests.exe -functions
+# 针对派生页移动；QtTest 输出参数包含逗号时加引号
+& ./windows-qt/build/Release/Release/gui_tests.exe derivedShadowPagesKeepMoveOriginAndUndo
+# 原生完整像素对照（只读、相对耗时，仅必要时运行）
+$env:COMPOSITOR_SOURCE_ORACLE = 'D:/2026/重生纪元·恐龙AI创作专项赛/跟着暴宝旦宝游恐龙园/06_展板交付/跟着暴宝旦宝游恐龙园.ccompx'
+& ./windows-qt/build/Release/Release/gui_tests.exe nativeProjectSourcePixelReference
+Remove-Item Env:COMPOSITOR_SOURCE_ORACLE
+# 安装版隔离检查；output 必须使用新的、不存在的目录
+$handoffRun = 'windows-qt/validation/runtime-' + (Get-Date -Format 'yyyyMMdd-HHmmssfff')
+python windows-qt/scripts/verify-native-runtime.py --output $handoffRun --installed 'C:/Users/17188/AppData/Local/Programs/CompositorZH-Native/PrismPhotoStudio.exe'
 ```
+- 通用入口：`PrismPhotoStudio.exe --benchmark-plan <plan.json>`；可参考最近证据中的 plan，替换 outputRoot 为全新路径。
+- 诊断入口：`PrismPhotoStudio.exe --diagnostics --profile <isolated-dir>`；不要让测试写入默认配置。
+- 单套 runner：`python windows-qt/scripts/verify-native-suite.py --suite <executable-name-without-exe> --output <new-dir>`。
+- 缩放测试源为 `windows-qt/tests/zoom-presentation-tests.cpp`；关注 `sourcePixelsAndToolbar`、`largeSourceStaysSharpDuringEveryGesture`。
+- SDK/依赖复用 `windows-qt/.tools`。CI 软件 GL：`QT_OPENGL=software`，`QT_OPENGL_DLL` 指向 `.tools/ci-opengl-26.2.6/opengl32.dll`；不要将 Mesa 部署到正式安装。
 
-- 既有构建产物：windows-qt/build/Release/Release；无需重新安装Qt/MSVC或依赖。
-- 扩展必要性能验证才用psd_open_tests、zoom_presentation_tests、core_tests，具体已验证函数见RELEASE-0.15.9.md；不是compositor_tests。
-- 真实PSD只读样本：D:/2026/2026第五届“文化西藏”创意大赛/藏境拾光_03_扑克牌与包装.psd。
-- PSD测试变量：COMPOSITOR_ZOOM_PSD；证据变量COMPOSITOR_TEST_EVIDENCE或COMPOSITOR_ZOOM_EVIDENCE，分别对应具体测试程序。
-- 实际GUI计划入口：EXE --benchmark-plan <JSON>；复用validation/flow/release-plan.json格式，但必须指定**不存在的新outputRoot**，不要覆盖既有证据。
-- 本轮已完成构建和必要GUI检查。没有新改动/失败/未解决疑点时不要重复跑测试。
+
+## 2026-11-07 续接：云端 AI 面板首版代码（未发布）
+- 实际目录仍为 `E:/Compositor-qt`，分支 `codex/qt-native-migration`，基线 HEAD `7406030`。本轮代码未提交；原有交接文档、需求记录、outputs 改动保留。
+- 用户确认后开始实现：右侧 AI 面板内部单列上下排列；配置入口为“首选项 → AI 服务”，面板设置按钮直达该页。不是强制将 AI 与图层拆成上下两块。
+- 已实现火山方舟、腾讯 TokenHub 混元和 OpenAI 的文字生成/当前图层改图适配。火山默认 `doubao-seedream-5-0-260128`。混元支持 v3、v3.5；仅展示已实现的两个操作，局部重绘、扩图尚未实现。
+- 结果直接写为新栅格图层，原素材保留并隐藏，单步撤销；改图按原位置等比放置，无输出像素重采样。源工程改变则结果隐藏并标记旧版本；关闭工程后可将结果另开为新工程。切换标签不会写错工程；取消不会添加图层。
+- 密钥通过 Windows Credential Manager 按 profile/服务商/接口地址绑定，不写 INI、工程、源码。没有预填聊天中的临时密钥。本轮付费生图调用 0 次，未上传个人作品。
+- 编码、HTTP、解码和切片在后台任务运行。当前版本每任务保留 384 MiB 预算至请求结束；等待期间其他后台工作可能排队。没有自动付费重试、失败切换服务或自动降质。
+- 新模块：`platform/cloud-ai.*`、`domain/cloud-ai-commands.*`、`ui/cloud-ai-panel.*`、`ui/ai-service-settings.*`。入口与兼容修改涉及 panel-workspace、preferences-dialog、dialog-layout、main-window、workspace-panels；无工程格式变化，仍 v19。
+- 构建 compositor / cloud_ai_tests / panel_workspace_tests / gui_tests 已通过。最终 Windows 原生测试：cloud_ai_tests 13/13（含初始化清理）、首选项保存 3/3、面板生命周期及跨进程恢复 4/4；详见 `windows-qt/validation/cloud-ai-development/summary.json` 和 `*-final.xml`。早期首选项布局崩溃已经修复，不能把旧 preferences.xml 当作当前结果。
+- 实际界面截图位于该验证目录 `native-screenshots/ai-workspace.png`、`preferences-ai-tab.png`。截图只用空白合成工程，设置截图的密码圆点来自已取消的模拟密钥。
+- 说明和官方 API 合同链接见 `windows-qt/docs/CLOUD-AI.md`。只完成编译与本地模拟/原生 UI 验证，未真实付费生图验收、未打包、未覆盖安装、未推送 GitHub。编译产物仍沿用 0.18.22 开发版本号；正式交付前需单独升版并按公开包过滤规则打包。
+
+
+## 2026-11-07 0.18.23 覆盖安装完成
+- 用户明确要求覆盖安装，随后要求不要多余测试。本轮仅在打包前验证候选程序，收到该限制后不再运行功能测试；安装后只核对安装退出码、文件哈希、版本和设置。
+- 版本已升至 0.18.23，NSIS 安装退出码 0。正式目录 `C:/Users/17188/AppData/Local/Programs/CompositorZH-Native` 与预览目录 `windows-qt/run/Compositor-Native` 已同步更新。未结束用户进程，未自动打开用户工程。
+- 构建、预览、安装 EXE SHA256 一致：`80fabea73ce0277d4ee11cd5ca391b1730f0a46f49c258649dafb772eead0892`。系统卸载项 DisplayVersion=0.18.23；原 native-settings.ini 哈希保持不变。
+- 旧版完整备份：`E:/Compositor-backups/release-0.18.23-20261107-cloud-ai`。安装证据：`windows-qt/validation/cloud-ai-install-0.18.23/installation.json`；独立候选启动/编辑/保存/重开检查结果在该目录 candidate-runtime/summary.json。
+- 安装包：`windows-qt/dist/candidate-20261107-213503/PrismPhotoStudio-0.18.23-x64-Native-Setup.exe`，同目录有 SHA256SUMS.txt。沿用过滤打包流程，排除应用源码、内部文档、PDB 和个人作品，保留第三方对应源码/许可。
+- 尚未提交或推送本轮 AI 代码，也未更新公开 GitHub Release；真实付费生图调用仍为 0。不要把前一节“未安装/仍0.18.22”当成当前部署状态。
+
+
+## 2026-11-07 0.18.24 启动崩溃修复，已本地覆盖
+- 用户反馈双击打不开。0.18.23 在真实旧配置下崩溃，转储确认 `ads::CDockWidget::setAutoHide → PanelWorkspace::initialize`：恢复旧工作区后，新 AI dock 没有 dock area/container，迁移代码对其调用 setAutoHide 导致空指针访问。与 API 密钥无关。
+- 修复 `PanelWorkspace::restoreLayout`：成功恢复旧布局后，若 AI dock 被 ADS 留为 detached，通过 manager 的 addAutoHideDockWidget 挂回右侧栏；随后迁移、主页切换、再次导入旧布局均可安全执行。
+- 升版 0.18.24，构建 compositor 和 cloud_ai_tests。只运行 `legacyLayoutRestoresAiPanel`：从真实旧 INI 只读提取布局，写入临时配置，验证首次启动和再次恢复旧布局，结果通过；遵循用户不要多余测试的要求，未重跑全套。
+- 已覆盖正式安装及本地预览 EXE，更新卸载项版本和本地 payload 清单，保留全部用户设置与 Windows 凭据。热修复备份在 `E:/Compositor-backups/release-0.18.24-20261107-startup-fix`。证据：`windows-qt/validation/startup-fix-0.18.24/deployment.json`。
+- 已使用正式默认配置打开安装程序，PID 34664，窗口 Prism Photo Studio 可见、响应正常、无新崩溃记录，留给用户操作。没有强制结束用户进程，没有发起 AI 请求。
+- 本轮是本地热修复，尚未重打独立安装包或推送。0.18.23 的候选安装器包含启动缺陷，不应继续分发或重装；下次发布须从 0.18.24 或更新源码重新打包。
+- 火山 API 已在前一轮按用户授权保存到 Windows 凭据管理器，默认配置选择 ark，模型 doubao-seedream-5-0-260128；记录中不要写入密钥。
+
+
+## 2026-11-07 0.18.25 局部修图及尺寸保持，已覆盖安装
+- 用户确认实施局部修图，整图/局部改图保持画布中的原尺寸，完成后覆盖安装，明确不做多余测试；安装期间又授权配置 OpenAI API。
+- AI 面板新增“局部修图”，以当前素材和发起时的选区为目标。空选区禁用生成。只发送选区包围框加 8%（16～128 像素）邻近参考与灰度范围示意，三家服务分别映射多参考图格式。选区通过原图层逆变换映射到局部像素，沿用选区 alpha/羽化。
+- 整图/局部改图使用不缩小原素材的补边对齐接口比例，结果去除补边并映射回原像素网格；保留原图层像素宽高、x/y、scale/scaleY、rotation、skew 和翻转。结果比例异常拒绝回填，不再等比缩小放入原图范围。
+- 局部结果以原像素 COW 页为底，通过选区 alpha 融合生成区域；覆盖为 0 的源 RGBA 字节保持不变。直接写入完整新图层并隐藏原层，单步撤销。蒙版/图层样式沿用；画布扩图仍未实现。
+- 仅检查 5 个直接相关用例：整图尺寸/比例回填、含旋转缩放的局部像素保护与羽化、三家范围示意格式、面板选区快照、几何/撤销/旧状态保护。全部通过。早期 QImage 格式/色彩空间元数据比较差异已改为真实像素哈希对比验证通过，见 geometry-final.xml；其余见 focused.xml。没有付费生图、没有重跑全套。
+- NSIS 安装器退出码 0；正式安装与本地预览均更新至 0.18.25，原设置在启动前哈希保持。EXE SHA256：`9e02ab0c7b4d9084ae83eee4986395b68868c9eb162d30b5d1502fd52879ba9e`。原默认配置启动后窗口可见、响应正常，PID 53120，留给用户操作。
+- 旧版备份：`E:/Compositor-backups/release-0.18.25-20261107-local-retouch`。安装器：`windows-qt/dist/candidate-20261107-225651/PrismPhotoStudio-0.18.25-x64-Native-Setup.exe`，同目录有校验文件。仅过滤后的应用包，无应用源码、个人作品、内部文档或 PDB；保留第三方源码与许可。
+- 安装证据：`windows-qt/validation/local-retouch-0.18.25/installation.json`。实现/说明在 cloud-ai-commands、cloud-ai-panel、cloud-ai 适配器以及 docs/CLOUD-AI.md、RELEASE-0.18.25.md。工作树仍未提交/推送，公开 GitHub Release 未更新。
+- OpenAI 密钥按用户授权保存在 Windows Credential Manager，作用域是正式默认 profile + openai + 官方 https://api.openai.com/v1。回读一致，不写入 INI/仓库。应用已有默认模型 gpt-image-2；当前服务商选择仍是 ark，用户在 AI 面板切换 OpenAI 即可使用。火山凭据保留。不要在交接、日志或说明中记录密钥。
+
+
+## 2026-11-07 0.18.26 OpenAI 模型档位与自动比例，已覆盖安装
+- 用户确认加入 Image 2/2.5/2.6 的模型设置，并延续前面确认的改图比例跟随素材方案。没有调用付费 API，未验证账号的新模型权限，不做自动服务/模型降级。
+- 面板模型下拉包含 gpt-image-2、2.5 Sunburst/Flare、2.6 Sunburst/Flare，并保留首选项中的自定义 ID。Image 2 显示 low/medium/high/auto，2.5/2.6 加 xhigh/max；仅 2.6 显示并发送 complexity=low/medium/high。默认 high 质量、medium 复杂度，各模型分别保存选项，切换服务隐藏不支持的字段。网络请求传递明确字段，错误组合在提交前拒绝。
+- 生成比例默认跟随整图、选区加上下文或文字生成的画布比例；支持手选常见比例及自动/指定近似长边。cloudAiOutputSize 选择满足模型边长、面积和比例限制的尺寸，优先保留比例，面板显示实际宽高与补边提示。OpenAI 使用 16 倍数、3:1 比例上限、3840 边长及 655360～8294400 像素范围；超范围原图仅调整请求分辨率，回填仍保持原尺寸和变换。
+- prepareCloudAiEdit 改为最少整数像素补边，避免旧 gcd 整倍数算法对小图产生不必要的大面积补边。cloudAiEditRect 共用整图/局部参考范围计算，结果比例按请求尺寸校验并允许像素取整误差。
+- 本轮只检查参数映射/能力限制、模型切换保存及实际请求参数、自动比例、原几何/像素保护共 5 个相关用例，全部通过。早期超宽比例边界用例失败已修正：先约束到模型比例上限再选尺寸，dimensions-final.xml 通过；其余通过见 focused.xml。无全套回归。实际面板图：validation/ai-options-0.18.26/screenshots/openai-26-panel.png（合成素材、测试配置）。
+- 已完成 0.18.26 NSIS 覆盖安装并同步本地预览，安装退出码 0，原设置启动前哈希不变，火山/OpenAI 凭据保留。EXE SHA256：`1329d76db9194b67f65c38f15b9e7b1c3f324f5a337bf165da63ce3ddd36dde6`。正式程序已打开，PID 10420，窗口可见且响应正常，留给用户。
+- 安装包：`windows-qt/dist/candidate-20261107-234613/PrismPhotoStudio-0.18.26-x64-Native-Setup.exe`；同目录有 SHA256SUMS.txt。旧版备份：`E:/Compositor-backups/release-0.18.26-20261107-ai-options`。安装证据：`windows-qt/validation/ai-options-0.18.26/installation.json`。
+- 打包继续排除应用源码、内部文档、PDB、个人作品，保留第三方对应源码和许可。未提交/推送本轮工作树，公开 GitHub Release 尚未更新。后续不要把 0.18.25 当成最新本地安装版本。
+
+
+## 2026-11-08 0.18.27 透明 PNG、Ark 参数与错误说明，已覆盖安装
+- 用户要求生成图片支持 PNG 透明底；开发期间又反馈火山 HTTP 400，并要求核对 Doubao-Seedream-5.0-lite 官方文档。两个请求均纳入本轮；没有发起真实生图或反复消耗额度。
+- OpenAI 已加入“输出背景”：auto / transparent / opaque，按模型记忆。已知支持模型固定请求 output_format=png，不发送有损压缩参数。透明模式追加真实透明背景要求，保留 alpha/半透明边缘；Image 2 标注为预览能力。三项针对性检查（参数、图层/PNG alpha、面板设置）通过，证据 focused.xml。
+- 官方核对：当前 Ark Model ID doubao-seedream-5-0-260128 正确，支持别名 doubao-seedream-5-0-lite-260128；文/图生图均用 /api/v3/images/generations，参考图用 image。Lite 支持 output_format=png/jpeg、2K/3K/4K 或明确宽高，总像素 3686400～16777216，比例 1/16～16。Lite 不支持 fast 优化；background=transparent 当前官方仅列 Pro/Flash，并有单张带 alpha 参考图的限制，不应给 Lite 混传该参数。
+- 明确纠正：用户截图的 1920×1920=3686400 符合官方最低像素条件，不能把它直接判定为 HTTP 400 根因。旧版本丢弃了响应正文，因此当前根因仍未确认；需下一次用户主动请求返回的具体服务商说明。尚未验证真实接口恢复，不能宣称已修好服务端错误。
+- 本轮 Ark 5.0 请求 PNG，Lite/4.x 显式 sequential_image_generation=disabled。Lite 隐藏 1024/1536 长边选项，低分辨率目标优先选择常规 2048 方形像素预算；有效性下限仍是官方 3686400，并非强制改成 4194304。面板说明 Lite PNG 不代表透明，透明底可选 OpenAI。
+- HTTP 错误解析受限 JSON 的 error.code/message，保留安全状态/错误码；正文说明脱敏（密钥、提示词、URL、长数据）后只在内存传入请求面板，不经 Scheduler 错误日志写入。错误不自动重试。CloudAiServiceFailure/CloudAiServiceError 是该桥接类型。新增 mock 400/尺寸回归通过，证据 service-error.xml。
+- 已完成 0.18.27 NSIS 覆盖安装与预览同步，原配置启动前哈希保持、Windows 凭据保留，安装退出码 0。EXE SHA256：`5004c8aad681970d741d32a176edfc736f83f496ac99ae6c1ef4c3a26db633cd`。安装版启动后窗口可见、响应正常，PID 38620，留给用户操作。未强制结束用户进程。
+- 最终安装包：`windows-qt/dist/candidate-20261108-002604/PrismPhotoStudio-0.18.27-x64-Native-Setup.exe`。同版本先前打的中间包未交付，不应用它们替代最终包。备份：`E:/Compositor-backups/release-0.18.27-20261108-transparent-ai`。安装记录：`windows-qt/validation/transparent-ai-0.18.27/installation.json`（ark400CauseConfirmed=false）。未提交、未推送、未更新公开 Release。
+- 官方来源：https://console.volcengine.com/ark/region:cn-beijing/docs/image-generation-api 、https://docs.volcengine.com/docs/ark/model-list 、https://developers.openai.com/api/docs/guides/image-prompting 。仅使用对应 Ark 直连文档，不混用 LAS 或第三方代理的限制。
+
+
+## 2026-11-08 0.18.28 首页最近项目临界换行闪烁，已覆盖安装
+- 用户明确圈出首页“最近项目”列表，补充窗口宽度刚好放不下时会闪。定位范围是 RecentGrid，而不是编辑画布或 AI 面板；不要将此前笼统“画布闪烁”当成 GPU 问题。
+- 复现证据：三张合成卡片，窗口 1442×920，viewport 1074×566，原 grid 358×308，第三张被 QListView 放到 (0,308)，虽然 3×358 恰好等于 viewport 宽。错误多出一行、scroll maximum=50。baseline-repro.txt 明确失败。静置事件统计本身为 0，未声称复现无限空闲重绘。
+- 修复 workspace-welcome.cpp::RecentGrid：垂直滚动条固定占位、横向滚动条关闭；计算可用宽度减去 1 个逻辑像素，防止精确右边界触发额外换行；先设置真正变化的 grid，再让 base resize/doItemsLayout 完成本次布局。
+- 唯一定向回归 recentGridSettlesWithoutRepaintLoop 通过，涵盖 12 个临界窗口宽度、三张卡片的预期行号、静置 resize/paint/layout 次数。修复后同尺寸 grid=357×308，第三张位于 (714,0)，scroll maximum=0，静置计数仍为 0。证据 windows-qt/validation/home-flicker-0.18.28/fixed.xml、fixed.txt。没有重跑其他性能/AI 测试。
+- 使用 Computer Use 的 @oai/sky 查看实际运行窗口，确认首页没有待编辑文档后正常 Alt+F4 退出旧版。没有强制结束用户进程。所有截图仅用于排错，不保存/打包用户作品。
+- 已通过 NSIS 覆盖安装 0.18.28，预览版同步，配置文件安装前后哈希一致，工程/密钥保持。备份 E:/Compositor-backups/release-0.18.28-20261108-home-flicker。最终 EXE SHA256：d9eac3fc3a550742f328881a6e524e439f7c66ce2c3f86c70ebb5b6e2da39be9。
+- 安装包 windows-qt/dist/candidate-20261108-004016/PrismPhotoStudio-0.18.28-x64-Native-Setup.exe；安装记录 validation/home-flicker-0.18.28/installation.json。正式启动 PID 54880，使用 Computer Use 重新获取窗口后确认版本 0.18.28 可见；在用户原先会换行的同宽窗口，三张真实最近项目卡片已同排展示。launch_app 首次报告未找到窗口，但随后 list_windows/get_window_state 成功；这是发现延迟，不是启动崩溃。
+- 工作树仍未提交或推送，公开 GitHub Release 未更新。此前 Ark HTTP 400 根因仍未收到用户的新服务商说明，不要因本轮首页修复而标记它已解决。
+
+
+## 2026-11-08 0.18.29 AI 结果位于原图层正上方，已覆盖安装
+- 用户要求生成图片放在原图层的上一层。此前整图/局部改图通常已相邻，但文字生成和旧状态结果会放到工程顶层。本轮统一插入位置。
+- insertCloudAiLayer 使用 sourceId（改图）或任务捕获 Snapshot.activeId（文字生成）作锚点，插在当前文档中该图层的后一项，继承其当前 parentId，保持同组相邻。完成时选中其他图层不会改变目标；新层仍被选中。文字生成不上传/隐藏原层，改图保留既有隐藏原层、旧状态结果隐藏标注和单步撤销行为。
+- 原锚点被删除时，在 edit 事务前拒绝放到无关位置；面板原有保留结果/作为新工程打开流程承接。没有图像/API 参数改动，无格式升级，仍 v19。
+- 仅两项定向用例：generatedLayerUsesCapturedAnchor（普通层序、切换选择、改图、旧状态、删除锚点、撤销）和 generatedLayerKeepsAnchorGroup（组内相邻）。均通过。初始组测试缺少 collapsed 字段导致假数据校验失败，补齐 fixture 后 group-final.xml 通过；普通用例通过记录在 focused.xml。没有真实生图或全套回归。
+- 已通过 NSIS 覆盖安装 0.18.29、同步预览版，配置安装前后哈希一致，API 凭据保留。备份 E:/Compositor-backups/release-0.18.29-20261108-layer-placement。EXE SHA256：eb728e747effc378919d39f8ecd769846d0612ad03ea5ae1de4d01d446d34ccb。
+- 安装包 windows-qt/dist/candidate-20261108-005311/PrismPhotoStudio-0.18.29-x64-Native-Setup.exe。证据 validation/ai-layer-placement-0.18.29/installation.json。Computer Use 重新获取窗口后确认正式版首页显示 0.18.29；用户浏览器在前，未为验证再打断其阅读。没有强制关闭用户进程。
+- 本轮仅更新后续生成结果的自动插入逻辑，没有重新排列用户现有工程中的图层。源码/文档仍未提交或推送，公开 GitHub Release 尚未更新。此前 Ark 400 根因仍待用户提供新版服务商说明。
+
+
+## 2026-11-08 0.18.30 污点修复画笔性能，已覆盖安装
+- 用户反馈污点画笔太卡。本轮仅检查 retouch-view/canvas-view 相关路径，未扫描整个仓库、未重新安装依赖、未调用任何付费接口。
+- 热点：原 retouchDabs 每个队列点重建取样缓存，污点匹配复制并转换约 5 倍笔径的邻域；hasLayerEffects 时 compositor::render 还会先合成整张画布。光标只在后台结果发布后得到刷新。
+- 新 RetouchSampler 每笔捕获不可变取样基线，污点匹配按原分辨率读取 512×512 像素块，QCache 上限 32 块（32 MiB；不含原文档/分页效果底图）。带效果的基线在后台每笔只 renderTiled 一次，再从分页图取样。缓存跨该笔后台任务复用，结束/取消释放，旧任务持有独立 shared_ptr 不影响新笔。
+- 保留 16 个方向、24 个环采样、原步距/压感/渐变/选区/混合算法，不简化质量。普通 heal 和 clone 经像素对照发现瓦片方式在样本中有差异，因此保留原取样路径，只优化用户要求的 spotHeal；不要把中间 candidate.xml 中的 heal 失败当成最终问题。
+- retouchTo 独立刷新光标；修复工具加入已有普通画笔的原生源图增量呈现路径（managed preview、source presentation、sharp camera、priority），保持画布取样一致并避免同步界面合成。源/目标工程内容和文件格式未变，仍 v19。
+- 3 项定向检查通过：retouchStrokePixelOracle（spotHeal/heal/clone 与修改前的像素哈希相同）、spotHealingAndSelectionBoundary、spotHealingCursorAndCancellationStayResponsive（后台阻塞时光标仍刷新，异步完成/撤销/取消无迟到写入）。证据 validation/spot-heal-0.18.30/final.xml、final.txt、comparison.json。
+- 同一合成样本（1200×900、带半透明纹理及分数坐标/旋转、污点笔径 384、19 个输入点）：旧版 433.4604ms → 新版 37.166ms，约 11.66 倍，spotHeal 像素哈希完全一致。heal/clone 保持原哈希。光标输入检查约 0.2407ms。仅为本机定向样本，不应推广成所有工程性能保证。
+- 已完成 0.18.30 NSIS 覆盖安装和预览版同步，原设置安装前后哈希不变，API 凭据保留。EXE SHA256：3cff6d19bdb39b2e5df65f15139069485bdc2690dbbdea4df0254c38f5319e93。备份 E:/Compositor-backups/release-0.18.30-20261108-spot-heal。
+- 安装包 windows-qt/dist/candidate-20261108-022418/PrismPhotoStudio-0.18.30-x64-Native-Setup.exe；安装记录 validation/spot-heal-0.18.30/installation.json。Computer Use 重新列窗后确认正式程序首页显示 0.18.30，已打开给用户；没有关闭/修改用户工程，没有强制结束用户进程。未跑其他全套测试。
+- 源码与交接仍未提交或推送，公开 GitHub Release 未更新；Ark 400 根因仍需用户提供新版服务商说明。此前 AI/首页改动全部保留。
+
+
+## 2026-11-08 0.18.31 污点修复松开后等待（已打包，未覆盖）
+- 用户反馈 0.18.30 仍慢，并明确是“松开鼠标后还要等很久”。上一轮 37ms 是小图同步计算样本，不能代表完整异步显示延迟。本轮按实际鼠标输入节奏测 4096×3072 带效果场景，分离输入、计算、排队、提交和显示。
+- 基线 0.18.30：第一笔工作约 2229ms，积压 60 点；release=936.22ms、finish=3307.29ms、displayed=3369.87ms，松开至显示 2433.65ms。证据 validation/retouch-latency-0.18.31/baseline.json。
+- 修复：RGB 取样基线与 effectsSnapshot_ 的 presentationIdentity 完全一致且 effectsCache_ 是完整原分辨率图时共享不可变 TiledImage。范围不同但有图层效果时，使用 renderPresentationSource 的预热精确图层表面路径，避免未缓存的全图效果重建。非 RGB 则用新增 renderRetouchRegion 精确区域路径，复用有界效果页缓存且 proof=false。保持原采样方向/点数/像素密度。
+- pumpRetouch 改为有界连续批处理：按压期间最多 16 个排队点、约 8ms；松开后最多 64 点、约 32ms。每个输入点仍逐一调用原算法，时间片剩余点按原顺序放回队首；保留压感、原事务/serial/取消保护，只减少派发与发布次数。
+- 最终同场景松开至显示 188.18ms，峰值队列 2；不参与取样的上层图像存在时 298.62ms，峰值队列 10。所有最终修复像素哈希与基线一致。瞬时突发 60 点也保持全部点与相同像素，最终约 0.75s。数据仅限本机定向场景，不能保证所有工程固定耗时。
+- 检查：main-final.xml、partial-final.xml、burst-final.xml；pixel-final.xml 验证原 spotHeal/heal/clone 像素哈希、光标与取消/撤销，均通过。没有全套回归和付费 API 调用。中间 partial.json 仍有长等待，已由 partial-final.json 覆盖；不要把中间结果当最终效果。
+- 已编译 compositor/text_color_interaction_tests，并生成过滤安装包 `windows-qt/dist/candidate-20261108-030531/PrismPhotoStudio-0.18.31-x64-Native-Setup.exe`，附 SHA256SUMS.txt。交付状态见 `windows-qt/validation/retouch-latency-0.18.31/delivery-status.json`。
+- **当前尚未覆盖安装，正式版与预览版仍 0.18.30。** Computer Use 看到用户当前 3508×4961 RGB 工程标签有 *，工具为所有可见图层取样、新建修复图层勾选。已用 request_user_input_async 请求用户保存需要保留的修改并关闭 Prism；窗口仍存在（最近 window id 1377594）。没有强制退出，也没有擅自保存/覆盖用户工程。待用户确认关闭或观察到正常退出，再备份并用最终安装器覆盖安装、同步预览、核对版本/设置与启动。
+- 新源码改动主要是 retouch-view.cpp、render/compositor.h、render/paged-compositor.cpp 及 text-color-interaction-tests.cpp；CMake 已升至0.18.31，文件格式仍v19。未提交/推送，公开 Release 未更新，旧 Ark 400 根因仍待服务商说明。
+
+## 2026-11-08 0.18.31 已完成覆盖安装
+- 用户确认“已保存并关闭”，进程检查确认 Prism 已退出后，备份旧安装、预览目录和配置，使用最终 0.18.31 安装器静默覆盖；退出码 0。此前“未覆盖”状态现已完成。
+- 正式安装与本地预览已同步 0.18.31；4246 个安装负载文件哈希核对通过，设置文件启动前哈希不变。EXE SHA256：4319d276502ac8ca5822d842d3de7a055a9dd4a4ff168b483bc26d11cc47c7d5。
+- 备份：E:/Compositor-backups/release-0.18.31-20261108-retouch-latency。证据：windows-qt/validation/retouch-latency-0.18.31/installation.json、delivery-status.json。
+- Computer Use 启动后确认首页显示 0.18.31，已留给用户使用。未修改工程、未做额外性能测试或付费 API 调用。源码未提交/推送，公开 Release 未更新。
+
+## 2026-11-08 污点修复再次反馈卡顿及效果差：开源实现定向调研
+- 用户要求查相关开源项目、学习实现。本轮只读 retouch-view.cpp 和官方源码/文档；没有改应用代码、安装依赖、跑测试或调用付费接口。当前仍 0.18.31；先前定向性能结果不能代表用户工程已解决。
+- 当前代码事实：spotHeal 每 dab 固定 16 个方向、距离 1.6×笔径，24 点环颜色 SSD 选源；没有整笔损坏区域 mask，来源可能含笔迹其他位置的瑕疵。融合是环状均值加线性颜色斜坡和 alpha 羽化，不是梯度域求解。每个输入事件至少生成一个 dab，局部多次 pixelColor/setPixelColor/QLineF、读写瓦片；重叠区域重复处理。8/32ms 预算在一整个输入点执行后才检查，不是单任务硬上限。当前用户实际剩余耗时尚未重新测量，不把这些代码风险全部声称已证实为实际热点。
+- Krita Smart Patch：kis_inpaint.cpp 的 PatchMatch 使用邻域传播+收缩随机搜索、排除 mask 像素作为可靠来源、金字塔逐级重建、局部 mask 包围框加上下文。最终重建使用更高层源像素，而非仅放大小图。源码 GPL-2.0-or-later。kis_tool_smart_patch.cpp::endPrimaryAction 提交后调用 waitForDone，因此不能把它宣传为松开无等待或照搬其交互。
+  来源：https://raw.githubusercontent.com/KDE/krita/master/plugins/tools/tool_smart_patch/kis_inpaint.cpp
+  https://raw.githubusercontent.com/KDE/krita/master/plugins/tools/tool_smart_patch/kis_tool_smart_patch.cpp
+  https://docs.krita.org/en/reference_manual/tools/smart_patch.html
+- GIMP gimpheal.c：源/目标差值的 Laplace 边界求解、红黑 Gauss-Seidel/SOR、收敛提前退出、float buffer 和可用时 SIMD。用于借鉴纹理与背景明暗衔接；它是有来源的 healing，不是自动找源算法。源码 GPL-3.0-or-later。
+  来源：https://raw.githubusercontent.com/GNOME/gimp/master/app/paint/gimpheal.c
+  https://developer.gimp.org/core/algorithm/healing/
+- Resynthesizer：来源区域与目标区域分离、patch matching、多轮收敛；官方说明随机访问导致较大内存开销，且实现内部 8-bit，不能宣称直接替换可同时得到实时与高位深无损。GPL-3.0，作为效果/算法参考，不直接导入私有产品。
+  来源：https://github.com/bootchk/resynthesizer
+  https://github.com/bootchk/resynthesizer/wiki/About-the-algorithm
+- OpenCV cv::inpaint 提供 Telea/Fast Marching 与 Navier-Stokes。可评估小点/细划痕路径；邻域传播不等于纹理块重建，不以它单独代替复杂纹理修复。
+  来源：https://docs.opencv.org/4.13.0/df/d3d/tutorial_py_inpainting.html
+- 建议实施方向（尚未实现）：以整笔覆盖 mask+局部上下文为计算单元；排除已涂区域取样；复用邻近 patch 匹配并原分辨率精修；加入保纹理的边缘明暗融合；连续输入合并为增量 mask，只算变更区域并控制发布频率，最终事务单步撤销。低分辨率只用于搜索初值，不能作为最终放大结果。当前不能承诺具体加速倍数。
+- 后续验收关注原尺寸小点、长划痕、纹理/边缘三类效果与连续笔迹 release-to-display；旧像素哈希只能检查没有意外行为变化，不能证明修复质量。保留用户作品本地，不上传，不做全套无关测试。开源代码许可证需按实际引入范围核对；本轮仅参考算法与设计，未复制代码。
+
+## 2026-11-08 0.18.32 污点修复算法与笔径快捷键
+- 用户确认参考开源方案修改，重点解决卡顿和效果，并要求【】调节笔径。新增 raster/spot-heal.{h,cpp}，独立编写整笔覆盖 mask、8px 纹理块匹配、多半径+随机+局部细化搜索、邻块偏移传播及相干代价；mask 内像素和近全透明像素不作为 donor。没有复制 GPL 源码或新增外部依赖。
+- 每笔 worker 独占 SpotHealStroke，笔迹压力/位置全部合并为 max coverage；已有效且 donor 未被后续覆盖的对应关系复用。单次任务消化当前所有待输入点，只发布一次。原 halo 取样缓存保留，不把修复结果写回取样底图。正常 heal/clone 继续原路径，旧 spotHeal 固定16候选分支已移除。
+- 明暗衔接使用对称的 donor 梯度与原图边界、带弱 screen 的红黑 SOR，避免不同块梯度不一致导致亮斑；只处理变更区域加16px collar，全程原分辨率。光标/界面与后台任务分离，保留 serial/transaction 取消保护。当前算法仍可能对复杂几何/无法找到合理纹理的区域修复不佳，不能保证所有内容自动重建。
+- 写入从该笔原始目标像素恢复受影响形状后再叠加修复 patch，避免多次发布积累不透明度；选区 alpha、opacity/flow、图层变换和单步撤销保持。透明源 alpha 用于输出覆盖，不将半透明素材直接变成不透明。
+- canvas keyPressEvent 将原 brush/eraser 的 [ ] 与【 】扩展至 spotHeal/heal/clone；笔径1..512（spotHeal）/1..1000（其余），通知工具栏并更新光标。文字编辑器保持自身输入行为，Ctrl/Alt/Meta 组合不截获。
+- 有针对性的检查：合成渐变/周期纹理/明暗边缘划痕（最终平均红通道误差68.8/73.2/69.1 -> 0.26/0.77/5.14）、快捷键与上限、连续覆盖与半透明取样、选区保护、取消/撤销/光标、大图端到端。main.xml 中半透明 fixture 曾误用 QRgb 隐式转 QColor 生成不透明瑕疵，修正 fixture 后 alpha-and-large-final.xml 通过；不要将中间失败当产品 alpha 问题。检查过合成结果 PNG，未用用户作品测试。没有全套回归/付费API。
+- 最终本机4096x3072带效果，60次约8ms间隔输入：256px笔径松开至提交51.5ms/至显示232.9ms；512px提交313.1ms/显示436.9ms。512px瞬时60点突发显示935.96ms。输入回调均<1ms。0.18.31 的256px样本约188ms，因此本轮不能宣称所有场景比前版更快；主要改进算法质量与重复涂抹处理，仍有大笔径剩余延迟。comparison.json 保存精确数据。
+- CMake版本0.18.32，格式仍v19。已编译，过滤安装包正在生成，应用已退出（Computer Use list_windows 无 Prism），准备备份后覆盖；安装最终状态见后续记录。工作树未提交/推送，公开Release未更新。
+
+### 0.18.32 覆盖安装已完成
+- Prism 进程已正常退出后，备份正式安装/预览及配置，NSIS覆盖安装退出码0，4246个payload文件校验通过，正式安装与预览EXE一致，配置启动前哈希不变。Computer Use 确认正式首页显示0.18.32，软件留给用户使用。
+- 安装包：windows-qt/dist/candidate-20261108-034056/PrismPhotoStudio-0.18.32-x64-Native-Setup.exe。备份：E:/Compositor-backups/release-0.18.32-20261108-retouch-quality。
+- EXE SHA256：e68010af867d3a5bc94a2019bdfbf848a3d4acc45f7eaf4971cb6e5dfd5b9e39。证据：windows-qt/validation/retouch-quality-0.18.32/installation.json。没有关闭未保存工程、没有调用付费API、没有更新公开Release。
+
+## 2026-11-16 0.18.32 公开安装包及 AI 功能推文
+- 用户要求制作 AI 新功能公众号 Word 推文并更新公开 GitHub 安装包。沿用已本机安装和启动验证的 0.18.32，未修改应用功能或升级版本号。
+- 已发布 https://github.com/zwy1718812922-max/PrismPhotoStudio-Releases/releases/tag/v0.18.32 并设为 Latest。上传附件只有 `PrismPhotoStudio-0.18.32-x64-Native-Setup.exe` 和 `SHA256SUMS.txt`。两个附件已完整匿名下载并核对 SHA256。安装器 77,732,515 字节，SHA256 `29fb0097a944c60338127bb830cda9234b958870f92266850016650c58bedf60`。
+- 公开仓库 tag 指向仅含校验文件的提交 `1ffc2e38967744561138a0c5c6a695244d99a7e0`。应用源码库仍为私有。已核对 4246 个 NSIS 负载文件清单和最终安装器哈希，包内保留第三方许可与对应源码。发布证据 `windows-qt/validation/public-release-0.18.32/published.json`。
+- Word 位于 `C:/Users/17188/Desktop/Prism_Photo_Studio_0.18.32_AI功能推文.docx`。一页图文，封面提取自上一份推文 PDF 的原图，配内置生图制作的灯罩改色功能示意。Word 渲染检查通过，安装链接和二维码都已核对为公开 0.18.32，证据在发布验证目录的 `article/verification.json`。

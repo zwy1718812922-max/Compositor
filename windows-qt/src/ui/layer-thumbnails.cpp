@@ -47,7 +47,7 @@ void MainWindow::setupLayerThumbnails(){
         auto ids=state.selectedLayers;if(ids.isEmpty())ids.insert(id);bool locked=false,ownLocked=false;
         for(const auto &selected:ids)if(const auto *layer=state.find(selected)){locked|=layerLocked(state,*layer);ownLocked|=layer->properties.value(s("locked")).toBool();}
         QMenu menu(layers_);menu.setObjectName(s("layer-context-menu"));
-        menu.addAction(QStringLiteral("重命名图层…"),this,[this,row]{layers_->editItem(row,0);})->setEnabled(!locked&&ids.size()==1);
+        menu.addAction(QStringLiteral("重命名图层…"),this,[this,id]{for(QTreeWidgetItemIterator it(layers_);*it;++it)if((*it)->data(0,Qt::UserRole).toString()==id){layers_->editItem(*it,0);break;}})->setEnabled(!locked&&ids.size()==1);
         const auto command=[&](const QString &key,const QString &label,bool enabled){auto *entry=menu.addAction(label,this,[this,document,key]{run([&]{applyLayerCommand(*document,key);});});entry->setObjectName(key);entry->setEnabled(enabled);};
         command(s("duplicate"),QStringLiteral("复制图层"),!locked);command(s("deleteLayer"),QStringLiteral("删除图层"),!locked);menu.addSeparator();
         menu.addAction(ownLocked?QStringLiteral("解锁图层"):QStringLiteral("锁定图层"),this,[this,document,ids,ownLocked]{run([&]{document->edit(ownLocked?QStringLiteral("解锁图层"):QStringLiteral("锁定图层"),[&](Snapshot &snapshot){for(const auto &selected:ids)if(auto *layer=snapshot.find(selected))layer->properties[s("locked")]=!ownLocked;});});});

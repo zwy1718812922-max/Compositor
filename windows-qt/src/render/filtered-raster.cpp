@@ -49,9 +49,9 @@ class FilteredPixels {
     BeautyRenderCache beauty_;
 public:
     FilteredPixels(const TiledImage &source,const QJsonArray &filters,FilterRenderCache &stages,QCache<QByteArray,QImage> *shared,QByteArray prefix,int factor):source_(source),filters_(filters),stages_(stages),shared_(shared),prefix_(std::move(prefix)),factor_(factor){}
-    const QImage &tile(int tx,int ty){
+    QImage tile(int tx,int ty){
         const auto compute=[&]{checkRenderCancellation();return filteredRenderRegion(source_,QRect(tx*Tile,ty*Tile,Tile,Tile),filters_,&stages_,factor_,&beauty_).convertToFormat(QImage::Format_ARGB32_Premultiplied);};
-        if(shared_){const auto key=prefix_+':'+QByteArray::number(tx)+','+QByteArray::number(ty);if(auto *image=shared_->object(key))return *image;auto image=std::make_unique<QImage>(compute());const int cost=int(image->sizeInBytes())+key.size()+128;auto *result=image.get();shared_->insert(key,image.release(),cost);return *result;}
+        if(shared_){const auto key=prefix_+':'+QByteArray::number(tx)+','+QByteArray::number(ty);if(auto *image=shared_->object(key))return *image;const auto result=compute();const int cost=int(result.sizeInBytes())+key.size()+128;shared_->insert(key,new QImage(result),cost);return result;}
         const auto key=(quint64(quint32(ty))<<32)|quint32(tx);if(!cache_.contains(key)){if(cache_.size()>=16)cache_.clear();cache_[key]=compute();}return cache_[key];
     }
 };
