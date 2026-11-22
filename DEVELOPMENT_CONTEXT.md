@@ -1,7 +1,7 @@
 # Prism Photo Studio 开发交接
 更新：2026-11-22，Asia/Singapore。用于新对话接续；下列历史验证不是本次重新执行的测试。
 
-## 最新接续：0.18.32 审查加固与阶段一～八功能扩展收尾（2026-11-22）
+## 最新接续：0.18.32 审查加固与阶段一～九功能扩展及本机覆盖安装（2026-11-23）
 
 本节覆盖下方历史记录中的当前版本与代码状态。工作区仍为 `E:/Compositor-qt`，分支 `codex/qt-native-migration`，工程格式仍 `v19`（未改 macOS `ProjectManifest.current`）。
 - **版本与本地安装**：Windows 原生版当前为 **v0.18.32**，本地 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native` 已通过 NSIS 静默安装覆盖并完成 SHA-256 与 `--diagnostics`（RC=0）校验；未触碰 `CompositorZH-Lite`、用户工程或用户设置。
@@ -34,8 +34,15 @@
 - **阶段八（人像精修画笔与 Cloud AI 交互深化）已完成（3 个独立提交）**：
   - `686c22d`（Step 8.1）：新增减淡 / 加深 / 海绵（`dodge` / `burn` / `sponge`）局部光影与饱和度润饰画笔（`K` / `Shift+K` 组内切换、阴影/中间调/高光范围、加色/去色 Rec.709 亮度保持、曝光度/流量 1–100%、硬度平滑衰减、选区裁剪、透明像素保护、压感与单步撤销），同步在 `restoreFamiliarWorkspace()` 补齐阶段六/七新增菜单入口。
   - `ba6c83b`（Step 8.2）：新增涂抹与局部模糊画笔（`smudge`，快捷键 `N`，支持“涂抹 / 局部模糊”模式切换、强度 1–100%、硬度可调、预乘 Alpha 安全混合、选区裁剪与单步撤销）。
-  - Step 8.3：Cloud AI 交互深化——（1）局部修图模式新增“涂抹重绘区域”一键开关，直接切入选区画笔并以半透明红色高亮所涂重绘范围（`Alt` 拖动擦除），提交或切模式自动退出并还原原工具；（2）文字生成与当前图层改图模式新增“额外参考图层 / 垫图（最多 2 个，可选）”可见光栅图层勾选列表，明确公示上传范围、拒绝隐藏图层，在火山方舟 Seedream（`image` 数组）与 OpenAI（`/images/edits` `images` 数组）完整发包，并在腾讯混元侧明确禁用与提示（零静默丢弃；`cloud_ai_tests` 32/32、Phase 8 `core_tests`/`gui_tests` 及 `--diagnostics` 全绿）。
-- **下一步**：可将阶段一～四、六～八全部最新成果重新打包并覆盖安装到本机直接体验，或按需推进阶段五（一键发布与隐私审计脚本）。
+  - `eb2c1bb`（Step 8.3）：Cloud AI 交互深化——（1）局部修图模式新增“涂抹重绘区域”一键开关，直接切入选区画笔并以半透明红色高亮所涂重绘范围（`Alt` 拖动擦除），提交或切模式自动退出并还原原工具；（2）文字生成与当前图层改图模式新增“额外参考图层 / 垫图（最多 2 个，可选）”可见光栅图层勾选列表，明确公示上传范围、拒绝隐藏图层，在火山方舟 Seedream（`image` 数组）与 OpenAI（`/images/edits` `images` 数组）完整发包，并在腾讯混元侧明确禁用与提示（零静默丢弃；`cloud_ai_tests` 32/32、Phase 8 `core_tests`/`gui_tests` 及 `--diagnostics` 全绿）。
+- **阶段九（色彩范围、批量导出、液化、对称绘制、质感滤镜与本机覆盖安装）已完成（6 个独立提交）**：
+  - `7bb3713`（Step 9.1）：新增「选择 → 色彩范围…」智能选区（`colorRangeMask` / `colorRangeSelection` / `editColorRange`），支持吸管取色与 `+ / -` 多色增减、颜色容差（0–200）、高光/中间调/阴影及六色相预设、实时黑白蒙版与原图切换预览及反选。
+  - `7e63585`（Step 9.2）：新增「文件 → 批量导出…」（`Ctrl+Alt+Shift+S`），支持多画板或多顶层图层/组勾选导出、透明切图裁边、PNG/JPEG/WebP、多倍率（`0.5×/1×/2×/3×`）同批输出、前缀/后缀命名与重名自动去重，并经后台 `Scheduler` 队列带可取消进度条执行。
+  - `51d7475`（Step 9.3）：新增「滤镜 → 液化…」（`Ctrl+Shift+X`），基于逆向位移场网格 `LiquifyField` 实现向前变形、膨胀、褶皱与重建还原四种交互画笔及实时原图对比，不重复模糊原图，支持选区裁剪与单步撤销。
+  - `7df3db3`（Step 9.4）：新增画笔/橡皮对称绘制（垂直、水平、双轴、径向 3–12 瓣），在共享笔划缓冲上同步镜像/旋转笔尖（含 MyPaint/自定义笔尖角度镜像，跨轴不叠黑不互相覆盖），画布渲染青色对称轴与可拖动中心锚点，支持单步撤销（`brush_tests` 35/35 全绿）。
+  - `9d7a9ce`（Step 9.5）：新增「添加噪点 / 胶片颗粒（`noise`）」与「镜头暗角（`vignette`）」可编辑滤镜（分块无缝决定性渲染、支持 `.ccompx` 往返持久化），并将「渐变映射（`gradientMap`）」升级为支持 3 色阶（暗部/中间调/高光）、反向渐变及 5 套内置质感预设（`adjustment_panel_tests` 6/6 与滤镜/调整回归全绿）。
+  - Step 9.6：通过 `windows-qt/scripts/package.py` 生成最新不含私密源码的原生候选安装包（`dist/candidate-20261123-055642/PrismPhotoStudio-0.18.32-x64-Native-Setup.exe`，85.69 MB，含 `imageformats/qwebp.dll`），静默覆盖安装至 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native`；校验安装版与构建版 `PrismPhotoStudio.exe` SHA-256 完全一致（`370841289FB8978FFE3DD5C78E9D071DCD2CF2F69AF5AA1147E8664693E0F4E5`），并在隔离系统 `PATH` 下运行 `--diagnostics` 通过（`RC=0`，`chineseQtTranslations=true`），未触碰 `CompositorZH-Lite`、用户工程或用户设置。
+- **下一步**：可在本地原生版中直接体验阶段一～九全部新功能；后续按需再补齐导航器面板 / 参考线布局生成器与网格，或推进阶段五（`release-check.py` 一键发布与隐私审计流水线）。
 
 ## 待开发需求 API 图像处理三服务商（2026-11-07）
 
