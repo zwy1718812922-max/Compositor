@@ -1370,6 +1370,33 @@ Start-Sleep -Seconds 120
         QVERIFY((sC.red()-sC.blue())>(160-80));
         QVERIFY(std::abs(lum(sC)-origLum)<=2.0);
     }
+    void smudgeAndLocalBlurRespectSelectionAndAlpha() {
+        auto pool=std::make_shared<PagePool>();
+        // Left half red (x<32), right half blue (x>=32), with top 8 rows transparent.
+        QImage base(64,64,QImage::Format_RGBA8888);base.fill(Qt::transparent);
+        for(int y=8;y<64;++y)for(int x=0;x<64;++x)base.setPixelColor(x,y,x<32?QColor(220,30,30,255):QColor(30,60,220,255));
+        // 1. Smudge drags red across the seam into the blue half, clipped to selection.
+        auto smPixels=TiledImage::fromImage(base,pool);
+        SmudgeSettings smSet;smSet.mode=QStringLiteral("smudge");smSet.diameter=20;smSet.hardness=0.8;smSet.strength=0.85;smSet.selection=Selection(QRect(16,20,36,28));
+        SmudgeStroke smudge(smPixels,smSet);
+        smudge.append(smPixels,{24,34});
+        smudge.append(smPixels,{34,34});
+        smudge.append(smPixels,{44,34});
+        const QColor smeared=smPixels.pixel(36,34);
+        QVERIFY(smeared.red()>100&&smeared.blue()<180);
+        // Outside selection stays exact original blue & transparent margin untouched.
+        QCOMPARE(smPixels.pixel(36,56),QColor(30,60,220,255));
+        QCOMPARE(smPixels.pixel(32,2).alpha(),0);
+        // 2. Local blur softens the sharp seam while preserving transparent premultiplication and selection clipping.
+        auto blPixels=TiledImage::fromImage(base,pool);
+        SmudgeSettings blSet;blSet.mode=QStringLiteral("blur");blSet.diameter=20;blSet.hardness=1.;blSet.strength=1.;blSet.selection=Selection(QRect(20,20,24,24));
+        SmudgeStroke blur(blPixels,blSet);
+        blur.append(blPixels,{32,32});
+        blur.append(blPixels,{32,32});
+        const QColor softened=blPixels.pixel(32,32);
+        QVERIFY(softened.red()>60&&softened.blue()>100);
+        QCOMPARE(blPixels.pixel(32,56),QColor(30,60,220,255)); // Outside selection untouched
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

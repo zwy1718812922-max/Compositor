@@ -49,6 +49,9 @@ public:
     QString spongeMode=QStringLiteral("saturate");
     double toneExposure=0.5;
     bool toneBrushTool()const{return tool==QStringLiteral("dodge")||tool==QStringLiteral("burn")||tool==QStringLiteral("sponge");}
+    QString smudgeMode=QStringLiteral("smudge");
+    double smudgeStrength=0.5;
+    bool smudgeTool()const{return tool==QStringLiteral("smudge");}
     BrushProfile brushProfile;
     std::function<BrushProfile(const BrushProfile &,const QPointingDevice *)> calibratedBrush;
     bool maskTarget = false;
@@ -369,6 +372,8 @@ private:
     std::unique_ptr<BrushStroke> stroke_;
     std::unique_ptr<ToneBrushStroke> toneStroke_;
     void toneBrushTo(QPointF point);
+    std::unique_ptr<SmudgeStroke> smudgeStroke_;
+    void smudgeTo(QPointF point);
     QTimer brushSprayTimer_;
     QElapsedTimer brushSampleClock_;
     quint64 brushLastTimestamp_=0;

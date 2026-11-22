@@ -1233,6 +1233,41 @@ private slots:
         QVERIFY(doc->undo());
         QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
     }
+    void smudgeToolStrokeUndoAndModeSwitch(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({120,100},pool);
+        QImage img(120,100,QImage::Format_RGBA8888);
+        for(int y=0;y<100;++y)for(int x=0;x<120;++x)img.setPixelColor(x,y,x<60?QColor(220,40,40,255):QColor(40,60,220,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        view->actualSize();view->diameter=28;view->hardness=0.8;view->smudgeStrength=0.85;
+        const auto origHash=doc->snapshot().layers[0].pixels.pixelHash();
+        // N activates smudge; options bar shows smudge-mode & smudge-strength.
+        QTest::keyClick(view,Qt::Key_N);QCOMPARE(view->tool,QStringLiteral("smudge"));
+        window.refresh();
+        auto *modeBox=window.findChild<QComboBox *>(QStringLiteral("smudge-mode"));
+        QVERIFY(modeBox);
+        const auto toScreen=[&](QPointF d){return ((d-view->documentPoint({}))*view->zoom()).toPoint();};
+        const QPoint p1=toScreen({48,50}),p2=toScreen({72,50});
+        QTest::mousePress(view,Qt::LeftButton,Qt::NoModifier,p1);
+        QMouseEvent move(QEvent::MouseMove,p2,view->mapToGlobal(p2),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(view,&move);
+        QTest::mouseRelease(view,Qt::LeftButton,Qt::NoModifier,p2);
+        QVERIFY(doc->snapshot().layers[0].pixels.pixel(64,50).red()>100);
+        // Single undo restores exact original pixels.
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
+        // Switch mode to local blur via combo and verify seam softens with single undo.
+        modeBox->setCurrentIndex(modeBox->findData(QStringLiteral("blur")));
+        QMetaObject::invokeMethod(modeBox,"activated",Qt::DirectConnection,Q_ARG(int,modeBox->currentIndex()));
+        QCOMPARE(view->smudgeMode,QStringLiteral("blur"));
+        const QPoint seam=toScreen({60,50});
+        QTest::mousePress(view,Qt::LeftButton,Qt::NoModifier,seam);
+        QTest::mouseRelease(view,Qt::LeftButton,Qt::NoModifier,seam);
+        QVERIFY(doc->snapshot().layers[0].pixels.pixel(60,50).red()>70);
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"
