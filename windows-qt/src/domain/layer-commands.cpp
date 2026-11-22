@@ -121,4 +121,64 @@ bool alignLayers(Document &document,LayerAlignment operation,const QRectF &refer
         validateMetadata(ProjectStore::metadata(state));
     });
 }
+LayerStyleClipboard copyLayerStyle(const Snapshot &snapshot,const QString &layerId){
+    const auto *layer=snapshot.find(layerId);
+    if(!layer)throw std::runtime_error("Selected layer was not found");
+    const auto styles=layer->properties.value(s("styles")).toObject();
+    if(styles.isEmpty())throw std::runtime_error("Selected layer has no layer styles to copy");
+    LayerStyleClipboard result;
+    result.styles=styles;
+    result.stylesEnabled=layer->properties.value(s("stylesEnabled")).toBool(true);
+    if(layer->properties.contains(s("fillOpacity")))result.fillOpacity=layer->properties.value(s("fillOpacity")).toDouble(1);
+    for(auto it=layer->attachments.cbegin();it!=layer->attachments.cend();++it)if(it.key().startsWith(s("pattern/")))result.patternAttachments.insert(it.key(),it.value());
+    return result;
+}
+bool pasteLayerStyle(Document &document,const LayerStyleClipboard &clipboard){
+    if(clipboard.isEmpty())throw std::runtime_error("No copied layer style available");
+    const auto &snap=document.snapshot();
+    auto ids=snap.selectedLayers;
+    if(ids.isEmpty()&&!snap.activeId().isEmpty())ids.insert(snap.activeId());
+    QStringList targets;
+    for(const auto &id:ids){
+        const auto *layer=snap.find(id);
+        if(!layer||layer->type()==s("adjustment"))continue;
+        if(layerLocked(snap,*layer))throw std::runtime_error("Unlock selected layers before pasting layer styles");
+        targets.append(id);
+    }
+    if(targets.isEmpty())throw std::runtime_error("Choose at least one unlocked non-adjustment layer");
+    return document.edit(QStringLiteral("粘贴图层样式"),[&](Snapshot &state){
+        for(const auto &id:targets){
+            auto *layer=state.find(id);if(!layer)continue;
+            layer->properties[s("styles")]=clipboard.styles;
+            layer->properties[s("stylesEnabled")]=clipboard.stylesEnabled;
+            layer->properties[s("stylesModified")]=true;
+            layer->properties.remove(s("psdEffects"));
+            if(clipboard.fillOpacity.has_value())layer->properties[s("fillOpacity")]=*clipboard.fillOpacity;
+            for(auto it=clipboard.patternAttachments.cbegin();it!=clipboard.patternAttachments.cend();++it)setLayerAttachment(*layer,it.key(),it.value());
+        }
+        validateMetadata(ProjectStore::metadata(state));
+    });
+}
+bool setLayerLabelColor(Document &document,const QSet<QString> &layerIds,const QString &colorTag){
+    static const QStringList allowed{QString(),s("red"),s("orange"),s("yellow"),s("green"),s("blue"),s("purple")};
+    if(!allowed.contains(colorTag))throw std::runtime_error("Unknown layer color label");
+    const auto &snap=document.snapshot();
+    auto ids=layerIds;
+    if(ids.isEmpty()&&!snap.activeId().isEmpty())ids.insert(snap.activeId());
+    QStringList targets;
+    for(const auto &id:ids){
+        const auto *layer=snap.find(id);if(!layer)continue;
+        if(layerLocked(snap,*layer))throw std::runtime_error("Unlock selected layers before changing color labels");
+        targets.append(id);
+    }
+    if(targets.isEmpty())return false;
+    return document.edit(QStringLiteral("设置图层颜色标签"),[&](Snapshot &state){
+        for(const auto &id:targets){
+            auto *layer=state.find(id);if(!layer)continue;
+            if(colorTag.isEmpty())layer->properties.remove(s("labelColor"));
+            else layer->properties[s("labelColor")]=colorTag;
+        }
+        validateMetadata(ProjectStore::metadata(state));
+    });
+}
 }

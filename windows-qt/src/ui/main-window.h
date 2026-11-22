@@ -1,5 +1,6 @@
 #pragma once
 #include "canvas-view.h"
+#include "domain/layer-commands.h"
 #include "domain/layer-defaults.h"
 #include "jobs/scheduler.h"
 #include "persistence/recovery-store.h"
@@ -85,6 +86,7 @@ private:
     bool refreshing_ = false;
     bool snappingEnabled_=true,showTransform_=true;
     std::unique_ptr<QSettings> settings_;
+    LayerStyleClipboard copiedLayerStyle_;
     LayerDefaults layerDefaults_;
     QColor lastColor_,lastTextColor_;
     QHash<QString,QPair<quint64,QString>> defaultsSeen_;

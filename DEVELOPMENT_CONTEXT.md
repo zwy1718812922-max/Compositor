@@ -1,7 +1,7 @@
 # Prism Photo Studio 开发交接
 更新：2026-11-22，Asia/Singapore。用于新对话接续；下列历史验证不是本次重新执行的测试。
 
-## 最新接续：0.18.32 审查加固、阶段一至阶段四收尾（2026-11-22）
+## 最新接续：0.18.32 审查加固、阶段一至四及高频效率 TOP 3（阶段六）收尾（2026-11-22）
 
 本节覆盖下方历史记录中的当前版本与代码状态。工作区仍为 `E:/Compositor-qt`，分支 `codex/qt-native-migration`，工程格式仍 `v19`（未改 macOS `ProjectManifest.current`）。
 - **版本与本地安装**：Windows 原生版当前为 **v0.18.32**，本地 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native` 已通过 NSIS 静默安装覆盖并完成 SHA-256 与 `--diagnostics`（RC=0）校验；未触碰 `CompositorZH-Lite`、用户工程或用户设置。
@@ -22,8 +22,12 @@
 - **阶段四已完成（3 个独立提交）**：
   - `aae90ec`（Step 4.1）：大笔径（256px–512px）污点修复提速（2× 下采样粗匹配 + 原分辨率局部细化、16×16 超级网格分组、平铺 2D `cellGrid`、`tryDonor` 无分支快路径与持久化 `std::barrier` 多线程红黑 SOR）；512px 突发输入 `peakWorkMs` **571.2ms → 139.1ms（4.1×）**、`finishMs` **1062.0ms → 315.6ms（3.4×）**、`displayedMs` **1187.0ms → 378.3ms（3.1×）**，精度回归误差零退化且逐比特决定性（`text_color_interaction_tests` 21/21 全绿）。
   - `ac4e243`（Step 4.2）：多选图层对齐与等距分布收拢至领域命令 `alignLayers` / `canAlignLayers`（左/中/右、顶/中/底、真正包围盒间距等距分布、单图层对齐选区/画布、锁定子树保护、零位移不记撤销、移动工具栏动态启用状态及 `图层 → 对齐与分布` 子菜单）。
-  - Step 4.3：高 DPI（100% / 125% / 150% / 200%）GPU 合成对齐与回退收口（`actualSize()` 物理像素对齐、`DPR > 1` 受管预览安全回退 CPU、`gpu_gui_tests` 四档 DPI 全部 6/6 且显存归零；同步修正 `ZoomPresentation::build` 大图增量更新按自然 512 块裁剪以保证与整图重算 0 像素差异，`zoom_presentation_tests` 8/8 与 `brush_tests` 11/11 全绿）；新增结构化 `PsdStore::exportIssues()` 与带“图层 / 类型 / 降级说明”表格及“定位选中图层”跳转功能的 PSD 导出降级弹窗。
-- **下一步**：继续推进路线图 **阶段五（一键发布与隐私审计脚本 `release-check.py`）**，或按需将最新阶段一～四成果重打包覆盖本地安装。
+  - `edbe36c`（Step 4.3）：高 DPI（100% / 125% / 150% / 200%）GPU 合成对齐与回退收口（`actualSize()` 物理像素对齐、`DPR > 1` 受管预览安全回退 CPU、`gpu_gui_tests` 四档 DPI 全部 6/6 且显存归零；同步修正 `ZoomPresentation::build` 大图增量更新按自然 512 块裁剪以保证与整图重算 0 像素差异，`zoom_presentation_tests` 8/8 与 `brush_tests` 11/11 全绿）；新增结构化 `PsdStore::exportIssues()` 与带“图层 / 类型 / 降级说明”表格及“定位选中图层”跳转功能的 PSD 导出降级弹窗。
+- **阶段六（高频效率 TOP 3）已完成（3 个独立提交）**：
+  - `3818473`（Step 6.1）：选区精修升级（真高斯 `canvasBlur` 羽化最高 250px、新增边界选区 `border`、扩展/收缩最高 250px、通过 `MainWindow::action` 补齐 `Ctrl+Shift+I` 反选与 `Shift+F6` 羽化快捷键）+ `Ctrl+点击` 图层/蒙版缩略图直接载入选区（支持 `Shift` 加选、`Alt` 减选、`Shift+Alt` 交叉，且不改变当前选中图层），同步补充右键与菜单入口。
+  - `87619a0`（Step 6.2）：导出工作流升级（支持按倍率 `0.25×/0.5×/1×/2×`、自定义宽高锁比例、限制长边像素；新增 WebP 有损质量与无损模式导出；导出范围新增“仅选中图层（透明切图）”并自动裁去四周空白透明边距；新增毫秒级采样体积预估与偏好持久化；统一导出对话框复用结构化 PSD 降级弹窗）。
+  - Step 6.3：大型展板图层管理效率增强（新增盖印可见图层 `stampVisible` / `Ctrl+Alt+Shift+E` 且保留原图层与锁定层不受阻、拷贝/粘贴图层样式含 `fillOpacity` 与图案附件且支持多选单步撤销、新增 6 色图层颜色标签并随 `.ccompx` 持久化、图层面板新增智能对象/含样式筛选按钮及按颜色标签关键词搜索与一键清除）。
+- **下一步**：可将最新阶段一～四与阶段六全部成果重打包并覆盖安装到本机，或按需继续拓展专业调色/混合模式/直方图等下一阶段功能（阶段五发布流水线按用户指示暂缓）。
 
 ## 待开发需求 API 图像处理三服务商（2026-11-07）
 

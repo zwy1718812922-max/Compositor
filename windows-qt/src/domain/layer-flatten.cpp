@@ -13,7 +13,25 @@ static void require(bool ok,const char *message){if(!ok)throw std::runtime_error
 static bool styled(const Layer &layer){if(!layer.properties.value(s("stylesEnabled")).toBool(true))return false;const auto styles=layer.properties.value(s("styles")).toObject();for(auto i=styles.begin();i!=styles.end();++i)if(i.value().toObject().value(s("enabled")).toBool())return true;return false;}
 qint64 flattenReservation(const Snapshot &snapshot,const QString &command){return command==s("rasterize")?64LL*1024*1024:renderReservation(snapshot);}
 Snapshot flattenLayers(Snapshot source,const QString &command,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
-    const auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("Layer conversion cancelled");};check();auto *active=source.find(source.activeId());require(active,"No active layer");const auto id=active->id();require(!layerLocked(source,*active),"Unlock the layer and its parent groups");
+    const auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("Layer conversion cancelled");};check();
+    if(command==s("stampVisible")){
+        QSet<QString> visibleIds;
+        for(const auto &layer:source.layers)if(layerVisible(source,layer))visibleIds.insert(layer.id());
+        require(!visibleIds.isEmpty(),"Show at least one layer before stamping visible layers");
+        auto input=source;
+        bool whole=false;int halo=2;
+        for(const auto &layer:input.layers)if(visibleIds.contains(layer.id())){whole|=styled(layer);halo=std::max(halo,int(std::ceil(layer.properties.value(s("mask")).toObject().value(s("feather")).toDouble()*3))+2);}
+        TiledImage pixels;
+        if(whole){check();pixels=renderTiled(input,QRect({},source.size()),pool,false,cancelled);}
+        else{pixels=TiledImage(source.size().width(),source.size().height(),pool);for(int y=0;y<source.size().height();y+=512)for(int x=0;x<source.size().width();x+=512){check();const auto part=QRect(x,y,512,512).intersected(QRect({},source.size()));const auto image=render(input,part.adjusted(-halo,-halo,halo,halo),1,false).copy(halo,halo,part.width(),part.height());pixels.replaceRegion(part.topLeft(),image);}}
+        Layer stamped{baseLayer(s("raster"),QStringLiteral("盖印可见图层")),std::move(pixels),{}};
+        const auto nextId=stamped.id();
+        source.layers.push_back(std::move(stamped));
+        canonicalizeLayers(source);
+        source.properties[s("activeId")]=nextId;source.selectedLayers={nextId};
+        check();validateMetadata(ProjectStore::metadata(source));return source;
+    }
+    auto *active=source.find(source.activeId());require(active,"No active layer");const auto id=active->id();require(!layerLocked(source,*active),"Unlock the layer and its parent groups");
     if(command==s("rasterize")){
         require(QStringList{s("text"),s("shape"),s("fill")}.contains(active->type()),"Choose a text, shape, or fill layer");Layer raw=*active;QRect bounds(QPoint(),layerSize(raw).toSize());const auto original=active->properties;
         if(raw.type()==s("shape")){const auto shape=original.value(s("shape")).toObject();const auto alignment=shape.value(s("kind"))==s("line")?s("center"):shape.value(s("strokeAlign")).toString();const double extent=shape.value(s("stroke"))==s("none")?0:shape.value(s("strokeWidth")).toDouble()*(alignment==s("inside")?0:alignment==s("outside")?1:.5)*(shape.value(s("lineJoin"))==s("miter")?10:1);const int pad=int(std::ceil(extent+2));bounds=QRect(-pad,-pad,int(std::ceil(shape.value(s("width")).toDouble()+2*pad)),int(std::ceil(shape.value(s("height")).toDouble()+2*pad)));}

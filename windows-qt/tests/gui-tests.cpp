@@ -1059,6 +1059,53 @@ private slots:
         const QColor c=exported.pixelColor(10,7);
         QVERIFY(std::abs(c.red()-230)<=8&&std::abs(c.green()-120)<=8&&std::abs(c.blue()-30)<=8);
     }
+    void layerManagementStampStyleFilterAndColorTag(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1280,820);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({120,90},pool);
+        QImage fgImg(40,30,QImage::Format_RGBA8888);fgImg.fill(QColor(210,70,50,255));
+        Layer styledLayer{baseLayer(QStringLiteral("raster"),QStringLiteral("StyledHero")),TiledImage::fromImage(fgImg,pool),{}};
+        styledLayer.properties[QStringLiteral("stylesEnabled")]=true;
+        styledLayer.properties[QStringLiteral("styles")]=QJsonObject{{QStringLiteral("colorOverlay"),QJsonObject{{QStringLiteral("enabled"),true},{QStringLiteral("color"),QStringLiteral("#33aa66")},{QStringLiteral("opacity"),0.8}}}};
+        const auto styledId=styledLayer.id();scene.layers.push_back(std::move(styledLayer));
+        Layer plainLayer{baseLayer(QStringLiteral("raster"),QStringLiteral("PlainTarget")),TiledImage::fromImage(fgImg,pool),{}};
+        const auto plainId=plainLayer.id();scene.layers.push_back(std::move(plainLayer));
+        scene.properties[QStringLiteral("activeId")]=styledId;scene.selectedLayers={styledId};
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        // 1. Copy & Paste Layer Style via actions.
+        auto *copyStyle=window.findChild<QAction *>(QStringLiteral("copyLayerStyle"));
+        auto *pasteStyle=window.findChild<QAction *>(QStringLiteral("pasteLayerStyle"));
+        QVERIFY(copyStyle&&pasteStyle&&copyStyle->isEnabled()&&!pasteStyle->isEnabled());
+        copyStyle->trigger();
+        QVERIFY(pasteStyle->isEnabled());
+        doc->selectLayer(plainId);window.refresh();
+        pasteStyle->trigger();
+        QVERIFY(doc->snapshot().find(plainId)->properties.value(QStringLiteral("styles")).toObject().contains(QStringLiteral("colorOverlay")));
+        QVERIFY(doc->undo());
+        QVERIFY(!doc->snapshot().find(plainId)->properties.contains(QStringLiteral("styles")));
+        // 2. Stamp Visible (Ctrl+Alt+Shift+E) preserves original 3 layers and adds stamped layer on top.
+        auto *stamp=window.findChild<QAction *>(QStringLiteral("stampVisible"));
+        QVERIFY(stamp);QCOMPARE(stamp->shortcut(),QKeySequence(QStringLiteral("Ctrl+Alt+Shift+E")));
+        stamp->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(doc->snapshot().layers.size(),size_t(4),10000);
+        QCOMPARE(doc->snapshot().layers.back().properties.value(QStringLiteral("name")).toString(),QStringLiteral("盖印可见图层"));
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().layers.size(),size_t(3));
+        // 3. Color tag + search by color tag + styled filter button.
+        QVERIFY(setLayerLabelColor(*doc,{plainId},QStringLiteral("red")));
+        window.refresh();
+        auto *tree=window.findChild<QTreeWidget *>(QStringLiteral("layer-tree"));
+        auto *search=window.findChild<QLineEdit *>(QStringLiteral("layer-search"));
+        auto *styledFilter=window.findChild<QToolButton *>(QStringLiteral("layer-filter-styled"));
+        QVERIFY(tree&&search&&styledFilter);
+        auto visibleIds=[&]{QSet<QString> ids;for(QTreeWidgetItemIterator it(tree);*it;++it)if(!(*it)->isHidden())ids.insert((*it)->data(0,Qt::UserRole).toString());return ids;};
+        search->setText(QStringLiteral("红色"));
+        QCOMPARE(visibleIds(),QSet<QString>{plainId});
+        search->clear();
+        styledFilter->click();
+        QCOMPARE(visibleIds(),QSet<QString>{styledId});
+        styledFilter->click();
+        QCOMPARE(visibleIds().size(),3);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

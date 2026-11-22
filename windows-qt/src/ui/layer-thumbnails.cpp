@@ -5,6 +5,7 @@
 #include "editor-icons.h"
 #include "domain/layer-commands.h"
 #include <QMenu>
+#include <QStatusBar>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QMouseEvent>
@@ -30,16 +31,30 @@ public:
     bool hitThumbnail(const QTreeWidget *tree,const QModelIndex &index,QPoint pos,bool &mask)const{
         if(!tree||!index.isValid())return false;
         QStyleOptionViewItem styled;styled.initFrom(tree);styled.rect=tree->visualRect(index);styled.decorationSize=tree->iconSize();
+        if(!index.data(Qt::UserRole+6).toString().isEmpty())styled.rect.adjust(6,0,0,0);
         initStyleOption(&styled,index);
         const auto rectangle=tree->style()->subElementRect(QStyle::SE_ItemViewItemDecoration,&styled,tree);
         if(!rectangle.contains(pos))return false;
         mask=pos.x()-rectangle.x()>=38;
         return !mask||index.data(Qt::UserRole+2).toBool();
     }
+    static QColor labelTagColor(const QString &tag){
+        if(tag==s("red"))return QColor(QStringLiteral("#e05252"));
+        if(tag==s("orange"))return QColor(QStringLiteral("#e58a3c"));
+        if(tag==s("yellow"))return QColor(QStringLiteral("#d9be3f"));
+        if(tag==s("green"))return QColor(QStringLiteral("#4aa96c"));
+        if(tag==s("blue"))return QColor(QStringLiteral("#4b8be8"));
+        if(tag==s("purple"))return QColor(QStringLiteral("#9d6be0"));
+        return {};
+    }
     void paint(QPainter *painter,const QStyleOptionViewItem &option,const QModelIndex &index)const override{
         auto content=option;const bool locked=index.data(Qt::UserRole+5).toBool();
-        if(locked){auto background=option;background.text.clear();background.icon={};background.features={};QApplication::style()->drawPrimitive(QStyle::PE_PanelItemViewItem,&background,painter,option.widget);content.rect.adjust(0,0,-22,0);}
+        const QColor tag=labelTagColor(index.data(Qt::UserRole+6).toString());
+        if(locked||tag.isValid()){auto background=option;background.text.clear();background.icon={};background.features={};QApplication::style()->drawPrimitive(QStyle::PE_PanelItemViewItem,&background,painter,option.widget);}
+        if(tag.isValid())content.rect.adjust(6,0,0,0);
+        if(locked)content.rect.adjust(0,0,-22,0);
         QStyledItemDelegate::paint(painter,content,index);
+        if(tag.isValid()){painter->save();painter->setRenderHint(QPainter::Antialiasing,true);painter->setPen(Qt::NoPen);painter->setBrush(tag);painter->drawRoundedRect(QRectF(option.rect.left()+1,option.rect.top()+3,4,std::max(4,option.rect.height()-6)),2,2);painter->restore();}
         if(locked)editorIcon(s("lock")).paint(painter,QRect(option.rect.right()-19,option.rect.center().y()-8,16,16));
     }
     bool editorEvent(QEvent *event,QAbstractItemModel *model,const QStyleOptionViewItem &option,const QModelIndex &index)override{
@@ -82,6 +97,21 @@ void MainWindow::setupLayerThumbnails(){
         menu.addAction(ownLocked?QStringLiteral("解锁图层"):QStringLiteral("锁定图层"),this,[this,document,ids,ownLocked]{run([&]{document->edit(ownLocked?QStringLiteral("解锁图层"):QStringLiteral("锁定图层"),[&](Snapshot &snapshot){for(const auto &selected:ids)if(auto *layer=snapshot.find(selected))layer->properties[s("locked")]=!ownLocked;});});});
         command(s("group"),QStringLiteral("编组"),!locked);command(s("ungroup"),QStringLiteral("取消编组"),!locked&&ids.size()==1&&active->type()==s("group"));menu.addSeparator();
         menu.addAction(QStringLiteral("图层样式…"),this,[this]{if(auto *entry=findChild<QAction *>(s("layerStyles")))entry->trigger();})->setEnabled(!locked&&ids.size()==1);
+        auto *copyStyleAction=menu.addAction(QStringLiteral("拷贝图层样式"),this,[this,id]{run([&]{if(!canvas())return;copiedLayerStyle_=copyLayerStyle(canvas()->document()->snapshot(),id);statusBar()->showMessage(QStringLiteral("已拷贝图层样式。"),6000);});});
+        copyStyleAction->setObjectName(s("contextCopyLayerStyle"));
+        copyStyleAction->setEnabled(ids.size()==1&&!active->properties.value(s("styles")).toObject().isEmpty());
+        auto *pasteStyleAction=menu.addAction(QStringLiteral("粘贴图层样式"),this,[this]{run([&]{if(canvas()&&pasteLayerStyle(*canvas()->document(),copiedLayerStyle_))statusBar()->showMessage(QStringLiteral("已粘贴图层样式。"),6000);});});
+        pasteStyleAction->setObjectName(s("contextPasteLayerStyle"));
+        pasteStyleAction->setEnabled(!locked&&!copiedLayerStyle_.isEmpty());
+        auto *colorMenu=menu.addMenu(QStringLiteral("颜色标签"));colorMenu->setObjectName(s("layer-color-tag-menu"));colorMenu->setEnabled(!locked);
+        const QString currentTag=active->properties.value(s("labelColor")).toString();
+        for(const auto &[tag,label]:std::vector<std::pair<QString,QString>>{{QString(),QStringLiteral("无颜色")},{s("red"),QStringLiteral("红色")},{s("orange"),QStringLiteral("橙色")},{s("yellow"),QStringLiteral("黄色")},{s("green"),QStringLiteral("绿色")},{s("blue"),QStringLiteral("蓝色")},{s("purple"),QStringLiteral("紫色")}}){
+            auto *tagAction=colorMenu->addAction(label,this,[this,document,ids,tag]{run([&]{setLayerLabelColor(*document,ids,tag);});});
+            tagAction->setObjectName(s("layer-tag-")+ (tag.isEmpty()?s("none"):tag));
+            tagAction->setCheckable(true);tagAction->setChecked(ids.size()==1&&currentTag==tag);
+            const QColor swatch=LayerThumbnailDelegate::labelTagColor(tag);
+            if(swatch.isValid()){QPixmap dot(12,12);dot.fill(Qt::transparent);QPainter p(&dot);p.setRenderHint(QPainter::Antialiasing,true);p.setPen(Qt::NoPen);p.setBrush(swatch);p.drawEllipse(1,1,10,10);tagAction->setIcon(QIcon(dot));}
+        }
         menu.addSeparator();
         menu.addAction(QStringLiteral("载入图层选区"),this,[this,id]{run([&]{if(canvas())canvas()->loadLayerSelection(id,false,s("replace"));});})->setObjectName(s("contextLoadLayerSelection"));
         if(!active->mask.isNull())menu.addAction(QStringLiteral("载入蒙版选区"),this,[this,id]{run([&]{if(canvas())canvas()->loadLayerSelection(id,true,s("replace"));});})->setObjectName(s("contextLoadMaskSelection"));

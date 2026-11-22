@@ -1225,6 +1225,55 @@ Start-Sleep -Seconds 120
         const qint64 jpgEst=estimateExportBytes(sample,{1600,1200},ImageExportOptions{QStringLiteral("jpeg"),80,false,{1600,1200},true});
         QVERIFY(pngEst>0&&jpgEst>0);
     }
+    void stampVisibleCopyPasteStyleAndColorLabels() {
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({80,60},pool);
+        QImage bg(80,60,QImage::Format_RGBA8888);bg.fill(QColor(30,60,90,255));
+        scene.layers[0].pixels=TiledImage::fromImage(bg,pool);
+        scene.layers[0].properties[QStringLiteral("locked")]=true; // Locked base must not block stampVisible
+        QImage top(30,20,QImage::Format_RGBA8888);top.fill(QColor(220,80,40,255));
+        Layer fg{baseLayer(QStringLiteral("raster"),QStringLiteral("Foreground")),TiledImage::fromImage(top,pool),{}};
+        fg.properties[QStringLiteral("x")]=10;fg.properties[QStringLiteral("y")]=15;
+        fg.properties[QStringLiteral("stylesEnabled")]=true;
+        fg.properties[QStringLiteral("fillOpacity")]=0.85;
+        fg.properties[QStringLiteral("styles")]=QJsonObject{{QStringLiteral("dropShadow"),QJsonObject{{QStringLiteral("enabled"),true},{QStringLiteral("color"),QStringLiteral("#112233")},{QStringLiteral("opacity"),0.6},{QStringLiteral("distance"),4.},{QStringLiteral("size"),6.},{QStringLiteral("angle"),120.}}}};
+        const auto fgId=fg.id();scene.layers.push_back(std::move(fg));
+        Layer hidden{baseLayer(QStringLiteral("raster"),QStringLiteral("Hidden")),TiledImage::fromImage(top,pool),{}};
+        hidden.properties[QStringLiteral("visible")]=false;hidden.properties[QStringLiteral("x")]=40;
+        const auto hiddenId=hidden.id();scene.layers.push_back(std::move(hidden));
+        // 1. Stamp Visible preserves all 3 original layers (even locked) and matches composited pixels.
+        const QImage expected=render(scene,QRect({},scene.size()),1,false);
+        const auto stamped=flattenLayers(scene,QStringLiteral("stampVisible"),pool);
+        QCOMPARE(stamped.layers.size(),size_t(4));
+        QCOMPARE(stamped.layers.back().properties.value(QStringLiteral("name")).toString(),QStringLiteral("盖印可见图层"));
+        QCOMPARE(stamped.activeId(),stamped.layers.back().id());
+        QCOMPARE(stamped.layers.back().pixels.region(QRect({},scene.size())).convertToFormat(QImage::Format_ARGB32_Premultiplied),expected);
+        // 2. Copy & Paste Layer Style across multiple selected layers in a single undo step.
+        Document doc(stamped);
+        const auto clip=copyLayerStyle(doc.snapshot(),fgId);
+        QVERIFY(!clip.isEmpty());
+        QCOMPARE(clip.fillOpacity.value_or(0.),0.85);
+        const auto stampedId=stamped.layers.back().id();
+        doc.selectLayers({hiddenId,stampedId},stampedId);
+        QVERIFY(pasteLayerStyle(doc,clip));
+        QVERIFY(doc.snapshot().find(hiddenId)->properties.value(QStringLiteral("styles")).toObject().contains(QStringLiteral("dropShadow")));
+        QCOMPARE(doc.snapshot().find(stampedId)->properties.value(QStringLiteral("fillOpacity")).toDouble(),0.85);
+        QVERIFY(doc.undo());
+        QVERIFY(!doc.snapshot().find(hiddenId)->properties.contains(QStringLiteral("styles")));
+        // Locked layer rejected for paste.
+        doc.selectLayer(scene.layers[0].id());
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,pasteLayerStyle(doc,clip));
+        // 3. Layer Color Label roundtrips cleanly through ProjectStore and validates enum.
+        QVERIFY(setLayerLabelColor(doc,{fgId,stampedId},QStringLiteral("blue")));
+        QCOMPARE(doc.snapshot().find(fgId)->properties.value(QStringLiteral("labelColor")).toString(),QStringLiteral("blue"));
+        QTemporaryDir dir;const auto path=dir.filePath(QStringLiteral("labels.ccompx"));
+        ProjectStore::save(path,doc.snapshot());
+        const auto reopened=ProjectStore::load(path,pool);
+        QCOMPARE(reopened.find(fgId)->properties.value(QStringLiteral("labelColor")).toString(),QStringLiteral("blue"));
+        QVERIFY(setLayerLabelColor(doc,{fgId},QString()));
+        QVERIFY(!doc.snapshot().find(fgId)->properties.contains(QStringLiteral("labelColor")));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,setLayerLabelColor(doc,{fgId},QStringLiteral("neon")));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"
