@@ -27,6 +27,7 @@ static bool extendedImage(const QString &model){for(const auto *name:{"gpt-image
 bool cloudAiSupportsComplexity(const CloudAiConfig &c){return c.provider==s("openai")&&(imageFamily(c.model,s("gpt-image-2.6-sunburst"))||imageFamily(c.model,s("gpt-image-2.6-flare")));}
 QStringList cloudAiQualities(const CloudAiConfig &c){if(c.provider!=s("openai"))return {};if(extendedImage(c.model))return {s("low"),s("medium"),s("high"),s("xhigh"),s("max"),s("auto")};if(imageFamily(c.model,s("gpt-image-2"))||imageFamily(c.model,s("gpt-image-1.5"))||imageFamily(c.model,s("gpt-image-1-mini")))return {s("low"),s("medium"),s("high"),s("auto")};return {};}
 bool cloudAiSupportsBackground(const CloudAiConfig &c){return !cloudAiQualities(c).isEmpty();}
+bool cloudAiSupportsMultiReference(const CloudAiConfig &c){return c.provider==s("ark")||c.provider==s("openai");}
 struct ImageLimits {int edge=4096,minimumEdge=256; qint64 minimumPixels=65536,maximumPixels=16777216;double maximumRatio=16;};
 static ImageLimits imageLimits(const CloudAiConfig &c){
     ImageLimits limits;
@@ -97,10 +98,22 @@ CloudAiPayload cloudAiPayload(const CloudAiConfig &c,const CloudAiRequest &r){
     if(r.size.width()<256||r.size.height()<256||r.size.width()>4096||r.size.height()>4096||qint64(r.size.width())*r.size.height()>16777216)fail(QStringLiteral("输出尺寸超出支持范围"));
     if(r.png.size()+r.regionGuidePng.size()>8*1024*1024)fail(QStringLiteral("参考图 PNG 超过 8 MiB，请选择较小的素材；不会自动降低画质。"));
     if(!r.png.isEmpty()&&(!r.inputSize.isValid()||qint64(r.inputSize.width())*r.inputSize.height()>16777216))fail(QStringLiteral("参考图超过 1600 万像素限制；不会自动缩小。"));
+    if(!r.extraReferencePngs.empty()){
+        if(!cloudAiSupportsMultiReference(c))fail(QStringLiteral("当前服务商不支持多参考图融合，请切换至火山方舟 Seedream 或 OpenAI。"));
+        if(r.extraReferencePngs.size()>2)fail(QStringLiteral("最多同时附带 2 张额外参考图。"));
+        qint64 totalBytes=r.png.size()+r.regionGuidePng.size();
+        for(const auto &extra:r.extraReferencePngs){
+            if(extra.isEmpty())fail(QStringLiteral("参考图数据为空"));
+            if(extra.size()>8*1024*1024)fail(QStringLiteral("单张额外参考图 PNG 超过 8 MiB，请选择较小的图层；不会自动降低画质。"));
+            totalBytes+=extra.size();
+        }
+        if(totalBytes>16*1024*1024)fail(QStringLiteral("参考图总大小超过 16 MiB，请减少参考图或选择较小的图层；不会自动降低画质。"));
+    }
     const QString data=r.png.isEmpty()?QString():s("data:image/png;base64,")+QString::fromLatin1(r.png.toBase64());
     QJsonArray references;if(!data.isEmpty())references.append(data);if(!r.regionGuidePng.isEmpty()){if(data.isEmpty())fail(QStringLiteral("局部修图缺少参考素材"));references.append(s("data:image/png;base64,")+QString::fromLatin1(r.regionGuidePng.toBase64()));}
+    for(const auto &extra:r.extraReferencePngs)references.append(s("data:image/png;base64,")+QString::fromLatin1(extra.toBase64()));
     QJsonObject body{{s("model"),c.model},{s("prompt"),r.prompt},{s("size"),QString::number(r.size.width())+s("x")+QString::number(r.size.height())}};
-    if(c.provider==s("ark")){body[s("response_format")]=s("b64_json");body[s("watermark")]=true;if(c.model.startsWith(s("doubao-seedream-5-0")))body[s("output_format")]=s("png");if(!c.model.contains(s("-pro"))&&!c.model.contains(s("-flash")))body[s("sequential_image_generation")]=s("disabled");if(!data.isEmpty())body[s("image")]=references.size()==1?QJsonValue(data):QJsonValue(references);return {s("/images/generations"),body};}
+    if(c.provider==s("ark")){body[s("response_format")]=s("b64_json");body[s("watermark")]=true;if(c.model.startsWith(s("doubao-seedream-5-0")))body[s("output_format")]=s("png");if(!c.model.contains(s("-pro"))&&!c.model.contains(s("-flash")))body[s("sequential_image_generation")]=s("disabled");if(!references.isEmpty())body[s("image")]=references.size()==1?references.at(0):QJsonValue(references);return {s("/images/generations"),body};}
     if(c.provider==s("hunyuan")){
         if(c.model==s("hy-image-v3")){if(qint64(r.size.width())*r.size.height()>1048576||r.size.width()<512||r.size.height()<512)fail(QStringLiteral("混元 v3 的输出不超过 100 万像素，请选择 1024 × 1024。"));if(!data.isEmpty())body[s("images")]=references;return {s("/wand/hunyuan-image/v3-generation"),body};}
         if(c.model!=s("hy-image-v3.5-preview"))fail(QStringLiteral("不支持此混元模型"));
@@ -114,7 +127,7 @@ CloudAiPayload cloudAiPayload(const CloudAiConfig &c,const CloudAiRequest &r){
     if(!r.quality.isEmpty()){if(!cloudAiQualities(c).contains(r.quality))fail(QStringLiteral("所选模型不支持此质量档位"));body[s("quality")]=r.quality;}
     if(!r.complexity.isEmpty()){if(!cloudAiSupportsComplexity(c)||!QStringList{s("low"),s("medium"),s("high")}.contains(r.complexity))fail(QStringLiteral("所选模型不支持此复杂度"));body[s("complexity")]=r.complexity;}
     if(imageFamily(c.model,s("gpt-image-2"))||extendedImage(c.model)){const auto limits=imageLimits(c);const qint64 pixels=qint64(r.size.width())*r.size.height();if(r.size.width()%16||r.size.height()%16||std::max(r.size.width(),r.size.height())>limits.edge||pixels<limits.minimumPixels||pixels>limits.maximumPixels||double(std::max(r.size.width(),r.size.height()))/std::min(r.size.width(),r.size.height())>3)fail(QStringLiteral("生成尺寸不符合当前 OpenAI 模型限制"));}
-    if(!data.isEmpty()){QJsonArray images;for(const auto &reference:references)images.append(QJsonObject{{s("image_url"),reference}});body[s("images")]=images;return {s("/images/edits"),body};}
+    if(!references.isEmpty()){QJsonArray images;for(const auto &reference:references)images.append(QJsonObject{{s("image_url"),reference}});body[s("images")]=images;return {s("/images/edits"),body};}
     return {s("/images/generations"),body};
 }
 static CloudAiServiceFailure serviceFailure(int status,const QByteArray &bytes,const QByteArray &key,const QByteArray &requestBody){

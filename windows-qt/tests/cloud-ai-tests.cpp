@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -454,6 +455,147 @@ private slots:
         QVERIFY(reopenedHistory&&reopenedHistory->isEnabled());
         QCOMPARE(reopenedHistory->count(),11);
         QCOMPARE(reopenedHistory->itemData(1).toString(),QStringLiteral("取消后也必须保留此提示词"));
+    }
+    void paintRegionButtonActivatesSelectionBrushAndSubmitsRetouch(){
+        QTemporaryDir dir;QSettings settings(dir.filePath(s("paint-region.ini")),QSettings::IniFormat);
+        Scheduler jobs;auto pool=std::make_shared<PagePool>();
+        auto state=blankDocument({120,100},pool);
+        QImage original(120,100,QImage::Format_RGBA8888);original.fill(QColor(40,180,60,255));
+        state.layers.front().pixels=TiledImage::fromImage(original,pool);
+        auto doc=std::make_shared<Document>(state);
+        CanvasView view(doc);view.resize(400,320);view.show();view.actualSize();
+        view.changeTool(s("move"));
+        auto calls=std::make_shared<std::atomic_int>(0);
+        auto service=backend();
+        service->generate=[calls](const CloudAiConfig &,const QByteArray &,const CloudAiRequest &req,const std::function<bool()> &){
+            ++*calls;
+            if(req.regionGuidePng.isEmpty())throw std::runtime_error("Missing painted region guide");
+            QImage out(req.inputSize,QImage::Format_RGBA8888);out.fill(QColor(220,50,180,255));
+            QByteArray bytes;QBuffer buf(&bytes);buf.open(QIODevice::WriteOnly);out.save(&buf,"PNG");return bytes;
+        };
+        CloudAiPanel panel(&settings,&jobs,pool,nullptr,service);panel.refreshTarget(&view);
+        auto *mode=panel.findChild<QComboBox *>(s("cloud-ai-mode"));
+        auto *paintBtn=panel.findChild<QPushButton *>(s("cloud-ai-paint-region"));
+        auto *go=panel.findChild<QPushButton *>(s("cloud-ai-generate"));
+        QVERIFY(mode&&paintBtn&&go);
+        QVERIFY(paintBtn->isHidden());
+        mode->setCurrentIndex(2); // 局部修图
+        QVERIFY(!paintBtn->isHidden()&&!paintBtn->isChecked()&&!go->isEnabled());
+        // Click one-click paint region button -> enters selectionBrush with red AI overlay.
+        paintBtn->click();
+        QVERIFY(paintBtn->isChecked()&&view.aiRegionPaintMode());
+        QCOMPARE(view.tool,s("selectionBrush"));
+        QCOMPARE(view.selectionMode,s("add"));
+        // Paint directly on canvas to mark retouch region.
+        view.selectionDiameter=28;view.selectionHardness=1.;
+        const auto toScreen=[&](QPointF d){return ((d-view.documentPoint({}))*view.zoom()).toPoint();};
+        const QPoint p1=toScreen({40,50}),p2=toScreen({68,50});
+        QTest::mousePress(&view,Qt::LeftButton,Qt::NoModifier,p1);
+        QMouseEvent move(QEvent::MouseMove,p2,view.mapToGlobal(p2),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(&view,&move);
+        QTest::mouseRelease(&view,Qt::LeftButton,Qt::NoModifier,p2);
+        QTRY_VERIFY_WITH_TIMEOUT(!doc->sessionSelection.isEmpty(),3000);
+        panel.refreshTarget(&view);
+        QVERIFY(go->isEnabled());
+        // Submitting automatically exits paint mode, restores Move tool, and applies inside painted area only.
+        start(panel);
+        QVERIFY(!view.aiRegionPaintMode()&&!paintBtn->isChecked());
+        QCOMPARE(view.tool,s("move"));
+        QTRY_COMPARE_WITH_TIMEOUT(doc->snapshot().layers.size(),size_t(2),5000);
+        QCOMPARE(calls->load(),1);
+        const auto &result=doc->snapshot().layers.back();
+        QCOMPARE(result.pixels.pixel(54,50),QColor(220,50,180,255));
+        QCOMPARE(result.pixels.pixel(5,5),QColor(40,180,60,255));
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().layers.size(),size_t(1));
+    }
+    void multiReferenceFusionPayloadsAndPanelControls(){
+        // 1. Protocol & capability validation across Ark, OpenAI, and Hunyuan.
+        const QByteArray baseImg=png();
+        QImage refAImg(24,24,QImage::Format_RGBA8888);refAImg.fill(QColor(240,60,40,255));
+        QImage refBImg(24,24,QImage::Format_RGBA8888);refBImg.fill(QColor(40,210,80,255));
+        auto toPng=[](const QImage &im){QByteArray b;QBuffer buf(&b);buf.open(QIODevice::WriteOnly);im.save(&buf,"PNG");return b;};
+        const QByteArray refA=toPng(refAImg),refB=toPng(refBImg);
+        auto ark=defaultCloudAiConfig(s("ark"));
+        auto openai=defaultCloudAiConfig(s("openai"));
+        auto hy=defaultCloudAiConfig(s("hunyuan"));
+        QVERIFY(cloudAiSupportsMultiReference(ark));
+        QVERIFY(cloudAiSupportsMultiReference(openai));
+        QVERIFY(!cloudAiSupportsMultiReference(hy));
+        CloudAiRequest req{QStringLiteral("融合参考风格"),{2048,2048},baseImg,{32,24}};
+        req.extraReferencePngs={refA,refB};
+        const auto arkEdit=cloudAiPayload(ark,req);
+        QCOMPARE(arkEdit.path,s("/images/generations"));
+        QCOMPARE(arkEdit.body.value(s("image")).toArray().size(),3);
+        const auto openaiEdit=cloudAiPayload(openai,req);
+        QCOMPARE(openaiEdit.path,s("/images/edits"));
+        QCOMPARE(openaiEdit.body.value(s("images")).toArray().size(),3);
+        // Generate mode with extra refs (no base png) also sends references properly.
+        CloudAiRequest genRef{QStringLiteral("参考角色生成"),{2048,2048},{},{}};
+        genRef.extraReferencePngs={refA,refB};
+        QCOMPARE(cloudAiPayload(ark,genRef).body.value(s("image")).toArray().size(),2);
+        const auto openaiGenRef=cloudAiPayload(openai,genRef);
+        QCOMPARE(openaiGenRef.path,s("/images/edits"));
+        QCOMPARE(openaiGenRef.body.value(s("images")).toArray().size(),2);
+        // Hunyuan rejects multi-ref explicitly (no silent drop).
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,cloudAiPayload(hy,req));
+        hy.model=s("hy-image-v3");req.size={1024,1024};
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,cloudAiPayload(hy,req));
+        // More than 2 extra refs rejected.
+        req.size={2048,2048};req.extraReferencePngs={refA,refB,refA};
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,cloudAiPayload(ark,req));
+        // 2. Panel UI + local MockServer end-to-end test: lists only visible non-active layers, caps at 2, sends all 3 images.
+        MockServer server;QVERIFY(server.isListening());
+        QJsonObject capturedBody;
+        server.response=[&](const QByteArray &raw){
+            const int split=raw.indexOf("\r\n\r\n");
+            if(split>0)capturedBody=QJsonDocument::fromJson(raw.mid(split+4)).object();
+            return MockServer::ok(QJsonDocument(QJsonObject{{s("data"),QJsonArray{QJsonObject{{s("b64_json"),QString::fromLatin1(baseImg.toBase64())}}}}}).toJson());
+        };
+        auto pool=std::make_shared<PagePool>();
+        auto state=blankDocument({32,24},pool);
+        state.layers[0].properties[s("name")]=QStringLiteral("主图");
+        state.layers[0].pixels=TiledImage::fromImage(QImage::fromData(baseImg,"PNG"),pool);
+        Layer lA{baseLayer(s("raster"),QStringLiteral("参考A")),TiledImage::fromImage(refAImg,pool),{}};
+        Layer lB{baseLayer(s("raster"),QStringLiteral("参考B")),TiledImage::fromImage(refBImg,pool),{}};
+        Layer lC{baseLayer(s("raster"),QStringLiteral("参考C")),TiledImage::fromImage(refAImg,pool),{}};
+        Layer lHidden{baseLayer(s("raster"),QStringLiteral("隐藏层")),TiledImage::fromImage(refBImg,pool),{}};
+        lHidden.properties[s("visible")]=false;
+        const QString hiddenId=lHidden.id();
+        state.layers.push_back(lA);state.layers.push_back(lB);state.layers.push_back(lC);state.layers.push_back(lHidden);
+        state.properties[s("activeId")]=state.layers[0].id();state.selectedLayers={state.layers[0].id()};
+        // Hidden layer must never be attached programmatically either.
+        CloudAiRequest hiddenCheck{QStringLiteral("test"),{2048,2048},{},{}};
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,attachCloudAiExtraReferences(hiddenCheck,state,{hiddenId}));
+        QTemporaryDir dir;QSettings settings(dir.filePath(s("multiref.ini")),QSettings::IniFormat);
+        Scheduler jobs;auto doc=std::make_shared<Document>(state);CanvasView view(doc);
+        auto service=std::make_shared<CloudAiBackend>();
+        service->credential=[](const QString &){return QByteArray("synthetic-test-key");};
+        const QString endpoint=server.base();
+        service->generate=[endpoint](CloudAiConfig cfg,const QByteArray &key,const CloudAiRequest &r,const std::function<bool()> &cancelled){
+            cfg.endpoint=endpoint;return generateCloudAi(cfg,key,r,cancelled,true);
+        };
+        CloudAiPanel panel(&settings,&jobs,pool,nullptr,service);panel.refreshTarget(&view);
+        panel.findChild<QComboBox *>(s("cloud-ai-mode"))->setCurrentIndex(1); // 当前图层改图
+        auto *refList=panel.findChild<QListWidget *>(s("cloud-ai-ref-layers"));
+        auto *refHint=panel.findChild<QLabel *>(s("cloud-ai-ref-hint"));
+        auto *scope=panel.findChild<QLabel *>(s("cloud-ai-scope"));
+        QVERIFY(refList&&refHint&&scope);
+        // Must list 参考A/B/C only (excludes active 主图 and 隐藏层).
+        QCOMPARE(refList->count(),3);
+        refList->item(0)->setCheckState(Qt::Checked);
+        refList->item(1)->setCheckState(Qt::Checked);
+        QVERIFY(scope->text().contains(QStringLiteral("+ 2 个参考图层")));
+        // 3rd item is disabled once 2 are selected.
+        QVERIFY(!refList->item(2)->flags().testFlag(Qt::ItemIsEnabled));
+        start(panel);
+        QTRY_VERIFY_WITH_TIMEOUT(!panel.busy()&&jobs.pending()==0,5000);
+        QCOMPARE(server.requests.size(),1);
+        QCOMPARE(capturedBody.value(s("image")).toArray().size(),3);
+        // Switching to Hunyuan disables the reference list and shows clear Chinese explanation.
+        panel.findChild<QComboBox *>(s("cloud-ai-provider"))->setCurrentIndex(1);
+        QVERIFY(!refList->isEnabled());
+        QVERIFY(refHint->text().contains(QStringLiteral("腾讯混元")));
     }
 };
 QTEST_MAIN(CloudAiTests)

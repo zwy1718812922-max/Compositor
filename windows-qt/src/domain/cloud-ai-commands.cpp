@@ -124,6 +124,26 @@ CloudAiRequest prepareCloudAiRequest(const QString &prompt,QSize size,const Laye
     auto image=source->pixels.region(QRect({},source->pixels.size()));image.setColorSpace(QColorSpace::SRgb);QBuffer buffer(&request.png);buffer.open(QIODevice::WriteOnly);require(image.save(&buffer,"PNG"),"Cannot encode AI reference image");
     require(request.png.size()<=8*1024*1024,"AI reference PNG exceeds 8 MiB; no automatic quality reduction was applied");request.inputSize=image.size();return request;
 }
+void attachCloudAiExtraReferences(CloudAiRequest &request,const Snapshot &snapshot,const QStringList &layerIds,const std::function<bool()> &cancelled){
+    if(layerIds.isEmpty())return;
+    require(layerIds.size()<=2,"最多同时选择 2 个参考图层。");
+    qint64 totalBytes=request.png.size()+request.regionGuidePng.size();
+    for(const auto &id:layerIds){
+        checkCancelled(cancelled);
+        const auto *layer=snapshot.find(id);
+        require(layer&&layer->type()==s("raster")&&!layer->pixels.isNull()&&layerVisible(snapshot,*layer),"参考图层必须是可见的普通图像图层。");
+        require(qint64(layer->pixels.width())*layer->pixels.height()<=16777216,"参考图层超过 1600 万像素限制；不会自动缩小。");
+        auto image=layer->pixels.region(QRect({},layer->pixels.size()));
+        image.setColorSpace(QColorSpace::SRgb);
+        auto bytes=encodeReference(image);
+        totalBytes+=bytes.size();
+        require(totalBytes<=16*1024*1024,"参考图总大小超过 16 MiB，请减少参考图或选择较小的图层；不会自动降低画质。");
+        request.extraReferencePngs.push_back(std::move(bytes));
+    }
+    const int count=int(request.extraReferencePngs.size());
+    if(request.png.isEmpty())request.prompt=QStringLiteral("附带的 %1 张图片是风格、色调或元素参考图，请融合参考图特点完成生成。用户要求：\n").arg(count)+request.prompt;
+    else request.prompt=QStringLiteral("第一张图片是主素材图，后续附带的 %1 张图片是额外风格/元素参考图；保持主素材的构图和比例并融合参考图特点。用户要求：\n").arg(count)+request.prompt;
+}
 TiledImage decodeCloudAiImage(const QByteArray &bytes,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
     require(!bytes.isEmpty()&&bytes.size()<=32*1024*1024,"Invalid AI image size");QBuffer buffer;buffer.setData(bytes);buffer.open(QIODevice::ReadOnly);QImageReader reader(&buffer);const auto format=reader.format();require(format==QByteArray("png")||format==QByteArray("jpeg")||format==QByteArray("webp"),"Unsupported AI image format");const auto size=reader.size();require(size.isValid()&&size.width()<=16384&&size.height()<=16384&&qint64(size.width())*size.height()<=16777216,"AI output exceeds 16 MP");
     auto image=reader.read();require(!image.isNull()&&image.size()==size,"Cannot decode AI output");if(image.colorSpace().isValid()&&image.colorSpace()!=QColorSpace(QColorSpace::SRgb))image.convertToColorSpace(QColorSpace::SRgb);return TiledImage::fromImage(image,std::move(pool),cancelled);

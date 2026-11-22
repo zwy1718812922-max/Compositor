@@ -3,6 +3,7 @@
 #include "platform/cloud-ai.h"
 namespace compositor {
 CloudAiRequest prepareCloudAiRequest(const QString &prompt,QSize size,const Layer *source,const std::function<bool()> &cancelled={});
+void attachCloudAiExtraReferences(CloudAiRequest &request,const Snapshot &snapshot,const QStringList &layerIds,const std::function<bool()> &cancelled={});
 struct CloudAiOutpaintMargins {
     int left=0,top=0,right=0,bottom=0;
     bool empty()const{return left<=0&&top<=0&&right<=0&&bottom<=0;}

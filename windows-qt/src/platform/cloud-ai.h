@@ -5,10 +5,11 @@
 #include <QUrl>
 #include <functional>
 #include <stdexcept>
+#include <vector>
 
 namespace compositor {
 struct CloudAiConfig { QString provider, endpoint, model; };
-struct CloudAiRequest { QString prompt; QSize size; QByteArray png; QSize inputSize; QByteArray regionGuidePng; QString quality,complexity,background; };
+struct CloudAiRequest { QString prompt; QSize size; QByteArray png; QSize inputSize; QByteArray regionGuidePng; QString quality,complexity,background; std::vector<QByteArray> extraReferencePngs; };
 struct CloudAiPayload { QString path; QJsonObject body; };
 // Only the safe summary is exposed through what() and diagnostic logs. The
 // redacted provider explanation is delivered to the requesting panel in memory.
@@ -21,6 +22,7 @@ public:
 QStringList cloudAiQualities(const CloudAiConfig &config);
 bool cloudAiSupportsComplexity(const CloudAiConfig &config);
 bool cloudAiSupportsBackground(const CloudAiConfig &config);
+bool cloudAiSupportsMultiReference(const CloudAiConfig &config);
 QSize cloudAiOutputSize(const CloudAiConfig &config,QSize reference,int longEdge=0);
 CloudAiConfig defaultCloudAiConfig(const QString &provider);
 CloudAiConfig loadCloudAiConfig(QSettings &settings,const QString &provider);

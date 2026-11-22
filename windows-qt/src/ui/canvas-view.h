@@ -153,6 +153,10 @@ public:
     bool quickMask=false;
     QString quickMaskTool;
     void toggleQuickMask();
+    bool aiRegionOverlay=false;
+    QString aiRegionPrevTool_,aiRegionPrevSelectionMode_;
+    bool aiRegionPaintMode()const{return aiRegionOverlay;}
+    void setAiRegionPaintMode(bool enabled);
     void finishPixelSelection();
 
     QString selectionMode=QStringLiteral("replace");

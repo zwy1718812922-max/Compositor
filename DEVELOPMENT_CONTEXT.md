@@ -1,7 +1,7 @@
 # Prism Photo Studio 开发交接
 更新：2026-11-22，Asia/Singapore。用于新对话接续；下列历史验证不是本次重新执行的测试。
 
-## 最新接续：0.18.32 审查加固与阶段一～七功能扩展收尾（2026-11-22）
+## 最新接续：0.18.32 审查加固与阶段一～八功能扩展收尾（2026-11-22）
 
 本节覆盖下方历史记录中的当前版本与代码状态。工作区仍为 `E:/Compositor-qt`，分支 `codex/qt-native-migration`，工程格式仍 `v19`（未改 macOS `ProjectManifest.current`）。
 - **版本与本地安装**：Windows 原生版当前为 **v0.18.32**，本地 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native` 已通过 NSIS 静默安装覆盖并完成 SHA-256 与 `--diagnostics`（RC=0）校验；未触碰 `CompositorZH-Lite`、用户工程或用户设置。
@@ -30,8 +30,12 @@
 - **阶段七（专业画质与调色合成进阶）已完成（3 个独立提交）**：
   - `01abcfa`（Step 7.1）：补齐 8 种高频混合模式（颜色减淡、颜色加深、线性减淡/添加、排除、色相、饱和度、颜色、明度），打通 W3C 合成引擎、剪贴蒙版、`MoveScene` 拖动、GPU 安全回退、UI 下拉菜单与 PSD 4 字符键双向无损读写（`psd_roundtrip_tests` 5/5、`advanced_psd_tests` 6/6、`gpu_gui_tests` 6/6 全绿）。
   - `95ee0b6`（Step 7.2）：新增实时直方图可停靠面板 `HistogramPanel`（`histogram-dock`），支持 RGB 综合/明度/红/绿/蓝通道切换、120ms 防抖后台异步统计、均值/标准差/中位数读数及暗部死黑/高光溢出（>0.5%）裁切警示（`panel_workspace_tests` 9/9 全绿）。
-  - Step 7.3：新增非破坏性画布视图水平翻转预览（`Shift+H`）与视图旋转（`R` 键拖动旋转、Shift 15° 吸附、顺/逆时针 15° 菜单、顶部 HUD 提示、`Esc` / `Ctrl+Shift+0` / `R+双击` 一键复位），通过统一 `viewTransform()` 保持翻转/旋转下的缩放锚点、平移方向、画笔/选区/文字交互坐标精确映射，且绝不改动文档像素或历史（`gui_tests`、`gpu_gui_tests` 6/6、`zoom_presentation_tests` 8/8 与 `--diagnostics` 全绿）。
-- **下一步**：可将阶段一～四、六、七全部最新成果重打包并覆盖安装到本机直接体验，或继续推进下一批功能（如减淡/加深/海绵修图画笔、AI 涂抹重绘直达与多参考图融合）。
+  - `7a2fd08`（Step 7.3）：新增非破坏性画布视图水平翻转预览（`Shift+H`）与视图旋转（`R` 键拖动旋转、Shift 15° 吸附、顺/逆时针 15° 菜单、顶部 HUD 提示、`Esc` / `Ctrl+Shift+0` / `R+双击` 一键复位），通过统一 `viewTransform()` 保持翻转/旋转下的缩放锚点、平移方向、画笔/选区/文字交互坐标精确映射，且绝不改动文档像素或历史（`gui_tests`、`gpu_gui_tests` 6/6、`zoom_presentation_tests` 8/8 与 `--diagnostics` 全绿）。
+- **阶段八（人像精修画笔与 Cloud AI 交互深化）已完成（3 个独立提交）**：
+  - `686c22d`（Step 8.1）：新增减淡 / 加深 / 海绵（`dodge` / `burn` / `sponge`）局部光影与饱和度润饰画笔（`K` / `Shift+K` 组内切换、阴影/中间调/高光范围、加色/去色 Rec.709 亮度保持、曝光度/流量 1–100%、硬度平滑衰减、选区裁剪、透明像素保护、压感与单步撤销），同步在 `restoreFamiliarWorkspace()` 补齐阶段六/七新增菜单入口。
+  - `ba6c83b`（Step 8.2）：新增涂抹与局部模糊画笔（`smudge`，快捷键 `N`，支持“涂抹 / 局部模糊”模式切换、强度 1–100%、硬度可调、预乘 Alpha 安全混合、选区裁剪与单步撤销）。
+  - Step 8.3：Cloud AI 交互深化——（1）局部修图模式新增“涂抹重绘区域”一键开关，直接切入选区画笔并以半透明红色高亮所涂重绘范围（`Alt` 拖动擦除），提交或切模式自动退出并还原原工具；（2）文字生成与当前图层改图模式新增“额外参考图层 / 垫图（最多 2 个，可选）”可见光栅图层勾选列表，明确公示上传范围、拒绝隐藏图层，在火山方舟 Seedream（`image` 数组）与 OpenAI（`/images/edits` `images` 数组）完整发包，并在腾讯混元侧明确禁用与提示（零静默丢弃；`cloud_ai_tests` 32/32、Phase 8 `core_tests`/`gui_tests` 及 `--diagnostics` 全绿）。
+- **下一步**：可将阶段一～四、六～八全部最新成果重新打包并覆盖安装到本机直接体验，或按需推进阶段五（一键发布与隐私审计脚本）。
 
 ## 待开发需求 API 图像处理三服务商（2026-11-07）
 

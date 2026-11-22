@@ -44,7 +44,28 @@ void CanvasView::updateManualSelection(QPointF point){
 }
 void CanvasView::finishManualSelection(){if(polygonSelecting_){if(selectionVertices_.size()<3){selection=selectionBaseline_;}else{QPainterPath path;path.addPolygon(selectionVertices_);path.closeSubpath();selection=selectionBaseline_.combined(Selection::fromPath(path),selectionGestureMode_,document_->snapshot().size(),std::make_shared<PagePool>());}}polygonSelecting_=false;dragging_=false;selectionVertices_.clear();selectionPaint_=QPainterPath();finishPixelSelection();}
 void CanvasView::finishPixelSelection(){if(selectionJob_){selectionCommitPending_=true;return;}if(selectionFeather>0&&!quickMask){selectionCommitPending_=true;modifySelection(s("feather"),selectionFeather,true);return;}auto next=selection;selection=selectionBaseline_;setSelection(std::move(next));}
-void CanvasView::toggleQuickMask(){if(quickMask){quickMask=false;changeTool(quickMaskTool.isEmpty()?s("select"):quickMaskTool);}else{finishText(true);cancelGesture();quickMaskTool=tool;if(selection.isEmpty())setSelection(Selection(QRect({},document_->snapshot().size())));changeTool(s("selectionBrush"));quickMask=true;}notify();}
+void CanvasView::toggleQuickMask(){if(quickMask){quickMask=false;changeTool(quickMaskTool.isEmpty()?s("select"):quickMaskTool);}else{finishText(true);cancelGesture();quickMaskTool=tool;aiRegionOverlay=false;if(selection.isEmpty())setSelection(Selection(QRect({},document_->snapshot().size())));changeTool(s("selectionBrush"));quickMask=true;}notify();}
+void CanvasView::setAiRegionPaintMode(bool enabled){
+    if(enabled){
+        if(aiRegionOverlay){if(tool!=s("selectionBrush"))changeTool(s("selectionBrush"));return;}
+        finishText(true);cancelGesture();
+        aiRegionPrevTool_=tool;
+        aiRegionPrevSelectionMode_=selectionMode;
+        quickMask=false;
+        selectionMode=s("add");
+        changeTool(s("selectionBrush"));
+        aiRegionOverlay=true;
+        notify();
+    }else{
+        if(!aiRegionOverlay)return;
+        aiRegionOverlay=false;
+        if(!aiRegionPrevSelectionMode_.isEmpty())selectionMode=aiRegionPrevSelectionMode_;
+        const QString prev=aiRegionPrevTool_;
+        aiRegionPrevTool_.clear();aiRegionPrevSelectionMode_.clear();
+        if(tool==s("selectionBrush")&&!prev.isEmpty()&&prev!=s("selectionBrush"))changeTool(prev);
+        else notify();
+    }
+}
 void CanvasView::modifySelection(const QString &operation,int radius,bool record){
     const auto input=selection;cancelGesture();const auto size=document_->snapshot().size();
     computeSelection([selection=input,size,operation,radius](const std::function<bool()> &cancelled){

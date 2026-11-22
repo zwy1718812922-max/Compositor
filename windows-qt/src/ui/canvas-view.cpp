@@ -197,7 +197,7 @@ CanvasView::CanvasView(std::shared_ptr<Document> document, QWidget *parent) : QW
     }
 }
 struct CanvasView::SelectionOverlay {
-    std::shared_ptr<const char> identity;QRect area;double scale=0;bool quick=false;quint64 job=0;
+    std::shared_ptr<const char> identity;QRect area;double scale=0;bool quick=false,aiTint=false;quint64 job=0;
     QImage image;QPainterPath outline;
 };
 CanvasView::~CanvasView(){cancelRetouch();cancelMoveScene();cancelSharpCamera();cancelColorSample(false);cancelFramePreviews();if(selectionOverlay_&&selectionOverlay_->job&&scheduler)scheduler->cancel(selectionOverlay_->job);selectionOverlay_.reset();cancelSelection();cancelEffects();if(textEditor_){textEditor_->blockSignals(true);if(document_->inTransaction())document_->cancel();textEditor_=nullptr;}delete textSurface_;textSurface_=nullptr;delete surface_;surface_=nullptr;}
@@ -592,11 +592,26 @@ void CanvasView::paintSelectionOverlay(QPainter &painter){
     if(!quickMask&&selection.isEmpty())return;
     const auto area=visibleDocumentRegion().adjusted(-1,-1,1,1).intersected(QRect({},document_->snapshot().size()));if(area.isEmpty())return;
     const double scale=std::min(zoom_,2048./std::max(area.width(),area.height()));
-    if(!selectionOverlay_||selectionOverlay_->identity!=selection.identity()||selectionOverlay_->area!=area||selectionOverlay_->scale!=scale||selectionOverlay_->quick!=quickMask){
+    if(!selectionOverlay_||selectionOverlay_->identity!=selection.identity()||selectionOverlay_->area!=area||selectionOverlay_->scale!=scale||selectionOverlay_->quick!=quickMask||selectionOverlay_->aiTint!=aiRegionOverlay){
         if(selectionOverlay_&&selectionOverlay_->job&&scheduler)scheduler->cancel(selectionOverlay_->job);
-        auto next=std::make_shared<SelectionOverlay>();next->identity=selection.identity();next->area=area;next->scale=scale;next->quick=quickMask;selectionOverlay_=next;
+        auto next=std::make_shared<SelectionOverlay>();next->identity=selection.identity();next->area=area;next->scale=scale;next->quick=quickMask;next->aiTint=aiRegionOverlay;selectionOverlay_=next;
         const auto work=[next,selected=selection](const std::function<bool()> &cancelled){const RenderCancellationScope scope(cancelled);
-            if(!next->quick){next->outline=selected.outline(next->area);return;}
+            if(!next->quick){
+                next->outline=selected.outline(next->area);
+                if(!next->aiTint)return;
+                const auto area=next->area;const auto scale=next->scale;
+                QImage image(QSize(std::max(1,qCeil(area.width()*scale)),std::max(1,qCeil(area.height()*scale))),QImage::Format_ARGB32_Premultiplied);
+                image.fill(Qt::transparent);
+                QPainter mask(&image);mask.setRenderHint(QPainter::Antialiasing);mask.setRenderHint(QPainter::SmoothPixmapTransform);
+                mask.scale(scale,scale);mask.translate(-area.x(),-area.y());
+                if(!selected.sampled())mask.fillPath(selected.path(area),QColor(235,55,75,130));
+                else{
+                    for(int y=area.top();y<=area.bottom();y+=512)for(int x=area.left();x<=area.right();x+=512){checkRenderCancellation();const auto tile=QRect(x,y,512,512).intersected(area);mask.drawImage(tile.topLeft(),selected.region(tile));}
+                    mask.resetTransform();mask.setCompositionMode(QPainter::CompositionMode_SourceIn);mask.fillRect(image.rect(),QColor(235,55,75,130));
+                }
+                mask.end();next->image=std::move(image);
+                return;
+            }
             const auto area=next->area;const auto scale=next->scale;
             QImage image(QSize(std::max(1,qCeil(area.width()*scale)),std::max(1,qCeil(area.height()*scale))),QImage::Format_ARGB32_Premultiplied);image.fill(QColor(255,40,40,128));
             QPainter mask(&image);mask.setRenderHint(QPainter::Antialiasing);mask.setRenderHint(QPainter::SmoothPixmapTransform);mask.scale(scale,scale);mask.translate(-area.x(),-area.y());mask.setCompositionMode(QPainter::CompositionMode_DestinationOut);
@@ -610,7 +625,10 @@ void CanvasView::paintSelectionOverlay(QPainter &painter){
     }
     const auto &ready=*selectionOverlay_;if(ready.job)return;
     if(quickMask)painter.drawImage(QRectF(ready.area),ready.image);
-    else{painter.setPen(QPen(Qt::white,1/zoom_,Qt::DashLine));painter.setBrush(Qt::NoBrush);painter.drawPath(ready.outline);}
+    else{
+        if(ready.aiTint&&!ready.image.isNull())painter.drawImage(QRectF(ready.area),ready.image);
+        painter.setPen(QPen(Qt::white,1/zoom_,Qt::DashLine));painter.setBrush(Qt::NoBrush);painter.drawPath(ready.outline);
+    }
 }
 void CanvasView::paintOverlays(QPainter &painter){
     painter.save();
@@ -627,8 +645,8 @@ void CanvasView::paintOverlays(QPainter &painter){
     paintDeformation(painter);paintTransform(painter);paintShapeControls(painter);paintCurves(painter);paintGradient(painter);paintArtboards(painter);paintSmartGuides(painter);
     painter.restore();
     if(retouchTool()&&!retouchPreview_.isNull()&&brushHoverVisible_&&!dragging_){painter.save();const double size=diameter*zoom_;const QRectF target(brushHover_-QPointF(size/2,size/2),QSizeF(size,size));QPainterPath clip;clip.addEllipse(target);painter.setClipPath(clip);painter.setOpacity(.45);painter.drawImage(target,retouchPreview_);painter.restore();}
-    if(brushHoverVisible_&&(tool==s("brush")||tool==s("eraser")||retouchTool()||toneBrushTool()||smudgeTool())&&!panning_&&!spacePanning_&&!viewRotating_&&!colorSampleDragging()){
-        painter.save();painter.setRenderHint(QPainter::Antialiasing);painter.setBrush(Qt::NoBrush);const double radius=std::max(2.,diameter*zoom_/2);painter.translate(brushHover_);painter.rotate(brushProfile.angle+viewRotation_);for(const auto &pen:std::vector<QPen>{QPen(QColor(0,0,0,190),2.5),QPen(QColor(255,255,255,220),1)}){painter.setPen(pen);painter.drawEllipse(QRectF(-radius,-radius*brushProfile.roundness,2*radius,2*radius*brushProfile.roundness));if(radius<5){painter.drawLine(QPointF(-5,0),QPointF(5,0));painter.drawLine(QPointF(0,-5),QPointF(0,5));}}painter.restore();
+    if(brushHoverVisible_&&(tool==s("brush")||tool==s("eraser")||retouchTool()||toneBrushTool()||smudgeTool()||tool==s("selectionBrush"))&&!panning_&&!spacePanning_&&!viewRotating_&&!colorSampleDragging()){
+        painter.save();painter.setRenderHint(QPainter::Antialiasing);painter.setBrush(Qt::NoBrush);const bool selBrush=tool==s("selectionBrush");const double radius=std::max(2.,(selBrush?double(selectionDiameter):diameter)*zoom_/2);const double roundness=selBrush?1.:brushProfile.roundness;painter.translate(brushHover_);painter.rotate((selBrush?0.:brushProfile.angle)+viewRotation_);for(const auto &pen:std::vector<QPen>{QPen(selBrush&&aiRegionOverlay?QColor(235,55,75,220):QColor(0,0,0,190),2.5),QPen(QColor(255,255,255,220),1)}){painter.setPen(pen);painter.drawEllipse(QRectF(-radius,-radius*roundness,2*radius,2*radius*roundness));if(radius<5){painter.drawLine(QPointF(-5,0),QPointF(5,0));painter.drawLine(QPointF(0,-5),QPointF(0,5));}}painter.restore();
     }
     if(!property("sourcePresentationError").toString().isEmpty()&&!property("firstFrameVisual").isValid()){painter.setPen(QColor(s("#eeeeee")));painter.drawText(rect().adjusted(40,40,-40,-40),Qt::AlignCenter|Qt::TextWordWrap,QStringLiteral("无法显示画布：\n")+property("sourcePresentationError").toString());}
     if(!viewTransformed())paintRulers(painter);
