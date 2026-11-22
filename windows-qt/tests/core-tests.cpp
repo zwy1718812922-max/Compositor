@@ -21,6 +21,7 @@
 #include "render/viewport-render.h"
 #include "render/text-layout.h"
 #include "raster/brush-stroke.h"
+#include "raster/tone-brush.h"
 #include "raster/pixel-read-scope.h"
 #include "domain/layer-commands.h"
 #include "domain/layer-flatten.h"
@@ -1335,6 +1336,39 @@ Start-Sleep -Seconds 120
         QVERIFY(!loaded.needsConfirmation);
         QCOMPARE(loaded.snapshot.layers.size(),psdScene.layers.size());
         for(int i=0;i<extended.size();++i)QCOMPARE(loaded.snapshot.layers[size_t(i+1)].properties.value(QStringLiteral("blend")).toString(),extended[i]);
+    }
+    void dodgeBurnSpongeRespectsRangeSelectionAndAlpha() {
+        auto pool=std::make_shared<PagePool>();
+        QImage base(64,64,QImage::Format_RGBA8888);base.fill(Qt::transparent);
+        for(int y=8;y<56;++y)for(int x=8;x<56;++x)base.setPixelColor(x,y,QColor(160,100,80,255));
+        // 1. Dodge inside selection only; outside selection & transparent margin untouched.
+        auto pixels=TiledImage::fromImage(base,pool);
+        ToneBrushSettings dodgeSet;dodgeSet.kind=QStringLiteral("dodge");dodgeSet.range=QStringLiteral("midtones");dodgeSet.diameter=24;dodgeSet.hardness=1.;dodgeSet.exposure=1.;dodgeSet.selection=Selection(QRect(16,16,20,20));
+        ToneBrushStroke dodge(pixels,dodgeSet);
+        dodge.append(pixels,{24,24});dodge.append(pixels,{30,24});
+        QVERIFY(pixels.pixel(24,24).red()>170&&pixels.pixel(24,24).green()>110);
+        QCOMPARE(pixels.pixel(44,44),QColor(160,100,80,255)); // Outside selection
+        QCOMPARE(pixels.pixel(2,2).alpha(),0); // Transparent margin stays transparent
+        // 2. Burn darkens pixels.
+        auto burnPixels=TiledImage::fromImage(base,pool);
+        ToneBrushSettings burnSet;burnSet.kind=QStringLiteral("burn");burnSet.range=QStringLiteral("midtones");burnSet.diameter=24;burnSet.hardness=1.;burnSet.exposure=1.;
+        ToneBrushStroke burn(burnPixels,burnSet);
+        burn.append(burnPixels,{32,32});burn.append(burnPixels,{38,32});
+        QVERIFY(burnPixels.pixel(32,32).red()<145&&burnPixels.pixel(32,32).green()<90);
+        // 3. Sponge desaturate & saturate preserve Rec.709 luminance.
+        auto satPixels=TiledImage::fromImage(base,pool),desatPixels=TiledImage::fromImage(base,pool);
+        const auto lum=[](QColor c){return 0.2126*c.red()+0.7152*c.green()+0.0722*c.blue();};
+        const double origLum=lum(QColor(160,100,80));
+        ToneBrushSettings spSet;spSet.kind=QStringLiteral("sponge");spSet.diameter=24;spSet.hardness=1.;spSet.exposure=1.;spSet.spongeMode=QStringLiteral("desaturate");
+        ToneBrushStroke(desatPixels,spSet).append(desatPixels,{32,32});
+        const QColor d=desatPixels.pixel(32,32);
+        QVERIFY((d.red()-d.blue())<(160-80));
+        QVERIFY(std::abs(lum(d)-origLum)<=2.0);
+        spSet.spongeMode=QStringLiteral("saturate");
+        ToneBrushStroke(satPixels,spSet).append(satPixels,{32,32});
+        const QColor sC=satPixels.pixel(32,32);
+        QVERIFY((sC.red()-sC.blue())>(160-80));
+        QVERIFY(std::abs(lum(sC)-origLum)<=2.0);
     }
 };
 QTEST_GUILESS_MAIN(CoreTests)

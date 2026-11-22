@@ -1210,6 +1210,29 @@ private slots:
         QCOMPARE(doc->revision(),origRev);QVERIFY(!doc->dirty());
         QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
     }
+    void dodgeBurnSpongeStrokeUndoAndShortcuts(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({120,100},pool);
+        QImage img(120,100,QImage::Format_RGBA8888);img.fill(QColor(140,100,90,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        view->actualSize();view->diameter=30;view->hardness=1.;view->toneExposure=1.;
+        const auto origHash=doc->snapshot().layers[0].pixels.pixelHash();
+        // K activates dodge; Shift+K cycles to burn -> sponge.
+        QTest::keyClick(view,Qt::Key_K);QCOMPARE(view->tool,QStringLiteral("dodge"));
+        QTest::keyClick(view,Qt::Key_K,Qt::ShiftModifier);QCOMPARE(view->tool,QStringLiteral("burn"));
+        QTest::keyClick(view,Qt::Key_K,Qt::ShiftModifier);QCOMPARE(view->tool,QStringLiteral("sponge"));
+        view->changeTool(QStringLiteral("dodge"));window.refresh();
+        const auto toScreen=[&](QPointF d){return ((d-view->documentPoint({}))*view->zoom()).toPoint();};
+        const QPoint p1=toScreen({40,50}),p2=toScreen({70,50});
+        QTest::mousePress(view,Qt::LeftButton,Qt::NoModifier,p1);
+        QMouseEvent move(QEvent::MouseMove,p2,view->mapToGlobal(p2),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(view,&move);
+        QTest::mouseRelease(view,Qt::LeftButton,Qt::NoModifier,p2);
+        QVERIFY(doc->snapshot().layers[0].pixels.pixel(55,50).red()>150);
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

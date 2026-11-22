@@ -3,6 +3,7 @@
 #include "domain/snapping.h"
 #include "domain/free-transform.h"
 #include "raster/brush-stroke.h"
+#include "raster/tone-brush.h"
 #include "jobs/scheduler.h"
 #include "render/color-sampler.h"
 #include <QPointer>
@@ -44,6 +45,10 @@ public:
     void requestColorSample(QPointF point,bool apply=false,bool finish=false);
     void startColorSample(QPointF point,bool background);
     double diameter = 20, hardness = 1, opacity = 1;
+    QString toneRange=QStringLiteral("midtones");
+    QString spongeMode=QStringLiteral("saturate");
+    double toneExposure=0.5;
+    bool toneBrushTool()const{return tool==QStringLiteral("dodge")||tool==QStringLiteral("burn")||tool==QStringLiteral("sponge");}
     BrushProfile brushProfile;
     std::function<BrushProfile(const BrushProfile &,const QPointingDevice *)> calibratedBrush;
     bool maskTarget = false;
@@ -362,6 +367,8 @@ private:
     bool textCreated_=false,textCreating_=false,textComposing_=false,finishingText_=false;
     QString textLayer_;
     std::unique_ptr<BrushStroke> stroke_;
+    std::unique_ptr<ToneBrushStroke> toneStroke_;
+    void toneBrushTo(QPointF point);
     QTimer brushSprayTimer_;
     QElapsedTimer brushSampleClock_;
     quint64 brushLastTimestamp_=0;

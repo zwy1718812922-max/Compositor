@@ -17,6 +17,7 @@ set_target_properties(qtadvanceddocking-qt6 PROPERTIES RUNTIME_OUTPUT_DIRECTORY 
 add_library(compositor_core
     src/raster/tiled-image.cpp
     src/raster/brush-stroke.cpp
+    src/raster/tone-brush.cpp
     src/raster/spot-heal.cpp
     src/raster/artistic-stroke.cpp
     src/raster/brush-profile.cpp
