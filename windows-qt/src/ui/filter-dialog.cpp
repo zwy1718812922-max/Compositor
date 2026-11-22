@@ -98,7 +98,52 @@ void adjustmentFields(QFormLayout *form,const QJsonObject &definition,QJsonObjec
         editor->selectionChanged=[editor,input,output]{const auto point=editor->selectedPoint();QSignalBlocker a(input),b(output);input->setValue(point.x());output->setValue(point.y());input->setEnabled(point.x()>0&&point.x()<255);};editor->selectionChanged();
         QObject::connect(input,&QDoubleSpinBox::editingFinished,editor,[editor,input,output]{editor->setSelectedPoint(input->value(),output->value());});QObject::connect(output,&QDoubleSpinBox::editingFinished,editor,[editor,input,output]{editor->setSelectedPoint(input->value(),output->value());});
         QObject::connect(preset,&QComboBox::activated,editor,[editor,state,change](int index){if(!index)return;QJsonArray list;list.append(QJsonArray{0,0});if(index==2){list.append(QJsonArray{64,48});list.append(QJsonArray{192,208});}else if(index==3)list.append(QJsonArray{128,160});else if(index==4)list.append(QJsonArray{128,96});list.append(QJsonArray{255,255});editor->smooth=true;(*state)[s("interpolation")]=s("smooth");editor->points[editor->channel]=list;editor->selectChannel(editor->channel);(*state)[s("points")]=editor->points;change(*state);});}
-    if(kind==s("photo")||kind==s("gradientMap"))for(const auto &key:kind==s("gradientMap")?QStringList{s("color"),s("color2")}:QStringList{s("color")}){auto *button=new QPushButton;button->setObjectName(s("parameter-")+key);QPointer<QPushButton> safeButton(button);const auto sync=[state,safeButton,key]{if(!safeButton)return;const auto color=state->value(key).toString();safeButton->setText(color);safeButton->setStyleSheet(s("QPushButton { border-left: 24px solid ")+color+s("; }"));};sync();form->addRow(key==s("color")?QStringLiteral("颜色"):QStringLiteral("终点颜色"),button);QObject::connect(button,&QPushButton::clicked,form,[state,change,key,safeButton,sync]{if(!safeButton)return;const auto color=chooseNativeColor(QColor(state->value(key).toString()),safeButton,QStringLiteral("选择调整颜色"),{},[state,change,key,sync](QColor color){(*state)[key]=color.name();sync();change(*state);});if(color.isValid()){(*state)[key]=color.name();sync();change(*state);}});}
+    if(kind==s("photo")||kind==s("gradientMap")){
+        std::function<void()> syncColors;
+        std::vector<std::function<void()>> colorSyncs;
+        for(const auto &key:kind==s("gradientMap")?QStringList{s("color"),s("midColor"),s("color2")}:QStringList{s("color")}){
+            auto *button=new QPushButton;button->setObjectName(s("parameter-")+key);QPointer<QPushButton> safeButton(button);
+            const auto sync=[state,safeButton,key]{
+                if(!safeButton)return;
+                const auto color=state->value(key).toString();
+                if(key==s("midColor")&&color.isEmpty()){safeButton->setText(QStringLiteral("未启用（点击设置）"));safeButton->setStyleSheet({});return;}
+                safeButton->setText(color);safeButton->setStyleSheet(s("QPushButton { border-left: 24px solid ")+color+s("; }"));
+            };
+            colorSyncs.push_back(sync);sync();
+            const QString rowLabel=key==s("color")?(kind==s("gradientMap")?QStringLiteral("暗部颜色"):QStringLiteral("颜色")):key==s("midColor")?QStringLiteral("中间调颜色"):QStringLiteral("高光颜色");
+            form->addRow(rowLabel,button);
+            QObject::connect(button,&QPushButton::clicked,form,[state,change,key,safeButton,sync]{
+                if(!safeButton)return;
+                const QColor startColor=state->value(key).toString().isEmpty()?QColor(s("#808080")):QColor(state->value(key).toString());
+                const auto color=chooseNativeColor(startColor,safeButton,QStringLiteral("选择调整颜色"),{},[state,change,key,sync](QColor color){(*state)[key]=color.name();sync();change(*state);});
+                if(color.isValid()){(*state)[key]=color.name();sync();change(*state);}
+            });
+        }
+        if(kind==s("gradientMap")){
+            auto *rev=new QCheckBox(QStringLiteral("反向渐变"));rev->setObjectName(s("parameter-reverse"));rev->setChecked(state->value(s("reverse")).toBool(false));
+            form->addRow(QStringLiteral("方向"),rev);
+            QObject::connect(rev,&QCheckBox::toggled,form,[state,change](bool checked){if(checked)(*state)[s("reverse")]=true;else state->remove(s("reverse"));change(*state);});
+            auto *preset=new QComboBox;preset->setObjectName(s("parameter-gradientMap-preset"));
+            const std::vector<std::tuple<QString,QString,QString,QString>> presets{
+                {QStringLiteral("选择预设…"),{},{},{}},
+                {QStringLiteral("暖金胶片"),s("#16110e"),s("#c67b35"),s("#fbf1dc")},
+                {QStringLiteral("冷调青橙"),s("#0b2232"),s("#3b7c8c"),s("#f4b56a")},
+                {QStringLiteral("黑金奢华"),s("#0c0c0e"),s("#b89146"),s("#faf3e0")},
+                {QStringLiteral("赛博霓虹"),s("#14082e"),s("#d92b7a"),s("#48f0ff")},
+                {QStringLiteral("银盐黑白"),s("#080808"),s("#7c7a76"),s("#f5f3ef")}
+            };
+            for(const auto &[label,c0,cm,c1]:presets)preset->addItem(label);
+            form->insertRow(0,QStringLiteral("质感预设"),preset);
+            QObject::connect(preset,&QComboBox::activated,form,[state,change,presets,colorSyncs](int index){
+                if(index<=0||index>=int(presets.size()))return;
+                const auto &[label,c0,cm,c1]=presets[size_t(index)];
+                Q_UNUSED(label);
+                (*state)[s("color")]=c0;(*state)[s("midColor")]=cm;(*state)[s("color2")]=c1;
+                for(const auto &fn:colorSyncs)fn();
+                change(*state);
+            });
+        }
+    }
     if(kind==s("selective")){auto *combo=new QComboBox;combo->setObjectName(s("parameter-range"));const QStringList labels{QStringLiteral("红色"),QStringLiteral("中性色"),QStringLiteral("黑色"),QStringLiteral("白色")},keys{s("reds"),s("neutrals"),s("blacks"),s("whites")};for(int i=0;i<keys.size();++i)combo->addItem(labels[i],keys[i]);combo->setCurrentIndex(std::max(0,combo->findData(state->value(s("range")).toString(s("neutrals")))));form->addRow(QStringLiteral("颜色范围"),combo);QObject::connect(combo,&QComboBox::currentIndexChanged,form,[state,change,combo]{(*state)[s("range")]=combo->currentData().toString();change(*state);});}
     if(kind==s("lookup")||kind==s("lut")||definition.value(s("name")).toString().contains(QStringLiteral("LUT"))||state->contains(s("lut"))){auto *button=new QPushButton(state->value(s("lut")).toObject().value(s("name")).toString(QStringLiteral("导入 .cube LUT…")));button->setObjectName(s("parameter-lut"));form->addRow(button);auto *error=new QLabel;error->setObjectName(s("parameter-lut-error"));error->setWordWrap(true);form->addRow(error);QPointer<QPushButton> safeButton(button);QPointer<QLabel> safeError(error);QObject::connect(button,&QPushButton::clicked,form,[state,change,safeButton,safeError]{if(!safeButton)return;const auto path=QFileDialog::getOpenFileName(safeButton,QStringLiteral("导入 LUT"),{},s("3D LUT (*.cube)"));if(path.isEmpty()||!safeButton)return;try{QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>32*1024*1024)throw std::runtime_error("Cannot read LUT (maximum 32 MiB)");const auto lut=parseCube(QString::fromUtf8(file.readAll()),QFileInfo(path).fileName());(*state)[s("lut")]=lut;if(safeButton)safeButton->setText(lut.value(s("name")).toString());if(safeError)safeError->clear();change(*state);}catch(const std::exception &exception){if(safeError)safeError->setText(QStringLiteral("LUT 导入失败：")+QString::fromUtf8(exception.what()));}});}
 

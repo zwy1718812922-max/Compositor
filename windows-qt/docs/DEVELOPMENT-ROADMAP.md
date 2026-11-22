@@ -239,5 +239,5 @@
 - [x] **Step 9.2**：多画板 / 多图层批量导出（Batch Export，多倍率、前缀后缀、PNG/JPEG/WebP 与透明切图后台队列）
 - [x] **Step 9.3**：液化滤镜（Liquify，向前变形/膨胀/褶皱/重建还原交互弹窗与单步撤销）
 - [x] **Step 9.4**：画笔对称绘制（Symmetry Painting，垂直/水平/双轴/径向对称轴可视化与单步撤销）
-- [ ] **Step 9.5**：成片质感调色补强（渐变映射 Gradient Map / 胶片颗粒 Add Noise / 镜头暗角 Vignette）
+- [x] **Step 9.5**：成片质感调色补强（渐变映射 Gradient Map / 胶片颗粒 Add Noise / 镜头暗角 Vignette）
 - [ ] **Step 9.6**：将阶段一～九全部成果打包并静默覆盖安装至本机（含 SHA-256 与 `--diagnostics` 核验）

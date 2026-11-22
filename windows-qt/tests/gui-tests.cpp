@@ -1388,6 +1388,47 @@ private slots:
         QVERIFY(doc->undo());
         QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
     }
+    void noiseVignetteFiltersAndGradientMapPresets(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({80,80},pool);
+        QImage img(80,80,QImage::Format_RGBA8888);img.fill(QColor(128,128,128,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        // 1. Open filter:vignette via action, verify preview ready & commit.
+        auto *vigAct=window.findChild<QAction *>(QStringLiteral("filter:vignette"));
+        auto *noiseAct=window.findChild<QAction *>(QStringLiteral("filter:noise"));
+        QVERIFY(vigAct&&noiseAct);
+        bool committed=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto close=qScopeGuard([dialog]{dialog->reject();});
+            QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("previewPending").toBool(),10000);
+            dialog->findChild<QPushButton *>(QStringLiteral("filter-apply"))->click();
+            committed=dialog->result()==QDialog::Accepted;
+            if(committed)close.dismiss();
+        });
+        vigAct->trigger();
+        QVERIFY(committed);
+        QCOMPARE(doc->snapshot().layers[0].properties.value(QStringLiteral("filters")).toArray().size(),1);
+        QCOMPARE(doc->snapshot().layers[0].properties.value(QStringLiteral("filters")).toArray()[0].toObject().value(QStringLiteral("kind")).toString(),QStringLiteral("vignette"));
+        // 2. Create gradientMap adjustment layer via preset combo and verify midColor persists.
+        bool presetApplied=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            auto *preset=dialog->findChild<QComboBox *>(QStringLiteral("parameter-gradientMap-preset"));
+            QVERIFY(preset&&preset->count()>=5);
+            preset->setCurrentIndex(1);
+            QMetaObject::invokeMethod(preset,"activated",Qt::DirectConnection,Q_ARG(int,1));
+            presetApplied=true;
+            dialog->accept();
+        });
+        window.findChild<QAction *>(QStringLiteral("adjustment:gradientMap"))->trigger();
+        QVERIFY(presetApplied);
+        const auto adj=doc->snapshot().layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("values")).toObject();
+        QCOMPARE(adj.value(QStringLiteral("midColor")).toString(),QStringLiteral("#c67b35"));
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

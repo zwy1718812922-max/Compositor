@@ -23,6 +23,9 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
     const RenderCancellationScope cancellation(cancelled);checkRenderCancellation();
     auto image = input.convertToFormat(QImage::Format_RGBA8888); image.detach();
     const QColor start(p.value(s("color")).toString(s("#ec8d32"))), end(p.value(s("color2")).toString(s("#ffffff")));
+    const bool hasMidColor=p.contains(s("midColor"))&&QColor(p.value(s("midColor")).toString()).isValid();
+    const QColor midColor=hasMidColor?QColor(p.value(s("midColor")).toString()):QColor();
+    const bool gradReverse=p.value(s("reverse")).toBool(false);
     const auto points = p.value(s("points")).toObject();
     std::array<std::array<double,256>,3> curveMap{};
     const bool hasCurvePoints = !points.isEmpty();
@@ -81,7 +84,16 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
         else if (kind == s("invert")) map([](double v) { return 255-v; });
         else if (kind == s("posterize")) map([&](double v) { return std::round(v/255*posterizeLevels)*255/posterizeLevels; });
         else if (kind == s("threshold")) rgb.fill(l>=thresholdLevel?255:0);
-        else if (kind == s("gradientMap")) {const std::array<double,3> a{double(start.red()),double(start.green()),double(start.blue())},bcol{double(end.red()),double(end.green()),double(end.blue())};for(int c=0;c<3;++c)rgb[c]=a[c]+(bcol[c]-a[c])*l/255;}
+        else if (kind == s("gradientMap")) {
+            double t=l/255.;
+            if(gradReverse)t=1.-t;
+            const std::array<double,3> a{double(start.red()),double(start.green()),double(start.blue())},bcol{double(end.red()),double(end.green()),double(end.blue())};
+            if(hasMidColor){
+                const std::array<double,3> m{double(midColor.red()),double(midColor.green()),double(midColor.blue())};
+                if(t<=0.5){const double u=t*2.;for(int c=0;c<3;++c)rgb[c]=a[c]+(m[c]-a[c])*u;}
+                else{const double u=(t-0.5)*2.;for(int c=0;c<3;++c)rgb[c]=m[c]+(bcol[c]-m[c])*u;}
+            }else for(int c=0;c<3;++c)rgb[c]=a[c]+(bcol[c]-a[c])*t;
+        }
         else if (kind == s("selective")) {const double weight=selectiveRange==s("reds")?std::max(0.,(r-std::max(g,b))/255):selectiveRange==s("blacks")?1-l/255:selectiveRange==s("whites")?l/255:1-(*std::max_element(rgb.begin(),rgb.end())-*std::min_element(rgb.begin(),rgb.end()))/255;rgb={r-(selCyan+selBlack)*2.55*weight,g-(selMagenta+selBlack)*2.55*weight,b-(selYellow+selBlack)*2.55*weight};}
         else throw std::runtime_error("Unknown adjustment");
         for(int c=0;c<3;++c)pixel[c]=uchar(byte(rgb[c]));
@@ -112,6 +124,51 @@ static std::vector<float> boxPass(const std::vector<float> &src,int w,int h,int 
         } else for(int x=0;x<length;++x){const int at=start+x*step;std::array<double,4> weighted{};double total=0;for(int k=-radius;k<=radius;++k){const int next=start+std::clamp(x+k,0,length-1)*step;double distance=0;for(int c=0;c<3;++c)distance=std::max(distance,double(std::abs(double(src[at+c])-src[next+c])));if(distance>threshold)continue;const double weight=std::exp(-k*k/(2*std::max(1.,radius*radius/4.)));total+=weight;for(int c=0;c<4;++c)weighted[c]+=src[next+c]*weight;}for(int c=0;c<4;++c)out[at+c]=float(total>0?weighted[c]/total:src[at+c]);}
     }return out;
 }
+static double hashNoise(int x,int y,quint32 seed){
+    auto h=[](quint32 v)->double{
+        v^=v>>16;v*=0x7feb352du;v^=v>>15;v*=0x846ca68bu;v^=v>>16;
+        return double(v&0xffffu)/32767.5-1.;
+    };
+    const quint32 base=quint32(x)*374761393u+quint32(y)*668265263u+seed*2246822519u;
+    // Sum of 3 independent uniform hashes -> smooth approximate Gaussian film grain in [-1, 1].
+    return (h(base)+h(base^0x9e3779b9u)+h(base^0x85ebca6bu))/3.;
+}
+static QImage applyVignette(const QImage &data,const QJsonObject &p,QPoint origin,QSize fullSize){
+    const double amount=std::clamp(parameter(p,"amount",45),-100.,100.)/100.;
+    if(std::abs(amount)<1e-6)return data;
+    const double midpoint=std::clamp(parameter(p,"midpoint",50),0.,100.)/100.;
+    const double feather=std::clamp(parameter(p,"feather",50),1.,100.)/100.;
+    const double roundness=std::clamp(parameter(p,"roundness",50),0.,100.)/100.;
+    const double fw=std::max(1.,double(fullSize.width()));
+    const double fh=std::max(1.,double(fullSize.height()));
+    const double cx=fw*0.5,cy=fh*0.5;
+    const double maxDim=std::max(fw,fh)*0.5;
+    const double rxBase=fw*0.5*(1.-roundness)+maxDim*roundness;
+    const double ryBase=fh*0.5*(1.-roundness)+maxDim*roundness;
+    const double inner=std::max(0.,midpoint-feather*0.65);
+    const double outer=std::max(inner+0.02,midpoint+feather*0.65+0.25);
+    QImage out=data.copy();
+    for(int y=0;renderingContinues(y,out.height());++y){
+        uchar *row=out.scanLine(y);
+        const double dy=(double(origin.y()+y)+0.5-cy)/std::max(1.,ryBase);
+        for(int x=0;x<out.width();++x){
+            uchar *px=row+x*4;
+            if(!px[3])continue;
+            const double dx=(double(origin.x()+x)+0.5-cx)/std::max(1.,rxBase);
+            const double dist=std::hypot(dx,dy);
+            const double t=std::clamp((dist-inner)/(outer-inner),0.,1.);
+            const double falloff=t*t*(3.-2.*t);
+            const double w=falloff*std::abs(amount);
+            if(amount>0.){
+                const double scale=1.-w;
+                for(int c=0;c<3;++c)px[c]=uchar(byte(px[c]*scale));
+            }else{
+                for(int c=0;c<3;++c)px[c]=uchar(byte(px[c]+(255.-px[c])*w));
+            }
+        }
+    }
+    return out;
+}
 QImage filterImage(const QImage &input,const QJsonObject &filter,QPoint origin,int factor,BeautyRenderCache *beauty) {
     checkRenderCancellation();
     if(!filter.value(s("enabled")).toBool(true) || parameter(filter,"strength",1)<=0)return input;
@@ -119,6 +176,31 @@ QImage filterImage(const QImage &input,const QJsonObject &filter,QPoint origin,i
     const auto kind=filter.value(s("kind")).toString();const auto p=filter.value(s("values")).toObject();const auto data=input.convertToFormat(QImage::Format_RGBA8888);QImage result;
     if(kind==s("curves") || kind==s("lut"))result=adjustImage(data,kind,p);
     else if(kind==s("beauty"))result=beautyImage(data,p,origin,factor,beauty);
+    else if(kind==s("noise")){
+        const double amount=std::clamp(parameter(p,"amount",15),0.,100.);
+        const int grain=std::max(1,int(std::round(std::clamp(parameter(p,"size",1),1.,4.))));
+        const bool mono=p.value(s("monochrome")).toBool(true);
+        if(amount<=0.)return data;
+        result=data.copy();
+        const double amp=amount*1.45;
+        for(int y=0;renderingContinues(y,data.height());++y){
+            uchar *row=result.scanLine(y);
+            const int gy=int(std::floor(double(origin.y()+y)/grain));
+            for(int x=0;x<data.width();++x){
+                uchar *px=row+x*4;
+                if(!px[3])continue;
+                const int gx=int(std::floor(double(origin.x()+x)/grain));
+                if(mono){
+                    const double delta=hashNoise(gx,gy,1u)*amp;
+                    for(int c=0;c<3;++c)px[c]=uchar(byte(px[c]+delta));
+                }else{
+                    for(int c=0;c<3;++c)px[c]=uchar(byte(px[c]+hashNoise(gx,gy,quint32(c+1))*amp));
+                }
+            }
+        }
+    }else if(kind==s("vignette")){
+        result=applyVignette(data,p,origin,data.size());
+    }
     else if(kind==s("usm") || kind==s("highpass")) {
         const auto smooth=filterImage(data,{{s("kind"),s("gaussian")},{s("values"),QJsonObject{{s("radius"),parameter(p,"radius")}}}});result=data.copy();
         for(int y=0;renderingContinues(y,data.height());++y)for(int x=0;x<data.width();++x){const auto *before=data.constScanLine(y)+x*4,*blurred=smooth.constScanLine(y)+x*4;auto *out=result.scanLine(y)+x*4;for(int c=0;c<3;++c){const double difference=int(before[c])-int(blurred[c]);out[c]=uchar(byte(kind==s("highpass")?128+difference:std::abs(difference)>=parameter(p,"threshold",3)?before[c]+difference*parameter(p,"amount",100)/100:before[c]));}}
@@ -176,6 +258,19 @@ static QImage filteredRegionImpl(const TiledImage &source,QRect rectangle,const 
             QImage output(bounds.size(),QImage::Format_RGBA8888);output.fill(means.value(count));
             if(strength<1){const auto before=evaluate(count-1,bounds);for(int y=0;renderingContinues(y,output.height());++y)for(int x=0;x<output.width();++x){auto *p=output.scanLine(y)+x*4;const auto *q=before.constScanLine(y)+x*4;const double a=q[3]*(1-strength),b=p[3]*strength,total=a+b;for(int c=0;c<3;++c)p[c]=uchar(byte(total?(q[c]*a+p[c]*b)/total:0));p[3]=uchar(byte(total));}}
             return output;
+        }
+        if(kind==s("vignette")) {
+            const auto before=evaluate(count-1,bounds);
+            auto output=applyVignette(before,params,bounds.topLeft(),source.size());
+            if(strength<1){
+                for(int y=0;renderingContinues(y,output.height());++y)for(int x=0;x<output.width();++x){
+                    auto *p=output.scanLine(y)+x*4;const auto *q=before.constScanLine(y)+x*4;
+                    const double a=q[3]*(1-strength),b=p[3]*strength,total=a+b;
+                    for(int c=0;c<3;++c)p[c]=uchar(byte(total?(q[c]*a+p[c]*b)/total:0));
+                    p[3]=uchar(byte(total));
+                }
+            }
+            return transparent?canvasRgba(output):output;
         }
         if(kind==s("radial")) {
             QHash<quint64,QImage> cache;auto sample=[&](int x,int y){if(!transparent){x=std::clamp(x,0,source.width()-1);y=std::clamp(y,0,source.height()-1);}const int tx=int(std::floor(double(x)/512)),ty=int(std::floor(double(y)/512));const auto key=(quint64(quint32(ty))<<32)|quint32(tx);if(!cache.contains(key)){if(cache.size()>=32)cache.clear();cache[key]=evaluate(count-1,QRect(tx*512,ty*512,transparent?512:std::min(512,source.width()-tx*512),transparent?512:std::min(512,source.height()-ty*512)));}return cache[key].pixelColor(x-tx*512,y-ty*512);};

@@ -1551,6 +1551,59 @@ Start-Sleep -Seconds 120
         QVERIFY(artCanvas.pixel(24,50).blue()>180);
         QVERIFY(artCanvas.pixel(76,50).blue()>180);
     }
+    void filmGrainVignetteAndThreeStopGradientMap() {
+        auto pool=std::make_shared<PagePool>();
+        // 1. Monochrome & color film grain noise: deterministic, tile-seamless, preserves alpha.
+        QImage gray(64,64,QImage::Format_RGBA8888);gray.fill(QColor(128,128,128,255));
+        for(int y=0;y<8;++y)for(int x=0;x<64;++x)gray.setPixelColor(x,y,QColor(0,0,0,0));
+        const QJsonObject monoNoise{{QStringLiteral("id"),QStringLiteral("n1")},{QStringLiteral("kind"),QStringLiteral("noise")},{QStringLiteral("enabled"),true},{QStringLiteral("strength"),1.},{QStringLiteral("values"),QJsonObject{{QStringLiteral("amount"),40},{QStringLiteral("size"),2},{QStringLiteral("monochrome"),true}}}};
+        const QImage noisy=filterImage(gray,monoNoise);
+        QCOMPARE(noisy.pixelColor(10,2).alpha(),0); // Transparent margin untouched
+        int varied=0;
+        for(int y=16;y<48;++y)for(int x=16;x<48;++x){
+            const QColor c=noisy.pixelColor(x,y);
+            QCOMPARE(c.red(),c.green());QCOMPARE(c.green(),c.blue());
+            if(c.red()!=128)++varied;
+        }
+        QVERIFY(varied>500);
+        // Sub-tile origin matches exact pixels of full-image noise.
+        const QImage sub=filterImage(gray.copy(16,16,24,24),monoNoise,QPoint(16,16));
+        QCOMPARE(sub,noisy.copy(16,16,24,24));
+        // 2. Vignette darkens corners, preserves center, brightens on negative amount, tile-exact.
+        QImage flat(80,80,QImage::Format_RGBA8888);flat.fill(QColor(180,180,180,255));
+        auto vigScene=blankDocument({80,80},pool);
+        vigScene.layers[0].pixels=TiledImage::fromImage(flat,pool);
+        const QJsonObject darkVig{{QStringLiteral("id"),QStringLiteral("v1")},{QStringLiteral("kind"),QStringLiteral("vignette")},{QStringLiteral("enabled"),true},{QStringLiteral("strength"),1.},{QStringLiteral("values"),QJsonObject{{QStringLiteral("amount"),80},{QStringLiteral("midpoint"),40},{QStringLiteral("feather"),40},{QStringLiteral("roundness"),50}}}};
+        vigScene.layers[0].properties[QStringLiteral("filters")]=QJsonArray{darkVig,monoNoise};
+        const QImage vFull=filteredRegion(vigScene.layers[0].pixels,QRect(0,0,80,80),QJsonArray{darkVig});
+        QVERIFY(vFull.pixelColor(40,40).red()>=175);
+        QVERIFY(vFull.pixelColor(2,2).red()<80);
+        const QImage vCornerTile=filteredRegion(vigScene.layers[0].pixels,QRect(0,0,24,24),QJsonArray{darkVig});
+        QCOMPARE(vCornerTile,vFull.copy(0,0,24,24));
+        // Negative amount brightens corners.
+        QJsonObject lightVig=darkVig;auto lv=lightVig.value(QStringLiteral("values")).toObject();lv[QStringLiteral("amount")]=-80;lightVig[QStringLiteral("values")]=lv;
+        const QImage vLight=filteredRegion(vigScene.layers[0].pixels,QRect(0,0,80,80),QJsonArray{lightVig});
+        QVERIFY(vLight.pixelColor(2,2).red()>220);
+        // ProjectStore save + load roundtrips both new filters cleanly.
+        QTemporaryDir dir;const auto path=dir.filePath(QStringLiteral("grain-vig.ccompx"));
+        ProjectStore::save(path,vigScene);
+        const auto reopened=ProjectStore::load(path,pool);
+        QCOMPARE(reopened.layers[0].properties.value(QStringLiteral("filters")).toArray().size(),2);
+        // 3. 3-stop Gradient Map with midColor and reverse.
+        QImage ramp(3,1,QImage::Format_RGBA8888);
+        ramp.setPixelColor(0,0,QColor(0,0,0,255));
+        ramp.setPixelColor(1,0,QColor(128,128,128,255));
+        ramp.setPixelColor(2,0,QColor(255,255,255,255));
+        const QJsonObject g3{{QStringLiteral("color"),QStringLiteral("#102030")},{QStringLiteral("midColor"),QStringLiteral("#d07020")},{QStringLiteral("color2"),QStringLiteral("#f0f4fa")}};
+        const QImage mapped=adjustImage(ramp,QStringLiteral("gradientMap"),g3);
+        QCOMPARE(mapped.pixelColor(0,0),QColor(0x10,0x20,0x30,255));
+        QVERIFY(std::abs(mapped.pixelColor(1,0).red()-0xd0)<=2&&std::abs(mapped.pixelColor(1,0).green()-0x70)<=2);
+        QCOMPARE(mapped.pixelColor(2,0),QColor(0xf0,0xf4,0xfa,255));
+        QJsonObject gRev=g3;gRev[QStringLiteral("reverse")]=true;
+        const QImage revMapped=adjustImage(ramp,QStringLiteral("gradientMap"),gRev);
+        QCOMPARE(revMapped.pixelColor(0,0),QColor(0xf0,0xf4,0xfa,255));
+        QCOMPARE(revMapped.pixelColor(2,0),QColor(0x10,0x20,0x30,255));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"
