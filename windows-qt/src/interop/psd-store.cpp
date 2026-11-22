@@ -26,8 +26,8 @@ void sizeCheck(int width,int height,bool empty=false){require(width>=(empty?0:1)
 void checkCancel(const std::function<bool()> &cancelled){if(cancelled&&cancelled())throw std::runtime_error("PSD operation cancelled");}
 QRect readRect(Reader &r){const auto top=r.i32(),left=r.i32(),bottom=r.i32(),right=r.i32();require(qint64(right)-left>=0&&qint64(bottom)-top>=0&&qint64(right)-left<=16384&&qint64(bottom)-top<=16384&&std::abs(qint64(left))<=100000&&std::abs(qint64(top))<=100000,"Invalid PSD layer bounds");return {left,top,right-left,bottom-top};}
 void writeRect(Writer &w,QRect rect){w.i32(rect.y());w.i32(rect.x());w.i32(rect.y()+rect.height());w.i32(rect.x()+rect.width());}
-QString blendName(const QByteArray &key){static const QHash<QByteArray,QString> map{{"norm",s("source-over")},{"pass",s("pass-through")},{"mul ",s("multiply")},{"scrn",s("screen")},{"over",s("overlay")},{"dark",s("darken")},{"lite",s("lighten")},{"diff",s("difference")},{"sLit",s("soft-light")},{"hLit",s("hard-light")}};return map.value(key);}
-QByteArray blendKey(const QString &name){for(auto key:{"norm","pass","mul ","scrn","over","dark","lite","diff","sLit","hLit"})if(blendName(key)==name)return key;throw std::runtime_error("Unsupported PSD blend mode");}
+QString blendName(const QByteArray &key){static const QHash<QByteArray,QString> map{{"norm",s("source-over")},{"pass",s("pass-through")},{"mul ",s("multiply")},{"scrn",s("screen")},{"over",s("overlay")},{"dark",s("darken")},{"lite",s("lighten")},{"diff",s("difference")},{"sLit",s("soft-light")},{"hLit",s("hard-light")},{"div ",s("color-dodge")},{"idiv",s("color-burn")},{"lddg",s("linear-dodge")},{"smud",s("exclusion")},{"hue ",s("hue")},{"sat ",s("saturation")},{"colr",s("color")},{"lum ",s("luminosity")}};return map.value(key);}
+QByteArray blendKey(const QString &name){for(auto key:{"norm","pass","mul ","scrn","over","dark","lite","diff","sLit","hLit","div ","idiv","lddg","smud","hue ","sat ","colr","lum "})if(blendName(key)==name)return key;throw std::runtime_error("Unsupported PSD blend mode");}
 struct Channel {int id;quint32 length; qint64 offset=0;};
 quint64 largeLength(Reader &r){const auto high=r.u32(),low=r.u32();return (quint64(high)<<32)|low;}
 Reader layerSectionReader(Reader &r,bool large){if(!large)return r.section();const auto length=largeLength(r);require(length<=quint64(r.left()),"Truncated PSB section");return Reader(r.io,r.io.pos()+qint64(length));}
@@ -145,7 +145,7 @@ std::vector<PsdExportIssue> PsdStore::exportIssues(const Snapshot &snapshot){
         const auto &layer=*it;const auto &p=layer.properties;
         const QString id=layer.id(),name=p.value(s("name")).toString(QStringLiteral("未命名图层"));
         const QString blend=p.value(s("blend")).toString(layer.type()==s("group")?s("pass-through"):s("source-over"));
-        bool blendSupported=false;for(auto key:{"norm","pass","mul ","scrn","over","dark","lite","diff","sLit","hLit"})if(blendName(key)==blend){blendSupported=true;break;}
+        bool blendSupported=false;for(auto key:{"norm","pass","mul ","scrn","over","dark","lite","diff","sLit","hLit","div ","idiv","lddg","smud","hue ","sat ","colr","lum "})if(blendName(key)==blend){blendSupported=true;break;}
         if(!blendSupported)issues.push_back({id,name,QStringLiteral("混合模式"),QStringLiteral("混合模式 “%1” 在当前 PSD 导出中不受支持。").arg(blend)});
         if(layer.type()==s("shape"))issues.push_back({id,name,QStringLiteral("矢量形状"),QStringLiteral("形状与曲线将栅格化为像素图层；原生 .ccompx 保留矢量编辑能力。")});
         if(p.contains(s("cornerRadii")))issues.push_back({id,name,QStringLiteral("圆角裁剪"),QStringLiteral("图层圆角将烘焙到像素边缘。")});

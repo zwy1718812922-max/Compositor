@@ -9,6 +9,7 @@
 #include "domain/shapes.h"
 #include "fills.h"
 #include "effects.h"
+#include "effect-blend.h"
 #include <QCache>
 #include <QMutexLocker>
 #include <QThread>
@@ -236,8 +237,7 @@ QImage render(const Snapshot &snapshot,QRect requestedRectangle,double scale,boo
         return image;
     };
     auto clipBlend=[&](QImage &target,const QImage &source,const Layer &layer){const auto mode=layer.properties.value(s("blend")).toString();const double opacity=layer.properties.value(s("opacity")).toDouble(1);auto base=target.convertToFormat(QImage::Format_RGBA8888);const auto top=source.convertToFormat(QImage::Format_RGBA8888);
-        auto channel=[&](double b,double value){if(mode==s("multiply"))return b*value;if(mode==s("screen"))return b+value-b*value;if(mode==s("overlay"))return b<=.5?2*b*value:1-2*(1-b)*(1-value);if(mode==s("hard-light"))return value<=.5?2*b*value:1-2*(1-b)*(1-value);if(mode==s("darken"))return std::min(b,value);if(mode==s("lighten"))return std::max(b,value);if(mode==s("difference"))return std::abs(b-value);if(mode==s("soft-light"))return value<=.5?b-(1-2*value)*b*(1-b):b+(2*value-1)*((b<=.25?((16*b-12)*b+4)*b:std::sqrt(b))-b);return value;};
-        for(int y=0;renderingContinues(y,size.height());++y){auto *baseRow=base.scanLine(y);const auto *topRow=top.constScanLine(y);for(int x=0;x<size.width();++x){auto *a=baseRow+x*4;const auto *b=topRow+x*4;if(!a[3]||!b[3])continue;const double alpha=b[3]/255.*opacity;for(int c=0;c<3;++c)a[c]=uchar(std::clamp(qRound((1-alpha)*a[c]+alpha*255*channel(a[c]/255.,b[c]/255.)),0,255));}}target=base.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        for(int y=0;renderingContinues(y,size.height());++y){auto *baseRow=base.scanLine(y);const auto *topRow=top.constScanLine(y);for(int x=0;x<size.width();++x){auto *a=baseRow+x*4;const auto *b=topRow+x*4;if(!a[3]||!b[3])continue;const double alpha=b[3]/255.*opacity;const auto blended=blendEffectColor({a[0]/255.,a[1]/255.,a[2]/255.},{b[0]/255.,b[1]/255.,b[2]/255.},mode);for(int c=0;c<3;++c)a[c]=uchar(std::clamp(qRound((1-alpha)*a[c]+alpha*255*blended[size_t(c)]),0,255));}}target=base.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     };
     // Preserve sibling order once rather than rescanning all layers for each group.
     QHash<QString,std::vector<const Layer *>> orderedChildren;
@@ -273,12 +273,12 @@ QImage render(const Snapshot &snapshot,QRect requestedRectangle,double scale,boo
                     const QPointF position(props.value(s("x")).toDouble(),props.value(s("y")).toDouble());const QRectF destination((position+QPointF(ink.rectangle.topLeft())-rectangle.topLeft())*scale,QSizeF(ink.rectangle.size())*scale);const QRect clip=destination.toAlignedRect().adjusted(-2,-2,2,2).intersected(QRect({},size));if(clip.isEmpty())continue;
                     QImage image(clip.size(),QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);{QPainter painter(&image);painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.translate(-clip.x(),-clip.y());painter.drawImage(destination,ink.pixels);}
                     if(layer.type()==s("text")&&props.value(s("textBlendGamma")).toDouble()>0&&props.value(s("blend"))==s("source-over")&&!styled){auto base=target.copy(clip);blendTextGamma(base,image,props.value(s("opacity")).toDouble(1),props.value(s("textBlendGamma")).toDouble(1.45));QPainter painter(&target);painter.setCompositionMode(QPainter::CompositionMode_Source);painter.drawImage(clip.topLeft(),base);}
-                    else{QPainter painter(&target);painter.setOpacity(props.value(s("opacity")).toDouble(1));painter.setCompositionMode(blendMode(props.value(s("blend")).toString()));painter.drawImage(clip.topLeft(),image);}continue;
+                    else{compositeLayerSurface(target,image,props.value(s("blend")).toString(),props.value(s("opacity")).toDouble(1),clip.topLeft());}continue;
                 }
             }
             QRect surfaceCoverage;auto image=surface(layer,&surfaceCoverage);for(const auto *upper:clipped)if(upper->properties.value(s("visible")).toBool(true)&&upper->properties.value(s("opacity")).toDouble(1)>0){if(upper->type()==s("adjustment"))adjustment(image,*upper);else clipBlend(image,surface(*upper,nullptr),*upper);}
             if(layer.type()==s("text")&&props.value(s("textBlendGamma")).toDouble()>0&&props.value(s("blend"))==s("source-over")&&!styled&&clipped.empty()){if(!surfaceCoverage.isEmpty())blendTextGamma(target,image,props.value(s("opacity")).toDouble(1),props.value(s("textBlendGamma")).toDouble(1.45),surfaceCoverage);continue;}
-            QPainter painter(&target);painter.setOpacity(props.value(s("opacity")).toDouble(1));painter.setCompositionMode(blendMode(props.value(s("blend")).toString()));painter.drawImage(0,0,image);
+            compositeLayerSurface(target,image,props.value(s("blend")).toString(),props.value(s("opacity")).toDouble(1));
         }
     };children(output,{});
     if(proof&&snapshot.properties.value(s("colorMode"))==s("CMYK")){if(!snapshot.colorProfile)throw std::runtime_error("CMYK ICC transform is unavailable");return snapshot.colorProfile->proof(output);}return output;

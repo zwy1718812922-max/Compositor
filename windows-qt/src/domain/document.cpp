@@ -42,7 +42,7 @@ void validateMetadata(const QJsonObject &p) {
     const auto layers = p.value(s("layers")).toArray();
     require(!layers.isEmpty(), "Project needs a layer");
     QHash<QString, QJsonObject> byId;
-    const QStringList blends{s("source-over"),s("multiply"),s("screen"),s("overlay"),s("darken"),s("lighten"),s("difference"),s("soft-light"),s("hard-light")};
+    const QStringList blends{s("source-over"),s("multiply"),s("screen"),s("overlay"),s("darken"),s("lighten"),s("difference"),s("soft-light"),s("hard-light"),s("color-dodge"),s("color-burn"),s("linear-dodge"),s("exclusion"),s("hue"),s("saturation"),s("color"),s("luminosity")};
     for (const auto &value : layers) {
         const auto l = value.toObject();
         const auto id = l.value(s("id")).toString(), type = l.value(s("type")).toString();

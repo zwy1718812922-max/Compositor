@@ -17,6 +17,7 @@
 #include "interop/psd-binary.h"
 #include "render/canvas-blur.h"
 #include "render/effects.h"
+#include "render/gpu-compositor.h"
 #include "render/viewport-render.h"
 #include "render/text-layout.h"
 #include "raster/brush-stroke.h"
@@ -1273,6 +1274,67 @@ Start-Sleep -Seconds 120
         QVERIFY(setLayerLabelColor(doc,{fgId},QString()));
         QVERIFY(!doc.snapshot().find(fgId)->properties.contains(QStringLiteral("labelColor")));
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,setLayerLabelColor(doc,{fgId},QStringLiteral("neon")));
+    }
+    void extendedBlendModesRenderClipAndPsdRoundtrip() {
+        auto pool=std::make_shared<PagePool>();
+        const QStringList extended{QStringLiteral("color-dodge"),QStringLiteral("color-burn"),QStringLiteral("linear-dodge"),QStringLiteral("exclusion"),QStringLiteral("hue"),QStringLiteral("saturation"),QStringLiteral("color"),QStringLiteral("luminosity")};
+        auto baseScene=blankDocument({16,16},pool);
+        QImage bg(16,16,QImage::Format_RGBA8888);bg.fill(QColor(100,120,140,255));
+        baseScene.layers[0].pixels=TiledImage::fromImage(bg,pool);
+        QImage top(16,16,QImage::Format_RGBA8888);top.fill(QColor(80,150,200,255));
+        Layer upper{baseLayer(QStringLiteral("raster"),QStringLiteral("BlendTop")),TiledImage::fromImage(top,pool),{}};
+        baseScene.layers.push_back(upper);
+        // 1. Exact W3C rendering for linear-dodge, exclusion, color-dodge, color-burn, and HSL modes.
+        auto renderMode=[&](const QString &mode,double opacity=1.){
+            auto st=baseScene;st.layers[1].properties[QStringLiteral("blend")]=mode;st.layers[1].properties[QStringLiteral("opacity")]=opacity;
+            return render(st,QRect(0,0,16,16),1,false).pixelColor(8,8);
+        };
+        const QColor addC=renderMode(QStringLiteral("linear-dodge"));
+        QCOMPARE(addC,QColor(180,255,255,255));
+        const QColor addHalf=renderMode(QStringLiteral("linear-dodge"),0.5);
+        QVERIFY(std::abs(addHalf.red()-140)<=1&&std::abs(addHalf.green()-188)<=1&&std::abs(addHalf.blue()-198)<=1);
+        const QColor excC=renderMode(QStringLiteral("exclusion"));
+        QVERIFY(std::abs(excC.red()-qRound(100+80-2.*100*80/255.))<=1);
+        const QColor dodgeC=renderMode(QStringLiteral("color-dodge"));
+        QVERIFY(dodgeC.red()>140&&dodgeC.blue()==255);
+        const QColor burnC=renderMode(QStringLiteral("color-burn"));
+        QVERIFY(burnC.red()==0&&burnC.blue()<140);
+        // HSL modes preserve expected luminance relationships.
+        const auto lum=[](QColor c){return 0.3*c.red()+0.59*c.green()+0.11*c.blue();};
+        const double bgLum=lum(QColor(100,120,140)),topLum=lum(QColor(80,150,200));
+        QVERIFY(std::abs(lum(renderMode(QStringLiteral("color")))-bgLum)<=2.0);
+        QVERIFY(std::abs(lum(renderMode(QStringLiteral("hue")))-bgLum)<=2.0);
+        QVERIFY(std::abs(lum(renderMode(QStringLiteral("saturation")))-bgLum)<=2.0);
+        QVERIFY(std::abs(lum(renderMode(QStringLiteral("luminosity")))-topLum)<=2.0);
+        // 2. Clipping mask with extended blend mode works accurately.
+        {
+            auto clipped=baseScene;
+            clipped.layers[1].properties[QStringLiteral("clipping")]=true;
+            clipped.layers[1].properties[QStringLiteral("blend")]=QStringLiteral("linear-dodge");
+            const QColor c=render(clipped,QRect(0,0,16,16),1,false).pixelColor(8,8);
+            QCOMPARE(c,QColor(180,255,255,255));
+        }
+        // 3. GPU supports() cleanly falls back to CPU for extended blend modes.
+        for(const auto &mode:extended){
+            auto st=baseScene;st.layers[1].properties[QStringLiteral("blend")]=mode;
+            QVERIFY(!GpuCompositor::supports(st,1.));
+        }
+        QVERIFY(GpuCompositor::supports(baseScene,1.));
+        // 4. PSD save + load roundtrips all 8 extended blend modes with 0 export issues.
+        auto psdScene=blankDocument({16,16},pool);
+        psdScene.layers[0].pixels=TiledImage::fromImage(bg,pool);
+        for(const auto &mode:extended){
+            Layer l{baseLayer(QStringLiteral("raster"),mode),TiledImage::fromImage(top,pool),{}};
+            l.properties[QStringLiteral("blend")]=mode;
+            psdScene.layers.push_back(std::move(l));
+        }
+        QVERIFY(PsdStore::exportIssues(psdScene).empty());
+        QTemporaryDir dir;const auto path=dir.filePath(QStringLiteral("blends.psd"));
+        PsdStore::save(path,psdScene);
+        const auto loaded=PsdStore::load(path,pool);
+        QVERIFY(!loaded.needsConfirmation);
+        QCOMPARE(loaded.snapshot.layers.size(),psdScene.layers.size());
+        for(int i=0;i<extended.size();++i)QCOMPARE(loaded.snapshot.layers[size_t(i+1)].properties.value(QStringLiteral("blend")).toString(),extended[i]);
     }
 };
 QTEST_GUILESS_MAIN(CoreTests)

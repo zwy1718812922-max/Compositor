@@ -4,6 +4,7 @@
 #include <QColorSpace>
 #include "persistence/project-store.h"
 #include "render/compositor.h"
+#include "render/effect-blend.h"
 #include "render/viewport-render.h"
 #include "render/text-layout.h"
 #include "render/effects.h"
@@ -321,6 +322,7 @@ bool CanvasView::paintMoveScene(QPainter &painter){
             {QPainter p(&scene.composed);p.setClipRegion(damage);p.setCompositionMode(QPainter::CompositionMode_Source);p.drawImage(0,0,scene.below);}
             const auto draw=[&](const MoveScene::Ink &ink){if(ink.pixels.isNull())return;const auto target=targetFor(ink);const auto clip=target.toAlignedRect().intersected(scene.composed.rect());if(clip.isEmpty()||!damage.intersects(clip))return;const auto *current=currentFor(ink);const double opacity=current?current->properties.value(s("opacity")).toDouble(1):ink.opacity;
                 if(ink.gamma>0){QImage top(clip.size(),QImage::Format_ARGB32_Premultiplied);top.fill(Qt::transparent);{QPainter p(&top);p.setRenderHint(QPainter::SmoothPixmapTransform);p.translate(-clip.x(),-clip.y());p.drawImage(target,ink.pixels);}auto base=scene.composed.copy(clip);blendTextGamma(base,top,opacity,ink.gamma);QPainter p(&scene.composed);p.setClipRegion(damage);p.setCompositionMode(QPainter::CompositionMode_Source);p.drawImage(clip.topLeft(),base);}
+                else if(!isNativeQtBlendMode(ink.blend)){QImage top(clip.size(),QImage::Format_ARGB32_Premultiplied);top.fill(Qt::transparent);{QPainter p(&top);p.setRenderHint(QPainter::SmoothPixmapTransform);p.translate(-clip.x(),-clip.y());p.drawImage(target,ink.pixels);}auto base=scene.composed.copy(clip);compositeLayerSurface(base,top,ink.blend,opacity);QPainter p(&scene.composed);p.setClipRegion(damage);p.setCompositionMode(QPainter::CompositionMode_Source);p.drawImage(clip.topLeft(),base);}
                 else{QPainter p(&scene.composed);p.setClipRegion(damage);p.setRenderHint(QPainter::SmoothPixmapTransform);p.setOpacity(opacity);p.setCompositionMode(blendMode(ink.blend));p.drawImage(target,ink.pixels);}
             };draw(scene.moving);for(const auto &ink:scene.above)draw(ink);scene.previousDamage=nextDamage;
         }
