@@ -1268,6 +1268,34 @@ private slots:
         QVERIFY(doc->undo());
         QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
     }
+    void colorRangeDialogGeneratesSelection(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({80,60},pool);
+        QImage img(80,60,QImage::Format_RGBA8888);
+        for(int y=0;y<60;++y)for(int x=0;x<80;++x)img.setPixelColor(x,y,x<40?QColor(220,30,30,255):QColor(30,70,235,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();
+        auto *act=window.findChild<QAction *>(QStringLiteral("selectColorRange"));
+        QVERIFY(act);
+        bool ran=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("color-range-dialog"));
+            QVERIFY(dialog);
+            auto *preset=dialog->findChild<QComboBox *>(QStringLiteral("color-range-preset"));
+            auto *fuzz=dialog->findChild<QSpinBox *>(QStringLiteral("color-range-fuzziness"));
+            QVERIFY(preset&&fuzz);
+            preset->setCurrentIndex(preset->findData(QStringLiteral("blues")));
+            fuzz->setValue(60);
+            ran=true;
+            dialog->accept();
+        });
+        act->trigger();
+        QVERIFY(ran);
+        QTRY_VERIFY_WITH_TIMEOUT(!view->selection.isEmpty(),5000);
+        const QImage sel=view->selection.region(QRect(0,0,80,60));
+        QVERIFY(sel.pixelColor(60,30).alpha()>220);
+        QCOMPARE(sel.pixelColor(20,30).alpha(),0);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

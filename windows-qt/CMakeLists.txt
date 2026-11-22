@@ -141,6 +141,7 @@ add_library(compositor_ui STATIC
     src/ui/text-tool-options.cpp
     src/ui/curve-properties.cpp
     src/ui/color-picker-layout.cpp
+    src/ui/color-range-dialog.cpp
     src/ui/fill-dialog.cpp
     src/ui/geometry-dialog.cpp
     src/ui/workspace-panels.cpp

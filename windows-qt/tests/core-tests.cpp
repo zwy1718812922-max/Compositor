@@ -1397,6 +1397,52 @@ Start-Sleep -Seconds 120
         QVERIFY(softened.red()>60&&softened.blue()>100);
         QCOMPARE(blPixels.pixel(32,56),QColor(30,60,220,255)); // Outside selection untouched
     }
+    void colorRangeSelectionPresetsSamplingAndInvert() {
+        auto pool=std::make_shared<PagePool>();
+        QImage img(64,64,QImage::Format_RGBA8888);img.fill(Qt::transparent);
+        // 4 quadrants: TL=red, TR=blue, BL=dark gray (shadow), BR=bright white (highlight); center strip=midtone gray.
+        for(int y=0;y<32;++y){
+            for(int x=0;x<32;++x)img.setPixelColor(x,y,QColor(230,30,30,255));
+            for(int x=32;x<64;++x)img.setPixelColor(x,y,QColor(30,60,235,255));
+        }
+        for(int y=32;y<64;++y){
+            for(int x=0;x<32;++x)img.setPixelColor(x,y,QColor(18,18,18,255));
+            for(int x=32;x<64;++x)img.setPixelColor(x,y,QColor(245,245,245,255));
+        }
+        for(int y=28;y<36;++y)for(int x=24;x<40;++x)img.setPixelColor(x,y,QColor(128,128,128,255));
+        // 1. Sampled color (red + blue) selects TL & TR, excludes BL & BR.
+        ColorRangeOptions opt;opt.preset=QStringLiteral("sampled");opt.samples={QColor(230,30,30),QColor(30,60,235)};opt.fuzziness=45;
+        auto mask=colorRangeMask(img,opt);
+        QCOMPARE(mask.size(),64*64);
+        auto at=[&](const QByteArray &m,int x,int y){return uchar(m[y*64+x]);};
+        QVERIFY(at(mask,10,10)>240&&at(mask,50,10)>240);
+        QCOMPARE(at(mask,10,50),uchar(0));
+        QCOMPARE(at(mask,50,50),uchar(0));
+        // Invert swaps selection accurately.
+        opt.invert=true;
+        auto invMask=colorRangeMask(img,opt);
+        QVERIFY(at(invMask,10,10)<15&&at(invMask,10,50)>240);
+        // 2. Highlights / Shadows / Midtones presets.
+        ColorRangeOptions hi;hi.preset=QStringLiteral("highlights");hi.fuzziness=80;
+        auto hiMask=colorRangeMask(img,hi);
+        QVERIFY(at(hiMask,50,50)>230&&at(hiMask,10,50)==0);
+        ColorRangeOptions sh;sh.preset=QStringLiteral("shadows");sh.fuzziness=80;
+        auto shMask=colorRangeMask(img,sh);
+        QVERIFY(at(shMask,10,50)>230&&at(shMask,50,50)==0);
+        ColorRangeOptions mid;mid.preset=QStringLiteral("midtones");mid.fuzziness=80;
+        auto midMask=colorRangeMask(img,mid);
+        QVERIFY(at(midMask,32,32)>230&&at(midMask,50,50)==0&&at(midMask,10,50)==0);
+        // 3. Hue preset (blues) selects blue quadrant, excludes red & neutral gray.
+        ColorRangeOptions blues;blues.preset=QStringLiteral("blues");blues.fuzziness=60;
+        auto scene=blankDocument({64,64},pool);
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        const auto sel=colorRangeSelection(scene,blues,pool);
+        QVERIFY(!sel.isEmpty());
+        const QImage reg=sel.region(QRect(0,0,64,64));
+        QVERIFY(reg.pixelColor(50,10).alpha()>220);
+        QCOMPARE(reg.pixelColor(10,10).alpha(),0);
+        QCOMPARE(reg.pixelColor(32,32).alpha(),0);
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

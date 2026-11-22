@@ -176,4 +176,87 @@ Selection modifySelectionMask(const Selection &input,QSize documentSize,const QS
     }
     return Selection::fromAlpha(std::move(result),bounds.topLeft());
 }
+
+QByteArray colorRangeMask(const QImage &source,const ColorRangeOptions &options,const std::function<bool()> &cancelled){
+    if(source.isNull()||source.width()<=0||source.height()<=0)return {};
+    const QImage rgba=source.format()==QImage::Format_RGBA8888?source:source.convertToFormat(QImage::Format_RGBA8888);
+    const int w=rgba.width(),h=rgba.height();
+    QByteArray out(w*h,Qt::Uninitialized);
+    const QString preset=options.preset.isEmpty()?s("sampled"):options.preset;
+    const int fuzzInt=std::clamp(options.fuzziness,0,200);
+    const double fuzz=double(fuzzInt);
+    const double soft=std::clamp(fuzz/200.,0.05,1.);
+    std::vector<QColor> samples=options.samples;
+    if(preset==s("sampled")&&samples.empty())samples.push_back(Qt::white);
+    auto smoothstep=[](double edge0,double edge1,double x){
+        if(std::abs(edge1-edge0)<1e-9)return x>=edge1?1.:0.;
+        const double t=std::clamp((x-edge0)/(edge1-edge0),0.,1.);
+        return t*t*(3.-2.*t);
+    };
+    const bool isHue=QStringList{s("reds"),s("yellows"),s("greens"),s("cyans"),s("blues"),s("magentas")}.contains(preset);
+    double targetHue=0.;
+    if(preset==s("yellows"))targetHue=60.;
+    else if(preset==s("greens"))targetHue=120.;
+    else if(preset==s("cyans"))targetHue=180.;
+    else if(preset==s("blues"))targetHue=240.;
+    else if(preset==s("magentas"))targetHue=300.;
+    const double hueHalf=20.+(fuzz/200.)*45.;
+    for(int y=0;y<h;++y){
+        if(cancelled&&(y&15)==0&&cancelled())throw std::runtime_error("Cancelled");
+        const uchar *row=rgba.constScanLine(y);
+        uchar *dst=reinterpret_cast<uchar *>(out.data())+size_t(y)*w;
+        for(int x=0;x<w;++x){
+            const uchar *p=row+x*4;
+            const double alpha=p[3]/255.;
+            double match=0.;
+            if(alpha>0.){
+                const double r=p[0],g=p[1],b=p[2];
+                if(preset==s("sampled")){
+                    double bestDist=1e9;
+                    for(const auto &sample:samples){
+                        const double dr=r-sample.red(),dg=g-sample.green(),db=b-sample.blue();
+                        const double dist=std::sqrt(0.30*dr*dr+0.59*dg*dg+0.11*db*db);
+                        if(dist<bestDist)bestDist=dist;
+                    }
+                    if(fuzzInt==0)match=bestDist<=1.5?1.:0.;
+                    else match=1.-smoothstep(fuzz*0.45,fuzz*1.25,bestDist);
+                }else if(preset==s("highlights")){
+                    const double lum=(0.2126*r+0.7152*g+0.0722*b)/255.;
+                    const double thr=1.-0.45*soft;
+                    match=smoothstep(thr-0.25*soft,thr+0.12*soft,lum);
+                }else if(preset==s("shadows")){
+                    const double lum=(0.2126*r+0.7152*g+0.0722*b)/255.;
+                    const double inv=1.-lum;
+                    const double thr=1.-0.45*soft;
+                    match=smoothstep(thr-0.25*soft,thr+0.12*soft,inv);
+                }else if(preset==s("midtones")){
+                    const double lum=(0.2126*r+0.7152*g+0.0722*b)/255.;
+                    const double dist=std::abs(lum-0.5);
+                    const double radius=0.12+0.28*soft;
+                    match=1.-smoothstep(radius*0.45,radius*1.25,dist);
+                }else if(isHue){
+                    const double rn=r/255.,gn=g/255.,bn=b/255.;
+                    const double cmax=std::max({rn,gn,bn}),cmin=std::min({rn,gn,bn}),delta=cmax-cmin;
+                    const double sat=cmax>1e-6?delta/cmax:0.;
+                    double hue=0.;
+                    if(delta>1e-6){
+                        if(cmax==rn)hue=60.*std::fmod((gn-bn)/delta+6.,6.);
+                        else if(cmax==gn)hue=60.*((bn-rn)/delta+2.);
+                        else hue=60.*((rn-gn)/delta+4.);
+                    }
+                    const double rawDh=std::abs(hue-targetHue);
+                    const double dh=std::min(rawDh,360.-rawDh);
+                    const double hW=1.-smoothstep(hueHalf*0.5,hueHalf+18.,dh);
+                    const double sW=smoothstep(0.08,0.32,sat);
+                    const double vW=smoothstep(0.05,0.20,cmax);
+                    match=hW*sW*vW;
+                }
+                match*=alpha;
+            }
+            if(options.invert)match=1.-match;
+            dst[x]=uchar(std::clamp(qRound(match*255.),0,255));
+        }
+    }
+    return out;
+}
 }

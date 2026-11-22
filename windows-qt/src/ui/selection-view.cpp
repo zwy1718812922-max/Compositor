@@ -80,4 +80,10 @@ void CanvasView::loadLayerSelection(const QString &layerId,bool fromMask,const Q
         return baseline.combined(loaded,mode,snapshot.size(),pool);
     },true);
 }
+void CanvasView::selectColorRange(const ColorRangeOptions &options){
+    const auto snapshot=document_->snapshot();cancelGesture();
+    computeSelection([snapshot,options](const std::function<bool()> &cancelled){
+        return colorRangeSelection(snapshot,options,std::make_shared<PagePool>(),cancelled);
+    },true);
+}
 }

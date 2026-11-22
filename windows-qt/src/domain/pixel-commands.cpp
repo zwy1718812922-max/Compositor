@@ -3,6 +3,7 @@
 #include "shapes.h"
 #include "affine.h"
 #include "persistence/project-store.h"
+#include "render/cancellation.h"
 #include "render/compositor.h"
 #include "render/effects.h"
 #include "render/fills.h"
@@ -185,5 +186,22 @@ Selection selectionFromLayer(const Snapshot &snapshot,const QString &layerId,boo
         alpha.replaceRegion(part.topLeft(),tile);
     });
     return Selection::fromAlpha(std::move(alpha),bounds.topLeft());
+}
+Selection colorRangeSelection(const Snapshot &snapshot,const ColorRangeOptions &options,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
+    const QSize size=snapshot.size();
+    if(!size.isValid()||size.isEmpty())return {};
+    const RenderCancellationScope scope(cancelled);
+    checkRenderCancellation();
+    const int longEdge=std::max(size.width(),size.height());
+    const double scale=longEdge>2048?2048./longEdge:1.;
+    const QImage rendered=render(snapshot,QRect({},size),scale,false,false,false);
+    checkRenderCancellation();
+    const QByteArray mask=colorRangeMask(rendered,options,cancelled);
+    if(mask.isEmpty())return {};
+    bool any=false;
+    for(char c:mask)if(uchar(c)>0){any=true;break;}
+    if(!any)return {};
+    auto tiled=scaleSelectionAlpha(mask,rendered.size(),size,std::move(pool),cancelled);
+    return Selection::fromAlpha(std::move(tiled));
 }
 }

@@ -9,4 +9,5 @@ Snapshot pixelCommand(Snapshot snapshot,const QString &command,const Selection &
 Snapshot gradientMask(Snapshot snapshot,QJsonObject gradient,const Selection &selection,double opacity,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
 Snapshot shapeMask(Snapshot snapshot,const QString &kind,QPointF start,QPointF end,const Selection &selection,QColor color,double opacity,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
 Selection selectionFromLayer(const Snapshot &snapshot,const QString &layerId,bool fromMask,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
+Selection colorRangeSelection(const Snapshot &snapshot,const ColorRangeOptions &options,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
 }

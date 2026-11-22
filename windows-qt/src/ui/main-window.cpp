@@ -6,6 +6,7 @@
 #include "dialog-layout.h"
 #include "render/cancellation.h"
 #include "color-picker.h"
+#include "color-range-dialog.h"
 #include "main-window.h"
 #include "cloud-ai-panel.h"
 #include "histogram-panel.h"
@@ -222,6 +223,18 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     transformOptions->addAction(QStringLiteral("应用数值"),this,[this,tx,ty,tw,th,ta]{run([&]{if(canvas())canvas()->applyTransformValues(tx->value(),ty->value(),tw->value(),th->value(),ta->value());tx->setValue(0);ty->setValue(0);tw->setValue(100);th->setValue(100);ta->setValue(0);});});
     transformOptions->addAction(QStringLiteral("完成"),this,[this]{if(canvas())canvas()->finishTransformSession();});transformOptions->addAction(QStringLiteral("取消"),this,[this]{if(canvas())canvas()->cancelGesture();});
     auto *selectionMenu=menuBar()->addMenu(QStringLiteral("选择"));
+    selectionMenu->addAction(action(s("selectColorRange"),QStringLiteral("色彩范围…"),{},[this]{
+        if(!canvas())return;
+        QPointer<CanvasView> view=canvas();
+        view->finishText(true);view->cancelGesture();
+        const auto snapshot=view->document()->snapshot();
+        const QSize docSize=snapshot.size();
+        const double previewScale=std::min(1.,480./std::max(1,std::max(docSize.width(),docSize.height())));
+        const QImage preview=compositor::render(snapshot,QRect({},docSize),previewScale,false,false,false);
+        const auto chosen=editColorRange(this,preview,view->color);
+        if(!chosen||!view||canvas()!=view)return;
+        view->selectColorRange(*chosen);
+    }));
     for(const auto &[id,actionName,label,shortcut,maxRadius]:std::vector<std::tuple<QString,QString,QString,QString,int>>{
         {s("invert"),s("selectInvert"),QStringLiteral("反选"),s("Ctrl+Shift+I"),1},
         {s("feather"),s("selectFeather"),QStringLiteral("羽化…"),s("Shift+F6"),250},
