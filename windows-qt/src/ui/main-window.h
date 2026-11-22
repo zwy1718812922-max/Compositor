@@ -19,6 +19,7 @@
 #include <QMenu>
 
 namespace compositor {
+struct PsdExportIssue;
 class PanelWorkspace;
 class BrushLibrary;
 class AdjustmentPanel;
@@ -146,6 +147,7 @@ private:
     QSet<QString> pendingThumbnails_;
     bool thumbnailsRefreshing_=false;
     void exportArtboardProject();
+    bool confirmPsdExportIssues(const Snapshot &source,const std::vector<PsdExportIssue> &issues,const QString &owner);
     void exportPsd(bool boardOnly=false);
     void importImage();
     void importSources(std::vector<ImageSource> sources,CanvasView *target);

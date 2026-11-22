@@ -1185,6 +1185,46 @@ Start-Sleep -Seconds 120
         QCOMPARE(fromShape.bounds(),QRect(70,10,30,25));
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,selectionFromLayer(doc,shapeId,true,pool));
     }
+    void scaledWebpAndSelectedLayerExport() {
+        auto pool=std::make_shared<PagePool>();
+        auto doc=blankDocument({160,120},pool);
+        QImage bg(160,120,QImage::Format_RGBA8888);bg.fill(QColor(20,30,40,255));
+        doc.layers[0].pixels=TiledImage::fromImage(bg,pool);
+        QImage badge(60,40,QImage::Format_RGBA8888);badge.fill(Qt::transparent);
+        for(int y=5;y<35;++y)for(int x=10;x<50;++x)badge.setPixelColor(x,y,QColor(220,90,40,255));
+        Layer fg{baseLayer(QStringLiteral("raster"),QStringLiteral("Badge")),TiledImage::fromImage(badge,pool),{}};
+        fg.properties[QStringLiteral("x")]=50;fg.properties[QStringLiteral("y")]=30;
+        const auto fgId=fg.id();doc.layers.push_back(std::move(fg));
+        doc.properties[QStringLiteral("activeId")]=fgId;doc.selectedLayers={fgId};
+        // 1. Selected layer transparent slice with tight trimming.
+        const auto trimmed=selectedLayersExportSnapshot(doc,{fgId},true);
+        QCOMPARE(trimmed.size(),QSize(40,30));
+        const auto untrimmed=selectedLayersExportSnapshot(doc,{fgId},false);
+        QCOMPARE(untrimmed.size(),QSize(160,120));
+        // 2. Scaled PNG export (0.5x and 2x).
+        QByteArray halfPng;QBuffer halfBuf(&halfPng);QVERIFY(halfBuf.open(QIODevice::WriteOnly));
+        writeRenderedImage(halfBuf,trimmed,ImageExportOptions{QStringLiteral("png"),92,false,{20,15},true});
+        const QImage halfImg=QImage::fromData(halfPng,"PNG");
+        QCOMPARE(halfImg.size(),QSize(20,15));
+        QCOMPARE(halfImg.pixelColor(10,7),QColor(220,90,40,255));
+        // 3. WebP export (lossy + lossless with transparency).
+        if(supportsWebpExport()){
+            QByteArray losslessWebp,lossyWebp;
+            QBuffer llBuf(&losslessWebp),lyBuf(&lossyWebp);
+            QVERIFY(llBuf.open(QIODevice::WriteOnly)&&lyBuf.open(QIODevice::WriteOnly));
+            writeRenderedImage(llBuf,untrimmed,ImageExportOptions{QStringLiteral("webp"),80,true,{80,60},true});
+            writeRenderedImage(lyBuf,untrimmed,ImageExportOptions{QStringLiteral("webp"),75,false,{80,60},true});
+            const QImage llImg=QImage::fromData(losslessWebp,"WEBP"),lyImg=QImage::fromData(lossyWebp,"WEBP");
+            QCOMPARE(llImg.size(),QSize(80,60));QCOMPARE(lyImg.size(),QSize(80,60));
+            QCOMPARE(llImg.pixelColor(2,2).alpha(),0); // Transparent margin preserved
+            QCOMPARE(llImg.pixelColor(40,25),QColor(220,90,40,255));
+        }
+        // 4. Fast byte size estimator.
+        const QImage sample=render(doc,QRect({},doc.size()),1.,true,false,true);
+        const qint64 pngEst=estimateExportBytes(sample,{1600,1200},ImageExportOptions{QStringLiteral("png"),92,false,{1600,1200},true});
+        const qint64 jpgEst=estimateExportBytes(sample,{1600,1200},ImageExportOptions{QStringLiteral("jpeg"),80,false,{1600,1200},true});
+        QVERIFY(pngEst>0&&jpgEst>0);
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

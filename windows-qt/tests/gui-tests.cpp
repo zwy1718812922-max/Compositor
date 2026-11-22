@@ -12,6 +12,7 @@
 #include "ui/editor-theme.h"
 #include "render/compositor.h"
 #include "render/gpu-compositor.h"
+#include "interop/image-export.h"
 #include "ui/filter-dialog.h"
 #include "ui/fill-dialog.h"
 #include "ui/ai-setup-dialog.h"
@@ -1013,6 +1014,50 @@ private slots:
         invertAction->trigger();
         QTRY_COMPARE_WITH_TIMEOUT(view->selection.bounds(),QRect(0,0,160,120),10000);
         QCOMPARE(view->selection.region(QRect(85,30,1,1)).pixelColor(0,0).alpha(),0);
+    }
+    void exportDialogSupportsScalingWebpAndSelectedLayerSlice(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({160,120},pool);
+        QImage bg(160,120,QImage::Format_RGBA8888);bg.fill(QColor(10,20,30,255));scene.layers[0].pixels=TiledImage::fromImage(bg,pool);
+        QImage fgImg(40,30,QImage::Format_RGBA8888);fgImg.fill(QColor(230,120,30,255));
+        Layer fg{baseLayer(QStringLiteral("raster"),QStringLiteral("切图图标")),TiledImage::fromImage(fgImg,pool),{}};
+        fg.properties[QStringLiteral("x")]=50;fg.properties[QStringLiteral("y")]=40;
+        const auto fgId=fg.id();scene.layers.push_back(std::move(fg));
+        scene.properties[QStringLiteral("activeId")]=fgId;scene.selectedLayers={fgId};
+        window.addDocument(scene,false);
+        const bool webp=supportsWebpExport();
+        const QString outPath=profile.filePath(webp?QStringLiteral("slice.webp"):QStringLiteral("slice.png"));
+        QString estimateText;
+        QTimer::singleShot(0,&window,[&]{
+            auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog&&dialog->objectName()==QStringLiteral("export-dialog"));
+            auto *scope=dialog->findChild<QComboBox *>(QStringLiteral("export-scope"));
+            auto *format=dialog->findChild<QComboBox *>(QStringLiteral("export-format"));
+            auto *scale=dialog->findChild<QComboBox *>(QStringLiteral("export-scale"));
+            auto *estimate=dialog->findChild<QLabel *>(QStringLiteral("export-estimate"));
+            QVERIFY(scope&&format&&scale&&estimate);
+            scope->setCurrentIndex(scope->findData(QStringLiteral("selected")));
+            format->setCurrentIndex(format->findData(webp?QStringLiteral("webp"):QStringLiteral("png")));
+            scale->setCurrentIndex(scale->findData(0.5));
+            estimateText=estimate->text();
+            QTimer::singleShot(0,&window,[outPath]{
+                auto *picker=qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+                QVERIFY(picker);
+                picker->setOption(QFileDialog::DontConfirmOverwrite,true);
+                picker->selectFile(outPath);
+                static_cast<QDialog *>(picker)->accept();
+            });
+            dialog->accept();
+        });
+        window.findChild<QAction *>(QStringLiteral("export"))->trigger();
+        QVERIFY(estimateText.contains(QStringLiteral("20 × 15 px")));
+        QVERIFY(estimateText.contains(QStringLiteral("预估体积")));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(outPath),15000);
+        const QImage exported(outPath);
+        QVERIFY(!exported.isNull());
+        QCOMPARE(exported.size(),QSize(20,15));
+        const QColor c=exported.pixelColor(10,7);
+        QVERIFY(std::abs(c.red()-230)<=8&&std::abs(c.green()-120)<=8&&std::abs(c.blue()-30)<=8);
     }
 };
 QTEST_MAIN(GuiTests)

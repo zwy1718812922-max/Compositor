@@ -6,37 +6,344 @@
 #include "interop/psd-store.h"
 #include "render/compositor.h"
 #include "interop/image-export.h"
+#include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFileDialog>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
-#include <QVBoxLayout>
-#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSaveFile>
+#include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStatusBar>
-#include <QRadioButton>
-#include <QButtonGroup>
-#include <QGroupBox>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
 
 namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
+static QString formatExportBytes(qint64 bytes){
+    if(bytes<=0)return QStringLiteral("—");
+    if(bytes<1024)return QStringLiteral("%1 B").arg(bytes);
+    if(bytes<1024LL*1024)return QStringLiteral("%1 KB").arg(QString::number(bytes/1024.,'f',1));
+    return QStringLiteral("%1 MB").arg(QString::number(bytes/(1024.*1024.),'f',2));
+}
+static QSize computeScaledSize(QSize base,const QString &mode,double scaleFactor,int customW,int customH,int maxEdge,int maxDim){
+    if(!base.isValid())return {1,1};
+    QSize out=base;
+    if(mode==s("scale")){
+        out=QSize(std::clamp(qRound(base.width()*scaleFactor),1,maxDim),std::clamp(qRound(base.height()*scaleFactor),1,maxDim));
+    }else if(mode==s("custom")){
+        out=QSize(std::clamp(customW,1,maxDim),std::clamp(customH,1,maxDim));
+    }else if(mode==s("maxEdge")){
+        const int longest=std::max(base.width(),base.height());
+        if(longest>maxEdge&&maxEdge>=1){
+            const double ratio=double(maxEdge)/longest;
+            out=QSize(std::clamp(qRound(base.width()*ratio),1,maxDim),std::clamp(qRound(base.height()*ratio),1,maxDim));
+        }
+    }
+    return QSize(std::clamp(out.width(),1,maxDim),std::clamp(out.height(),1,maxDim));
+}
 void MainWindow::exportDialog(){
-    if(!canvas())return;canvas()->finishText(true);const auto source=canvas()->document()->snapshot();const auto owner=canvas()->document()->id();QDialog dialog(this);dialog.setObjectName(s("export-dialog"));dialog.setWindowTitle(QStringLiteral("导出图片"));auto *layout=new QVBoxLayout(&dialog);layout->setContentsMargins(18,14,18,14);layout->setSpacing(12);layout->addWidget(new QLabel(QStringLiteral("按画布原始尺寸导出可见图层。"),&dialog));
-    auto *scope=new QComboBox(&dialog),*board=new QComboBox(&dialog),*format=new QComboBox(&dialog);scope->setObjectName(s("export-scope"));board->setObjectName(s("export-artboard"));format->setObjectName(s("export-format"));scope->addItem(QStringLiteral("整个文档"),s("document"));scope->addItem(QStringLiteral("当前画板"),s("current"));scope->addItem(QStringLiteral("全部画板"),s("all"));for(const auto &layer:source.layers)if(isArtboard(layer))board->addItem(layer.properties.value(s("name")).toString(),layer.id());format->addItem(s("PNG"),s("png"));format->addItem(s("JPEG"),s("jpeg"));format->addItem(s("PSD"),s("psd"));scope->hide();format->hide();
-    const auto options=[&](QComboBox *model,const QString &caption,const QStringList &descriptions){auto *section=new QGroupBox(caption,&dialog);section->setStyleSheet(s("QGroupBox{border:0;border-top:1px solid #707070;border-radius:0;margin-top:14px;padding-top:12px;}"));auto *column=new QVBoxLayout(section);column->setSpacing(6);auto *group=new QButtonGroup(section);for(int i=0;i<model->count();++i){auto *radio=new QRadioButton(model->itemText(i),section);radio->setObjectName(model->objectName()+s("-")+QString::number(i));radio->setChecked(i==model->currentIndex());group->addButton(radio,i);column->addWidget(radio);auto *detail=new QLabel(descriptions.value(i),section);detail->setWordWrap(true);detail->setContentsMargins(22,0,0,3);detail->setStyleSheet(s("color:#bdbdbd;background:transparent;"));column->addWidget(detail);if(model==scope&&i>0&&!board->count()){radio->setEnabled(false);detail->setEnabled(false);}}connect(group,&QButtonGroup::idClicked,model,&QComboBox::setCurrentIndex);connect(model,&QComboBox::currentIndexChanged,section,[group](int index){if(auto *button=group->button(index))button->setChecked(true);});layout->addWidget(section);};
-    options(scope,QStringLiteral("导出范围"),{QStringLiteral("导出文档中的所有可见图层。"),QStringLiteral("仅导出指定画板的内容。"),QStringLiteral("将每个画板导出为单独的文件。")});layout->addWidget(board);board->hide();connect(scope,&QComboBox::currentIndexChanged,&dialog,[=]{board->setVisible(scope->currentData()==s("current")&&board->count());});
-    options(format,QStringLiteral("文件格式"),{QStringLiteral("无损质量，支持透明背景。"),QStringLiteral("文件较小，使用白色背景。"),QStringLiteral("保留图层、文字、组、蒙版及常用效果。")});
-    auto *qualityRow=new QHBoxLayout;qualityRow->addWidget(new QLabel(QStringLiteral("品质:"),&dialog));auto *quality=new QSlider(Qt::Horizontal,&dialog);quality->setObjectName(s("export-quality"));quality->setRange(10,100);quality->setValue(std::clamp(settings_->value(s("jpegQuality"),92).toInt(),10,100));qualityRow->addWidget(quality,1);auto *qualityValue=new EditorInteger(&dialog);qualityValue->setObjectName(s("export-quality-value"));qualityValue->setRange(10,100);qualityValue->setValue(quality->value());qualityValue->setFixedWidth(64);qualityRow->addWidget(qualityValue);layout->addLayout(qualityRow);connect(quality,&QSlider::valueChanged,qualityValue,&QSpinBox::setValue);connect(qualityValue,&QSpinBox::valueChanged,quality,&QSlider::setValue);auto *note=new QLabel(QStringLiteral("部分形状、曲线路径和扩展段落在 PSD 中按像素图层保存；.ccompx 项目保持可编辑。"),&dialog);note->setWordWrap(true);layout->addWidget(note);const auto syncQuality=[=]{const bool jpeg=format->currentData()==s("jpeg");quality->setEnabled(jpeg);qualityValue->setEnabled(jpeg);note->setVisible(format->currentData()==s("psd"));};connect(format,&QComboBox::currentIndexChanged,&dialog,syncQuality);syncQuality();layout->addStretch();auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("选择保存位置…"));layout->addWidget(buttons);connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);prepareLegacyDialog(dialog);dialog.resize(510,580);if(dialog.exec()!=QDialog::Accepted)return;
-    const auto kind=format->currentData().toString();const bool all=scope->currentData()==s("all")&&board->count();std::vector<std::pair<QString,Snapshot>> outputs;if(all){for(int i=0;i<board->count();++i)outputs.push_back({board->itemText(i),artboardProject(source,board->itemData(i).toString())});}else outputs.push_back({QStringLiteral("未命名"),scope->currentData()==s("current")&&board->count()?artboardProject(source,board->currentData().toString()):source});
-    QStringList warnings;if(kind==s("psd"))for(const auto &output:outputs)warnings.append(PsdStore::exportWarnings(output.second));warnings.removeDuplicates();if(!warnings.isEmpty()&&QMessageBox::question(this,QStringLiteral("PSD 导出说明"),warnings.join(QLatin1Char('\n'))+QStringLiteral("\n\n继续导出？"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-    const auto suffix=kind==s("jpeg")?s("jpg"):kind;QString path=all?QFileDialog::getExistingDirectory(this,QStringLiteral("选择画板导出目录")):QFileDialog::getSaveFileName(this,QStringLiteral("选择保存位置"),QStringLiteral("未命名.")+suffix,kind.toUpper()+s(" (*.")+suffix+s(")"));if(path.isEmpty())return;const int jpegQuality=quality->value();if(kind==s("jpeg"))settings_->setValue(s("jpegQuality"),jpegQuality);
-    for(size_t i=0;i<outputs.size();++i){auto snapshot=outputs[i].second;auto name=outputs[i].first;for(auto &ch:name)if(s("<>:\"/\\|?*").contains(ch))ch=QLatin1Char('_');const auto target=all?QDir(path).filePath(QString::number(i+1)+s("-")+name+s(".")+suffix):path;if(all&&QFileInfo::exists(target)&&QMessageBox::question(this,QStringLiteral("替换文件"),QStringLiteral("文件已存在，是否替换？\n")+target,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)continue;const auto ticket=ProjectStore::beginWrite(target);jobs_.submit(owner,QStringLiteral("导出图片"),kind==s("psd")?128LL*1024*1024:renderReservation(snapshot,hasLayerEffects(snapshot)?QSize(512,512):QSize(snapshot.size().width(),64)),[snapshot,target,ticket,kind,jpegQuality](const Scheduler::Cancellation &cancel)->QVariant{if(kind==s("psd"))PsdStore::save(target,snapshot,[cancel]{return cancel->load();},ticket);else{QSaveFile output(target);if(!output.open(QIODevice::WriteOnly))throw std::runtime_error("Cannot open image output");writeRenderedImage(output,snapshot,kind,jpegQuality,true,[cancel]{return cancel->load();});if(cancel->load()||!ticket.current())throw std::runtime_error("Export cancelled or superseded");if(!ticket.commit(output))throw std::runtime_error("Atomic image replacement failed");}return target;},[this](const Scheduler::Result &result){statusBar()->showMessage(result.cancelled?QStringLiteral("已取消导出"):result.error.isEmpty()?QStringLiteral("导出完成：")+result.value.toString():result.error,15000);});}
+    if(!canvas())return;
+    canvas()->finishText(true);
+    const auto source=canvas()->document()->snapshot();
+    const auto owner=canvas()->document()->id();
+    const bool hasSelected=!source.selectedLayers.isEmpty()||!source.activeId().isEmpty();
+    const bool webpAvailable=supportsWebpExport();
+
+    QDialog dialog(this);dialog.setObjectName(s("export-dialog"));dialog.setWindowTitle(QStringLiteral("导出图片"));
+    auto *outer=new QVBoxLayout(&dialog);outer->setContentsMargins(16,12,16,12);outer->setSpacing(10);
+    auto *scroll=new QScrollArea(&dialog);scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);
+    auto *body=new QWidget(scroll);auto *layout=new QVBoxLayout(body);layout->setContentsMargins(2,2,8,2);layout->setSpacing(10);
+    scroll->setWidget(body);outer->addWidget(scroll,1);
+
+    auto *scope=new QComboBox(body),*board=new QComboBox(body),*format=new QComboBox(body);
+    scope->setObjectName(s("export-scope"));board->setObjectName(s("export-artboard"));format->setObjectName(s("export-format"));
+    scope->addItem(QStringLiteral("整个文档"),s("document"));
+    scope->addItem(QStringLiteral("当前画板"),s("current"));
+    scope->addItem(QStringLiteral("全部画板"),s("all"));
+    scope->addItem(QStringLiteral("仅选中图层（透明切图）"),s("selected"));
+    for(const auto &layer:source.layers)if(isArtboard(layer))board->addItem(layer.properties.value(s("name")).toString(),layer.id());
+    format->addItem(s("PNG"),s("png"));
+    format->addItem(s("JPEG"),s("jpeg"));
+    if(webpAvailable)format->addItem(s("WebP"),s("webp"));
+    format->addItem(s("PSD"),s("psd"));
+    scope->hide();format->hide();
+
+    const auto options=[&](QComboBox *model,const QString &caption,const QStringList &descriptions){
+        auto *section=new QGroupBox(caption,body);
+        section->setStyleSheet(s("QGroupBox{border:0;border-top:1px solid #707070;border-radius:0;margin-top:10px;padding-top:10px;}"));
+        auto *column=new QVBoxLayout(section);column->setSpacing(4);
+        auto *group=new QButtonGroup(section);
+        for(int i=0;i<model->count();++i){
+            auto *radio=new QRadioButton(model->itemText(i),section);
+            radio->setObjectName(model->objectName()+s("-")+QString::number(i));
+            radio->setChecked(i==model->currentIndex());
+            group->addButton(radio,i);column->addWidget(radio);
+            auto *detail=new QLabel(descriptions.value(i),section);
+            detail->setWordWrap(true);detail->setContentsMargins(22,0,0,2);
+            detail->setStyleSheet(s("color:#bdbdbd;background:transparent;"));
+            column->addWidget(detail);
+            if(model==scope){
+                const auto id=model->itemData(i).toString();
+                if((id==s("current")||id==s("all"))&&!board->count()){radio->setEnabled(false);detail->setEnabled(false);}
+                if(id==s("selected")&&!hasSelected){radio->setEnabled(false);detail->setEnabled(false);}
+            }
+        }
+        connect(group,&QButtonGroup::idClicked,model,&QComboBox::setCurrentIndex);
+        connect(model,&QComboBox::currentIndexChanged,section,[group](int index){if(auto *button=group->button(index))button->setChecked(true);});
+        layout->addWidget(section);
+    };
+    options(scope,QStringLiteral("导出范围"),{
+        QStringLiteral("导出文档中的所有可见图层。"),
+        QStringLiteral("仅导出指定画板的内容。"),
+        QStringLiteral("将每个画板导出为单独的文件。"),
+        QStringLiteral("仅导出当前选中图层及子级，默认保留透明背景。")});
+    layout->addWidget(board);board->hide();
+    auto *trimTransparent=new QCheckBox(QStringLiteral("自动裁去四周空白透明边距"),body);
+    trimTransparent->setObjectName(s("export-trim-transparent"));
+    trimTransparent->setChecked(settings_->value(s("export/trimTransparent"),true).toBool());
+    trimTransparent->hide();
+    layout->addWidget(trimTransparent);
+
+    QStringList formatDescs{
+        QStringLiteral("无损质量，支持透明背景。"),
+        QStringLiteral("文件较小，使用白色背景。")};
+    if(webpAvailable)formatDescs.append(QStringLiteral("高压缩率现代格式，支持透明背景与无损模式。"));
+    formatDescs.append(QStringLiteral("保留图层、文字、组、蒙版及常用效果。"));
+    options(format,QStringLiteral("文件格式"),formatDescs);
+
+    auto *qualityRow=new QHBoxLayout;
+    qualityRow->addWidget(new QLabel(QStringLiteral("品质:"),body));
+    auto *quality=new QSlider(Qt::Horizontal,body);quality->setObjectName(s("export-quality"));quality->setRange(10,100);
+    quality->setValue(std::clamp(settings_->value(s("jpegQuality"),92).toInt(),10,100));
+    qualityRow->addWidget(quality,1);
+    auto *qualityValue=new EditorInteger(body);qualityValue->setObjectName(s("export-quality-value"));qualityValue->setRange(10,100);qualityValue->setValue(quality->value());qualityValue->setFixedWidth(64);
+    qualityRow->addWidget(qualityValue);
+    layout->addLayout(qualityRow);
+    connect(quality,&QSlider::valueChanged,qualityValue,&QSpinBox::setValue);
+    connect(qualityValue,&QSpinBox::valueChanged,quality,&QSlider::setValue);
+
+    auto *webpLossless=new QCheckBox(QStringLiteral("无损 WebP（保持逐像素无损，体积较大）"),body);
+    webpLossless->setObjectName(s("export-webp-lossless"));
+    webpLossless->setChecked(settings_->value(s("export/webpLossless"),false).toBool());
+    webpLossless->hide();
+    layout->addWidget(webpLossless);
+
+    auto *sizeBox=new QGroupBox(QStringLiteral("输出尺寸"),body);
+    sizeBox->setObjectName(s("export-size-group"));
+    sizeBox->setStyleSheet(s("QGroupBox{border:0;border-top:1px solid #707070;border-radius:0;margin-top:10px;padding-top:10px;}"));
+    auto *sizeLayout=new QVBoxLayout(sizeBox);sizeLayout->setSpacing(6);
+    auto *modeRow=new QHBoxLayout;
+    modeRow->addWidget(new QLabel(QStringLiteral("缩放方式:"),sizeBox));
+    auto *sizeMode=new QComboBox(sizeBox);sizeMode->setObjectName(s("export-size-mode"));
+    sizeMode->addItem(QStringLiteral("按倍率缩放"),s("scale"));
+    sizeMode->addItem(QStringLiteral("自定义宽高"),s("custom"));
+    sizeMode->addItem(QStringLiteral("限制长边像素"),s("maxEdge"));
+    modeRow->addWidget(sizeMode,1);
+    sizeLayout->addLayout(modeRow);
+
+    auto *scaleRowWidget=new QWidget(sizeBox);auto *scaleRow=new QHBoxLayout(scaleRowWidget);scaleRow->setContentsMargins(0,0,0,0);
+    scaleRow->addWidget(new QLabel(QStringLiteral("倍率:"),scaleRowWidget));
+    auto *scaleCombo=new QComboBox(scaleRowWidget);scaleCombo->setObjectName(s("export-scale"));
+    scaleCombo->addItem(s("0.25×"),0.25);scaleCombo->addItem(s("0.5×"),0.5);scaleCombo->addItem(s("1× (原始尺寸)"),1.0);scaleCombo->addItem(s("2×"),2.0);
+    scaleCombo->setCurrentIndex(2);
+    scaleRow->addWidget(scaleCombo,1);
+    sizeLayout->addWidget(scaleRowWidget);
+
+    auto *customRowWidget=new QWidget(sizeBox);auto *customRow=new QHBoxLayout(customRowWidget);customRow->setContentsMargins(0,0,0,0);
+    auto *widthSpin=new EditorInteger(customRowWidget);widthSpin->setObjectName(s("export-width"));widthSpin->setRange(1,16384);widthSpin->setValue(source.size().width());widthSpin->setSuffix(s(" px"));
+    auto *heightSpin=new EditorInteger(customRowWidget);heightSpin->setObjectName(s("export-height"));heightSpin->setRange(1,16384);heightSpin->setValue(source.size().height());heightSpin->setSuffix(s(" px"));
+    auto *lockAspect=new QCheckBox(QStringLiteral("锁定纵横比"),customRowWidget);lockAspect->setObjectName(s("export-lock-aspect"));lockAspect->setChecked(true);
+    customRow->addWidget(new QLabel(QStringLiteral("宽:"),customRowWidget));customRow->addWidget(widthSpin);
+    customRow->addWidget(new QLabel(QStringLiteral("高:"),customRowWidget));customRow->addWidget(heightSpin);
+    customRow->addWidget(lockAspect);
+    sizeLayout->addWidget(customRowWidget);
+
+    auto *maxEdgeRowWidget=new QWidget(sizeBox);auto *maxEdgeRow=new QHBoxLayout(maxEdgeRowWidget);maxEdgeRow->setContentsMargins(0,0,0,0);
+    maxEdgeRow->addWidget(new QLabel(QStringLiteral("长边不超过:"),maxEdgeRowWidget));
+    auto *maxEdgeSpin=new EditorInteger(maxEdgeRowWidget);maxEdgeSpin->setObjectName(s("export-max-edge"));maxEdgeSpin->setRange(16,16384);maxEdgeSpin->setValue(std::clamp(settings_->value(s("export/maxEdge"),1920).toInt(),16,16384));maxEdgeSpin->setSuffix(s(" px"));
+    maxEdgeRow->addWidget(maxEdgeSpin,1);
+    sizeLayout->addWidget(maxEdgeRowWidget);
+    layout->addWidget(sizeBox);
+
+    auto *note=new QLabel(QStringLiteral("部分形状、曲线路径和扩展段落在 PSD 中按像素图层保存；.ccompx 项目保持可编辑。"),body);
+    note->setWordWrap(true);layout->addWidget(note);
+    layout->addStretch();
+
+    auto *estimate=new QLabel(&dialog);estimate->setObjectName(s("export-estimate"));
+    estimate->setStyleSheet(s("background:#2c2f35;border:1px solid #484c57;border-radius:4px;padding:7px 10px;color:#dfe3ec;"));
+    outer->addWidget(estimate);
+
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("选择保存位置…"));
+    outer->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+
+    // Cache a lightweight <=256px sample per scope so size estimation stays instant (<3 ms).
+    QHash<QString,QPair<QSize,QImage>> sampleCache;
+    auto currentSample=[&]() -> QPair<QSize,QImage> {
+        const QString sc=scope->currentData().toString();
+        const QString key=sc+s("|")+board->currentData().toString()+s("|")+(trimTransparent->isChecked()?s("1"):s("0"));
+        if(sampleCache.contains(key))return sampleCache.value(key);
+        Snapshot previewSnap=source;
+        if((sc==s("current")||sc==s("all"))&&board->count())previewSnap=artboardProject(source,board->currentData().toString());
+        else if(sc==s("selected")&&hasSelected){
+            try{previewSnap=selectedLayersExportSnapshot(source,source.selectedLayers,trimTransparent->isChecked());}
+            catch(const std::exception &){return {QSize(),QImage()};}
+        }
+        const QSize base=previewSnap.size();
+        const double previewScale=std::min(1.,256./std::max(1,std::max(base.width(),base.height())));
+        QImage img;
+        try{img=compositor::render(previewSnap,QRect({},base),previewScale,true,false,true);}
+        catch(const std::exception &){}
+        sampleCache.insert(key,{base,img});
+        return {base,img};
+    };
+
+    QSize lastBaseSize=source.size();
+    const auto updateCustomBounds=[&](QSize base){
+        if(!base.isValid()||base==lastBaseSize)return;
+        lastBaseSize=base;
+        QSignalBlocker bw(widthSpin),bh(heightSpin);
+        widthSpin->setValue(base.width());heightSpin->setValue(base.height());
+    };
+    connect(widthSpin,&QSpinBox::valueChanged,&dialog,[&](int w){
+        if(!lockAspect->isChecked()||!lastBaseSize.isValid()||lastBaseSize.width()<=0)return;
+        QSignalBlocker bh(heightSpin);
+        heightSpin->setValue(std::clamp(qRound(double(w)*lastBaseSize.height()/lastBaseSize.width()),1,16384));
+    });
+    connect(heightSpin,&QSpinBox::valueChanged,&dialog,[&](int h){
+        if(!lockAspect->isChecked()||!lastBaseSize.isValid()||lastBaseSize.height()<=0)return;
+        QSignalBlocker bw(widthSpin);
+        widthSpin->setValue(std::clamp(qRound(double(h)*lastBaseSize.width()/lastBaseSize.height()),1,16384));
+    });
+
+    const auto syncUi=[&]{
+        const QString sc=scope->currentData().toString();
+        const QString fmt=format->currentData().toString();
+        const bool isPsd=fmt==s("psd"),isJpeg=fmt==s("jpeg"),isWebp=fmt==s("webp");
+        board->setVisible(sc==s("current")&&board->count());
+        trimTransparent->setVisible(sc==s("selected"));
+        webpLossless->setVisible(isWebp);
+        const bool qualityOn=isJpeg||(isWebp&&!webpLossless->isChecked());
+        quality->setEnabled(qualityOn);qualityValue->setEnabled(qualityOn);
+        note->setVisible(isPsd);
+        sizeBox->setEnabled(!isPsd);
+        const QString mode=sizeMode->currentData().toString();
+        scaleRowWidget->setVisible(mode==s("scale"));
+        customRowWidget->setVisible(mode==s("custom"));
+        maxEdgeRowWidget->setVisible(mode==s("maxEdge"));
+        const auto [base,sample]=currentSample();
+        updateCustomBounds(base);
+        if(!base.isValid()){
+            estimate->setText(QStringLiteral("当前选中图层没有可见内容，无法导出。"));
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+            return;
+        }
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(true);
+        const int maxDim=isWebp?16383:16384;
+        const QSize outSize=isPsd?base:computeScaledSize(base,mode,scaleCombo->currentData().toDouble(),widthSpin->value(),heightSpin->value(),maxEdgeSpin->value(),maxDim);
+        if(isPsd){
+            estimate->setText(QStringLiteral("输出尺寸：%1 × %2 px · PSD 按原始图层分辨率导出").arg(outSize.width()).arg(outSize.height()));
+        }else{
+            ImageExportOptions opts{fmt,quality->value(),webpLossless->isChecked(),outSize,true};
+            const qint64 bytes=estimateExportBytes(sample,outSize,opts);
+            const QString multi=sc==s("all")&&board->count()>1?QStringLiteral("（单画板参考，共 %1 个画板）").arg(board->count()):QString();
+            estimate->setText(QStringLiteral("输出尺寸：%1 × %2 px · 预估体积：约 %3%4").arg(outSize.width()).arg(outSize.height()).arg(formatExportBytes(bytes)).arg(multi));
+        }
+    };
+    connect(scope,&QComboBox::currentIndexChanged,&dialog,syncUi);
+    connect(board,&QComboBox::currentIndexChanged,&dialog,syncUi);
+    connect(trimTransparent,&QCheckBox::toggled,&dialog,syncUi);
+    connect(format,&QComboBox::currentIndexChanged,&dialog,syncUi);
+    connect(quality,&QSlider::valueChanged,&dialog,syncUi);
+    connect(webpLossless,&QCheckBox::toggled,&dialog,syncUi);
+    connect(sizeMode,&QComboBox::currentIndexChanged,&dialog,syncUi);
+    connect(scaleCombo,&QComboBox::currentIndexChanged,&dialog,syncUi);
+    connect(widthSpin,&QSpinBox::valueChanged,&dialog,syncUi);
+    connect(heightSpin,&QSpinBox::valueChanged,&dialog,syncUi);
+    connect(maxEdgeSpin,&QSpinBox::valueChanged,&dialog,syncUi);
+    syncUi();
+
+    prepareLegacyDialog(dialog);dialog.resize(540,680);
+    if(dialog.exec()!=QDialog::Accepted)return;
+
+    const auto kind=format->currentData().toString();
+    const auto sc=scope->currentData().toString();
+    const bool all=sc==s("all")&&board->count();
+    const bool trim=trimTransparent->isChecked();
+    std::vector<std::pair<QString,Snapshot>> outputs;
+    if(all){
+        for(int i=0;i<board->count();++i)outputs.push_back({board->itemText(i),artboardProject(source,board->itemData(i).toString())});
+    }else if(sc==s("selected")){
+        const auto *activeLayer=source.find(source.activeId());
+        const QString baseName=activeLayer?activeLayer->properties.value(s("name")).toString():QStringLiteral("选中图层");
+        outputs.push_back({baseName,selectedLayersExportSnapshot(source,source.selectedLayers,trim)});
+    }else{
+        outputs.push_back({QStringLiteral("未命名"),sc==s("current")&&board->count()?artboardProject(source,board->currentData().toString()):source});
+    }
+    if(kind==s("psd")){
+        std::vector<PsdExportIssue> issues;
+        QSet<QString> seen;
+        for(const auto &output:outputs)for(const auto &issue:PsdStore::exportIssues(output.second)){
+            const QString key=issue.layerId+s("|")+issue.category+s("|")+issue.reason;
+            if(!seen.contains(key)){seen.insert(key);issues.push_back(issue);}
+        }
+        if(!confirmPsdExportIssues(source,issues,owner))return;
+    }
+    const auto suffix=kind==s("jpeg")?s("jpg"):kind;
+    QString defaultName=outputs.front().first;
+    for(auto &ch:defaultName)if(s("<>:\"/\\|?*").contains(ch))ch=QLatin1Char('_');
+    if(defaultName.isEmpty())defaultName=QStringLiteral("未命名");
+    const QString path=all?QFileDialog::getExistingDirectory(this,QStringLiteral("选择画板导出目录")):QFileDialog::getSaveFileName(this,QStringLiteral("选择保存位置"),defaultName+s(".")+suffix,kind.toUpper()+s(" (*.")+suffix+s(")"));
+    if(path.isEmpty())return;
+
+    const int chosenQuality=quality->value();
+    const bool chosenLossless=webpLossless->isChecked();
+    const QString chosenMode=sizeMode->currentData().toString();
+    const double chosenScale=scaleCombo->currentData().toDouble();
+    const int chosenW=widthSpin->value(),chosenH=heightSpin->value(),chosenMaxEdge=maxEdgeSpin->value();
+    if(kind==s("jpeg"))settings_->setValue(s("jpegQuality"),chosenQuality);
+    if(kind==s("webp"))settings_->setValue(s("export/webpLossless"),chosenLossless);
+    settings_->setValue(s("export/trimTransparent"),trim);
+    settings_->setValue(s("export/maxEdge"),chosenMaxEdge);
+
+    for(size_t i=0;i<outputs.size();++i){
+        auto snapshot=outputs[i].second;auto name=outputs[i].first;
+        for(auto &ch:name)if(s("<>:\"/\\|?*").contains(ch))ch=QLatin1Char('_');
+        const auto target=all?QDir(path).filePath(QString::number(i+1)+s("-")+name+s(".")+suffix):path;
+        if(all&&QFileInfo::exists(target)&&QMessageBox::question(this,QStringLiteral("替换文件"),QStringLiteral("文件已存在，是否替换？\n")+target,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)continue;
+        const int maxDim=kind==s("webp")?16383:16384;
+        const QSize outSize=kind==s("psd")?snapshot.size():computeScaledSize(snapshot.size(),chosenMode,chosenScale,chosenW,chosenH,chosenMaxEdge,maxDim);
+        const ImageExportOptions exportOpts{kind,chosenQuality,chosenLossless,outSize,true};
+        const auto ticket=ProjectStore::beginWrite(target);
+        const qint64 reservation=kind==s("psd")?128LL*1024*1024:renderReservation(snapshot,(hasLayerEffects(snapshot)||outSize!=snapshot.size()||kind==s("webp"))?QSize(512,512):QSize(snapshot.size().width(),64));
+        jobs_.submit(owner,QStringLiteral("导出图片"),reservation,[snapshot,target,ticket,kind,exportOpts](const Scheduler::Cancellation &cancel)->QVariant{
+            if(kind==s("psd"))PsdStore::save(target,snapshot,[cancel]{return cancel->load();},ticket);
+            else{
+                QSaveFile output(target);
+                if(!output.open(QIODevice::WriteOnly))throw std::runtime_error("Cannot open image output");
+                writeRenderedImage(output,snapshot,exportOpts,[cancel]{return cancel->load();});
+                if(cancel->load()||!ticket.current())throw std::runtime_error("Export cancelled or superseded");
+                if(!ticket.commit(output))throw std::runtime_error("Atomic image replacement failed");
+            }
+            return target;
+        },[this](const Scheduler::Result &result){
+            statusBar()->showMessage(result.cancelled?QStringLiteral("已取消导出"):result.error.isEmpty()?QStringLiteral("导出完成：")+result.value.toString():result.error,15000);
+        });
+    }
 }
 }

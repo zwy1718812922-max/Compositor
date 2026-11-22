@@ -384,54 +384,57 @@ void MainWindow::openPath(const QString &path,const QByteArray &sourceProfile){
         *job=jobs_.submit(s("workspace"),QStringLiteral("打开项目"),ProjectStore::loadReservation(path),[path,result,pool](const Scheduler::Cancellation &cancel)->QVariant{if(cancel->load())return false;*result=ProjectStore::load(path,pool,[cancel]{return cancel->load();});return true;},[result,path,cancelled,present,failure](const Scheduler::Result &outcome){if(*cancelled||outcome.cancelled)return;if(!outcome.error.isEmpty()){failure(outcome.error);return;}if(outcome.value.toBool())present(*result,false,path.endsWith(s(".ccompx"),Qt::CaseInsensitive)?path:QString());});
     }catch(...){if(progress)progress->accept();throw;}
 }
-void MainWindow::exportPsd(bool boardOnly){
-    if(!canvas())return;canvas()->finishText(true);const auto owner=canvas()->document()->id();const auto source=canvas()->document()->snapshot();const auto snapshot=boardOnly?artboardProject(source,source.activeId()):source;const auto issues=PsdStore::exportIssues(snapshot);
-    if(!issues.empty()){
-        QDialog dialog(this);dialog.setObjectName(s("psd-export-issues-dialog"));dialog.setWindowTitle(QStringLiteral("PSD 导出兼容性提示"));dialog.resize(640,420);
-        auto *layout=new QVBoxLayout(&dialog);
-        auto *summary=new QLabel(QStringLiteral("检测到 %1 项将在导出 PSD 时发生栅格化或降级的内容（原生 .ccompx 工程会完整保留可编辑参数）：").arg(issues.size()),&dialog);
-        summary->setWordWrap(true);layout->addWidget(summary);
-        auto *table=new QTableWidget(int(issues.size()),3,&dialog);table->setObjectName(s("psd-export-issues-table"));
-        table->setHorizontalHeaderLabels({QStringLiteral("图层"),QStringLiteral("类型"),QStringLiteral("降级说明")});
-        table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->setSelectionMode(QAbstractItemView::SingleSelection);
-        table->verticalHeader()->hide();table->setWordWrap(true);
-        table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::ResizeToContents);
-        table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);
-        table->horizontalHeader()->setSectionResizeMode(2,QHeaderView::Stretch);
-        for(int i=0;i<int(issues.size());++i){
-            const auto &issue=issues[size_t(i)];
-            auto *nameItem=new QTableWidgetItem(issue.layerName);nameItem->setData(Qt::UserRole,issue.layerId);
-            table->setItem(i,0,nameItem);
-            table->setItem(i,1,new QTableWidgetItem(issue.category));
-            table->setItem(i,2,new QTableWidgetItem(issue.reason));
-        }
-        table->resizeRowsToContents();layout->addWidget(table,1);
-        auto *footer=new QHBoxLayout;
-        auto *locate=new QPushButton(QStringLiteral("定位选中图层"),&dialog);locate->setObjectName(s("psd-export-locate-layer"));locate->setEnabled(false);
-        footer->addWidget(locate);footer->addStretch();
-        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
-        buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("继续导出 PSD"));
-        buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-        buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
-        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
-        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
-        footer->addWidget(buttons);layout->addLayout(footer);
-        QString locateLayerId;
-        auto selectedLayerId=[table]{const int row=table->currentRow();return row>=0&&table->item(row,0)?table->item(row,0)->data(Qt::UserRole).toString():QString();};
-        connect(table,&QTableWidget::currentCellChanged,&dialog,[locate,selectedLayerId,source](int,int,int,int){const auto id=selectedLayerId();locate->setEnabled(!id.isEmpty()&&source.find(id)!=nullptr);});
-        auto jumpToLayer=[&]{const auto id=selectedLayerId();if(id.isEmpty()||!source.find(id))return;locateLayerId=id;dialog.reject();};
-        connect(locate,&QPushButton::clicked,&dialog,jumpToLayer);
-        connect(table,&QTableWidget::cellDoubleClicked,&dialog,[jumpToLayer](int,int){jumpToLayer();});
-        if(table->rowCount()>0)table->selectRow(0);
-        prepareLegacyDialog(dialog);
-        if(dialog.exec()!=QDialog::Accepted){
-            if(!locateLayerId.isEmpty()&&canvas()&&canvas()->document()->id()==owner&&canvas()->document()->snapshot().find(locateLayerId)){
-                canvas()->document()->selectLayer(locateLayerId);refresh();
-                statusBar()->showMessage(QStringLiteral("已定位到待调整图层。"),8000);
-            }
-            return;
-        }
+bool MainWindow::confirmPsdExportIssues(const Snapshot &source,const std::vector<PsdExportIssue> &issues,const QString &owner){
+    if(issues.empty())return true;
+    QDialog dialog(this);dialog.setObjectName(s("psd-export-issues-dialog"));dialog.setWindowTitle(QStringLiteral("PSD 导出兼容性提示"));dialog.resize(640,420);
+    auto *layout=new QVBoxLayout(&dialog);
+    auto *summary=new QLabel(QStringLiteral("检测到 %1 项将在导出 PSD 时发生栅格化或降级的内容（原生 .ccompx 工程会完整保留可编辑参数）：").arg(issues.size()),&dialog);
+    summary->setWordWrap(true);layout->addWidget(summary);
+    auto *table=new QTableWidget(int(issues.size()),3,&dialog);table->setObjectName(s("psd-export-issues-table"));
+    table->setHorizontalHeaderLabels({QStringLiteral("图层"),QStringLiteral("类型"),QStringLiteral("降级说明")});
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->verticalHeader()->hide();table->setWordWrap(true);
+    table->horizontalHeader()->setSectionResizeMode(0,QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(2,QHeaderView::Stretch);
+    for(int i=0;i<int(issues.size());++i){
+        const auto &issue=issues[size_t(i)];
+        auto *nameItem=new QTableWidgetItem(issue.layerName);nameItem->setData(Qt::UserRole,issue.layerId);
+        table->setItem(i,0,nameItem);
+        table->setItem(i,1,new QTableWidgetItem(issue.category));
+        table->setItem(i,2,new QTableWidgetItem(issue.reason));
     }
+    table->resizeRowsToContents();layout->addWidget(table,1);
+    auto *footer=new QHBoxLayout;
+    auto *locate=new QPushButton(QStringLiteral("定位选中图层"),&dialog);locate->setObjectName(s("psd-export-locate-layer"));locate->setEnabled(false);
+    footer->addWidget(locate);footer->addStretch();
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("继续导出 PSD"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    footer->addWidget(buttons);layout->addLayout(footer);
+    QString locateLayerId;
+    auto selectedLayerId=[table]{const int row=table->currentRow();return row>=0&&table->item(row,0)?table->item(row,0)->data(Qt::UserRole).toString():QString();};
+    connect(table,&QTableWidget::currentCellChanged,&dialog,[locate,selectedLayerId,source](int,int,int,int){const auto id=selectedLayerId();locate->setEnabled(!id.isEmpty()&&source.find(id)!=nullptr);});
+    auto jumpToLayer=[&]{const auto id=selectedLayerId();if(id.isEmpty()||!source.find(id))return;locateLayerId=id;dialog.reject();};
+    connect(locate,&QPushButton::clicked,&dialog,jumpToLayer);
+    connect(table,&QTableWidget::cellDoubleClicked,&dialog,[jumpToLayer](int,int){jumpToLayer();});
+    if(table->rowCount()>0)table->selectRow(0);
+    prepareLegacyDialog(dialog);
+    if(dialog.exec()!=QDialog::Accepted){
+        if(!locateLayerId.isEmpty()&&canvas()&&canvas()->document()->id()==owner&&canvas()->document()->snapshot().find(locateLayerId)){
+            canvas()->document()->selectLayer(locateLayerId);refresh();
+            statusBar()->showMessage(QStringLiteral("已定位到待调整图层。"),8000);
+        }
+        return false;
+    }
+    return true;
+}
+void MainWindow::exportPsd(bool boardOnly){
+    if(!canvas())return;canvas()->finishText(true);const auto owner=canvas()->document()->id();const auto source=canvas()->document()->snapshot();const auto snapshot=boardOnly?artboardProject(source,source.activeId()):source;
+    if(!confirmPsdExportIssues(source,PsdStore::exportIssues(snapshot),owner))return;
     const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出 PSD"),QStringLiteral("未命名.psd"),s("Photoshop (*.psd)"));if(path.isEmpty())return;
     const auto ticket=ProjectStore::beginWrite(path);jobs_.submit(owner,QStringLiteral("导出 PSD"),128LL*1024*1024,[snapshot,path,ticket](const Scheduler::Cancellation &cancel)->QVariant{PsdStore::save(path,snapshot,[cancel]{return cancel->load();},ticket);return true;},[this](const Scheduler::Result &result){if(!result.cancelled)statusBar()->showMessage(result.error.isEmpty()?QStringLiteral("PSD 导出完成"):result.error,15000);});
 }
