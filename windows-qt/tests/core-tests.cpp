@@ -1443,6 +1443,50 @@ Start-Sleep -Seconds 120
         QCOMPARE(reg.pixelColor(10,10).alpha(),0);
         QCOMPARE(reg.pixelColor(32,32).alpha(),0);
     }
+    void batchExportLayersAndArtboardsMultiScaleAndDedup() {
+        QCOMPARE(sanitizeExportFileName(QStringLiteral("  bad:name/with*?chars.. ")),QStringLiteral("bad_name_with_chars"));
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({80,60},pool);
+        scene.layers[0].properties[QStringLiteral("name")]=QStringLiteral("Icon");
+        QImage iconA(80,60,QImage::Format_RGBA8888);iconA.fill(Qt::transparent);
+        for(int y=10;y<30;++y)for(int x=10;x<30;++x)iconA.setPixelColor(x,y,QColor(220,40,40,255));
+        scene.layers[0].pixels=TiledImage::fromImage(iconA,pool);
+        QImage iconB(80,60,QImage::Format_RGBA8888);iconB.fill(Qt::transparent);
+        for(int y=20;y<50;++y)for(int x=40;x<60;++x)iconB.setPixelColor(x,y,QColor(40,80,220,255));
+        Layer second{baseLayer(QStringLiteral("raster"),QStringLiteral("Icon")),TiledImage::fromImage(iconB,pool),{}};
+        scene.layers.push_back(second);
+        QTemporaryDir outDir;
+        BatchExportPlan plan;
+        plan.outputDir=outDir.path();
+        plan.prefix=QStringLiteral("app_");
+        plan.suffix=QStringLiteral("_v1");
+        plan.format=QStringLiteral("png");
+        plan.trimTransparent=true;
+        plan.scales={1.,2.};
+        plan.items={{scene.layers[0].id(),QStringLiteral("Icon"),false},{scene.layers[1].id(),QStringLiteral("Icon"),false}};
+        int progressTicks=0;
+        const auto res=executeBatchExport(scene,plan,[&](int,int,const QString &){++progressTicks;});
+        QCOMPARE(res.exportedFiles,4);
+        QCOMPARE(res.writtenPaths.size(),4);
+        QVERIFY(progressTicks>=4);
+        // Check exact trimmed dimensions & deduplication of identical layer names.
+        QImage a1(outDir.filePath(QStringLiteral("app_Icon_v1@1x.png")));
+        QImage a2(outDir.filePath(QStringLiteral("app_Icon_v1@2x.png")));
+        QImage b1(outDir.filePath(QStringLiteral("app_Icon_v1@1x-2.png")));
+        QImage b2(outDir.filePath(QStringLiteral("app_Icon_v1@2x-2.png")));
+        QCOMPARE(a1.size(),QSize(20,20));
+        QCOMPARE(a2.size(),QSize(40,40));
+        QCOMPARE(b1.size(),QSize(20,30));
+        QCOMPARE(b2.size(),QSize(40,60));
+        // WebP batch export check when plugin is available.
+        if(supportsWebpExport()){
+            QTemporaryDir webpDir;
+            BatchExportPlan wp=plan;wp.outputDir=webpDir.path();wp.format=QStringLiteral("webp");wp.scales={1.};wp.items={plan.items[0]};
+            const auto wr=executeBatchExport(scene,wp);
+            QCOMPARE(wr.exportedFiles,1);
+            QCOMPARE(QImage(wr.writtenPaths.front()).size(),QSize(20,20));
+        }
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

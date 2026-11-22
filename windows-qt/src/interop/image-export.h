@@ -20,4 +20,24 @@ void writeRenderedImage(QIODevice &device,const Snapshot &snapshot,const ImageEx
 void writeRenderedImage(QIODevice &device,const Snapshot &snapshot,const QString &format,int quality=92,bool proof=true,const std::function<bool()> &cancelled={});
 Snapshot selectedLayersExportSnapshot(const Snapshot &snapshot,const QSet<QString> &selectedIds,bool trimTransparent=true,const std::function<bool()> &cancelled={});
 qint64 estimateExportBytes(const QImage &previewSample,QSize targetSize,const ImageExportOptions &options);
+struct BatchExportItem {
+    QString id,name;
+    bool isArtboard=false;
+};
+struct BatchExportPlan {
+    QString outputDir;
+    QString prefix,suffix;
+    QString format=QStringLiteral("png");
+    int quality=92;
+    bool webpLossless=false;
+    bool trimTransparent=true;
+    std::vector<double> scales{1.};
+    std::vector<BatchExportItem> items;
+};
+struct BatchExportResult {
+    int exportedFiles=0;
+    QStringList writtenPaths;
+};
+QString sanitizeExportFileName(QString name);
+BatchExportResult executeBatchExport(const Snapshot &snapshot,const BatchExportPlan &plan,const std::function<void(int done,int total,const QString &currentName)> &progress={},const std::function<bool()> &cancelled={});
 }

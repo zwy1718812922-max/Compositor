@@ -140,6 +140,7 @@ private:
     bool save(bool saveAs = false);
     void exportImage(bool boardOnly=false);
     void exportDialog();
+    void batchExportDialog();
     void setupLayerThumbnails();
     void setupPanelRail();
     void refreshPanelRail();

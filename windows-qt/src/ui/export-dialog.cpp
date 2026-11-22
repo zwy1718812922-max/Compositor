@@ -14,10 +14,14 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSaveFile>
@@ -345,5 +349,257 @@ void MainWindow::exportDialog(){
             statusBar()->showMessage(result.cancelled?QStringLiteral("已取消导出"):result.error.isEmpty()?QStringLiteral("导出完成：")+result.value.toString():result.error,15000);
         });
     }
+}
+
+void MainWindow::batchExportDialog(){
+    if(!canvas())return;
+    canvas()->finishText(true);
+    const auto source=canvas()->document()->snapshot();
+    const auto owner=canvas()->document()->id();
+    const bool webpAvailable=supportsWebpExport();
+
+    std::vector<BatchExportItem> artboardItems,layerItems;
+    for(const auto &layer:source.layers){
+        const QString name=layer.properties.value(s("name")).toString();
+        if(isArtboard(layer)){
+            artboardItems.push_back({layer.id(),name,true});
+        }else if(layer.properties.value(s("parentId")).toString().isEmpty()&&layer.properties.value(s("visible")).toBool(true)){
+            layerItems.push_back({layer.id(),name,false});
+        }
+    }
+    if(artboardItems.empty()&&layerItems.empty()){
+        statusBar()->showMessage(QStringLiteral("当前文档没有可批量导出的可见画板或图层。"),8000);
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setObjectName(s("batch-export-dialog"));
+    dialog.setWindowTitle(QStringLiteral("批量导出"));
+    dialog.resize(520,560);
+    auto *root=new QVBoxLayout(&dialog);
+    root->setContentsMargins(14,12,14,12);
+    root->setSpacing(10);
+
+    auto *topRow=new QHBoxLayout;
+    auto *sourceCombo=new QComboBox(&dialog);
+    sourceCombo->setObjectName(s("batch-export-source"));
+    if(!artboardItems.empty())sourceCombo->addItem(QStringLiteral("画板（%1 个）").arg(artboardItems.size()),s("artboards"));
+    if(!layerItems.empty())sourceCombo->addItem(QStringLiteral("顶层图层 / 图层组（%1 个）").arg(layerItems.size()),s("layers"));
+    auto *selectAllBtn=new QPushButton(QStringLiteral("全选"),&dialog);
+    auto *selectNoneBtn=new QPushButton(QStringLiteral("全不选"),&dialog);
+    topRow->addWidget(new QLabel(QStringLiteral("导出对象"),&dialog));
+    topRow->addWidget(sourceCombo,1);
+    topRow->addWidget(selectAllBtn);
+    topRow->addWidget(selectNoneBtn);
+    root->addLayout(topRow);
+
+    auto *itemList=new QListWidget(&dialog);
+    itemList->setObjectName(s("batch-export-items"));
+    itemList->setSelectionMode(QAbstractItemView::NoSelection);
+    itemList->setMinimumHeight(140);
+    root->addWidget(itemList,1);
+
+    auto *form=new QFormLayout;
+    form->setSpacing(8);
+
+    auto *formatCombo=new QComboBox(&dialog);
+    formatCombo->setObjectName(s("batch-export-format"));
+    formatCombo->addItem(s("PNG"),s("png"));
+    formatCombo->addItem(s("JPEG"),s("jpeg"));
+    if(webpAvailable)formatCombo->addItem(s("WebP"),s("webp"));
+    const QString savedFmt=settings_->value(s("batchExport/format"),s("png")).toString();
+    if(const int idx=formatCombo->findData(savedFmt);idx>=0)formatCombo->setCurrentIndex(idx);
+    form->addRow(QStringLiteral("格式"),formatCombo);
+
+    auto *qualRow=new QHBoxLayout;
+    auto *qualSlider=new QSlider(Qt::Horizontal,&dialog);
+    qualSlider->setRange(10,100);
+    qualSlider->setValue(std::clamp(settings_->value(s("batchExport/quality"),92).toInt(),10,100));
+    auto *qualSpin=new QSpinBox(&dialog);
+    qualSpin->setObjectName(s("batch-export-quality"));
+    qualSpin->setRange(10,100);
+    qualSpin->setSuffix(s("%"));
+    qualSpin->setValue(qualSlider->value());
+    auto *webpLossless=new QCheckBox(QStringLiteral("无损 WebP"),&dialog);
+    webpLossless->setObjectName(s("batch-export-webp-lossless"));
+    webpLossless->setChecked(settings_->value(s("batchExport/webpLossless"),false).toBool());
+    qualRow->addWidget(qualSlider,1);
+    qualRow->addWidget(qualSpin);
+    qualRow->addWidget(webpLossless);
+    form->addRow(QStringLiteral("画质"),qualRow);
+
+    auto *trimCheck=new QCheckBox(QStringLiteral("图层切图自动裁去透明空白边距"),&dialog);
+    trimCheck->setObjectName(s("batch-export-trim"));
+    trimCheck->setChecked(settings_->value(s("batchExport/trimTransparent"),true).toBool());
+    form->addRow(QStringLiteral("透明切图"),trimCheck);
+
+    auto *scalesRow=new QHBoxLayout;
+    auto *s05=new QCheckBox(QStringLiteral("0.5×"),&dialog);s05->setObjectName(s("batch-export-scale-05"));
+    auto *s1=new QCheckBox(QStringLiteral("1×"),&dialog);s1->setObjectName(s("batch-export-scale-1"));s1->setChecked(true);
+    auto *s2=new QCheckBox(QStringLiteral("2×"),&dialog);s2->setObjectName(s("batch-export-scale-2"));
+    auto *s3=new QCheckBox(QStringLiteral("3×"),&dialog);s3->setObjectName(s("batch-export-scale-3"));
+    scalesRow->addWidget(s05);scalesRow->addWidget(s1);scalesRow->addWidget(s2);scalesRow->addWidget(s3);scalesRow->addStretch();
+    form->addRow(QStringLiteral("多倍率输出"),scalesRow);
+
+    auto *nameRow=new QHBoxLayout;
+    auto *prefixEdit=new QLineEdit(settings_->value(s("batchExport/prefix")).toString(),&dialog);
+    prefixEdit->setObjectName(s("batch-export-prefix"));
+    prefixEdit->setPlaceholderText(QStringLiteral("前缀（可选）"));
+    auto *suffixEdit=new QLineEdit(settings_->value(s("batchExport/suffix")).toString(),&dialog);
+    suffixEdit->setObjectName(s("batch-export-suffix"));
+    suffixEdit->setPlaceholderText(QStringLiteral("后缀（可选）"));
+    nameRow->addWidget(prefixEdit,1);
+    nameRow->addWidget(suffixEdit,1);
+    form->addRow(QStringLiteral("文件命名"),nameRow);
+
+    auto *dirRow=new QHBoxLayout;
+    auto *dirEdit=new QLineEdit(settings_->value(s("batchExport/outputDir")).toString(),&dialog);
+    dirEdit->setObjectName(s("batch-export-dir"));
+    dirEdit->setPlaceholderText(QStringLiteral("选择导出目标文件夹…"));
+    auto *browseBtn=new QPushButton(QStringLiteral("浏览…"),&dialog);
+    dirRow->addWidget(dirEdit,1);
+    dirRow->addWidget(browseBtn);
+    form->addRow(QStringLiteral("输出目录"),dirRow);
+
+    root->addLayout(form);
+
+    auto *summary=new QLabel(&dialog);
+    summary->setObjectName(s("batch-export-summary"));
+    summary->setWordWrap(true);
+    root->addWidget(summary);
+
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+    auto *okBtn=buttons->button(QDialogButtonBox::Ok);
+    okBtn->setText(QStringLiteral("开始批量导出"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    root->addWidget(buttons);
+
+    auto collectScales=[&]{
+        std::vector<double> sc;
+        if(s05->isChecked())sc.push_back(0.5);
+        if(s1->isChecked())sc.push_back(1.);
+        if(s2->isChecked())sc.push_back(2.);
+        if(s3->isChecked())sc.push_back(3.);
+        return sc;
+    };
+    auto collectItems=[&]{
+        std::vector<BatchExportItem> chosen;
+        const bool boards=sourceCombo->currentData().toString()==s("artboards");
+        for(int i=0;i<itemList->count();++i){
+            auto *it=itemList->item(i);
+            if(it->checkState()==Qt::Checked)chosen.push_back({it->data(Qt::UserRole).toString(),it->text(),boards});
+        }
+        return chosen;
+    };
+    auto updateState=[&]{
+        const QString fmt=formatCombo->currentData().toString();
+        const bool lossy=fmt==s("jpeg")||(fmt==s("webp")&&!webpLossless->isChecked());
+        qualSlider->setEnabled(lossy);qualSpin->setEnabled(lossy);
+        webpLossless->setVisible(fmt==s("webp"));
+        const bool layerMode=sourceCombo->currentData().toString()==s("layers");
+        trimCheck->setEnabled(layerMode);
+        const int itemCount=int(collectItems().size());
+        const int scaleCount=int(collectScales().size());
+        const int totalFiles=itemCount*scaleCount;
+        const bool hasDir=!dirEdit->text().trimmed().isEmpty();
+        summary->setText(totalFiles>0
+            ?QStringLiteral("已选 %1 项 × %2 档倍率 = 共导出 %3 个 %4 文件。").arg(itemCount).arg(scaleCount).arg(totalFiles).arg(fmt.toUpper())
+            :QStringLiteral("请至少勾选 1 个导出项和 1 个倍率。"));
+        okBtn->setEnabled(totalFiles>0&&hasDir);
+    };
+    auto populateItems=[&]{
+        const QSignalBlocker b(itemList);
+        itemList->clear();
+        const bool boards=sourceCombo->currentData().toString()==s("artboards");
+        const auto &list=boards?artboardItems:layerItems;
+        for(const auto &entry:list){
+            auto *it=new QListWidgetItem(entry.name,itemList);
+            it->setData(Qt::UserRole,entry.id);
+            it->setFlags(it->flags()|Qt::ItemIsUserCheckable);
+            it->setCheckState(Qt::Checked);
+        }
+        updateState();
+    };
+
+    QObject::connect(sourceCombo,&QComboBox::currentIndexChanged,&dialog,populateItems);
+    QObject::connect(itemList,&QListWidget::itemChanged,&dialog,[&](QListWidgetItem *){updateState();});
+    QObject::connect(selectAllBtn,&QPushButton::clicked,&dialog,[&]{const QSignalBlocker b(itemList);for(int i=0;i<itemList->count();++i)itemList->item(i)->setCheckState(Qt::Checked);updateState();});
+    QObject::connect(selectNoneBtn,&QPushButton::clicked,&dialog,[&]{const QSignalBlocker b(itemList);for(int i=0;i<itemList->count();++i)itemList->item(i)->setCheckState(Qt::Unchecked);updateState();});
+    QObject::connect(formatCombo,&QComboBox::currentIndexChanged,&dialog,updateState);
+    QObject::connect(qualSlider,&QSlider::valueChanged,qualSpin,&QSpinBox::setValue);
+    QObject::connect(qualSpin,qOverload<int>(&QSpinBox::valueChanged),qualSlider,&QSlider::setValue);
+    QObject::connect(webpLossless,&QCheckBox::toggled,&dialog,updateState);
+    for(auto *cb:{s05,s1,s2,s3})QObject::connect(cb,&QCheckBox::toggled,&dialog,updateState);
+    QObject::connect(dirEdit,&QLineEdit::textChanged,&dialog,updateState);
+    QObject::connect(browseBtn,&QPushButton::clicked,&dialog,[&]{
+        const QString picked=QFileDialog::getExistingDirectory(&dialog,QStringLiteral("选择批量导出目录"),dirEdit->text());
+        if(!picked.isEmpty())dirEdit->setText(picked);
+    });
+
+    populateItems();
+    prepareLegacyDialog(dialog);
+    if(dialog.exec()!=QDialog::Accepted)return;
+
+    BatchExportPlan plan;
+    plan.outputDir=dirEdit->text().trimmed();
+    plan.prefix=prefixEdit->text();
+    plan.suffix=suffixEdit->text();
+    plan.format=formatCombo->currentData().toString();
+    plan.quality=qualSpin->value();
+    plan.webpLossless=webpLossless->isChecked();
+    plan.trimTransparent=trimCheck->isChecked();
+    plan.scales=collectScales();
+    plan.items=collectItems();
+    if(plan.items.empty()||plan.scales.empty()||plan.outputDir.isEmpty())return;
+
+    settings_->setValue(s("batchExport/format"),plan.format);
+    settings_->setValue(s("batchExport/quality"),plan.quality);
+    settings_->setValue(s("batchExport/webpLossless"),plan.webpLossless);
+    settings_->setValue(s("batchExport/trimTransparent"),plan.trimTransparent);
+    settings_->setValue(s("batchExport/prefix"),plan.prefix);
+    settings_->setValue(s("batchExport/suffix"),plan.suffix);
+    settings_->setValue(s("batchExport/outputDir"),plan.outputDir);
+
+    const int totalFiles=int(plan.items.size()*plan.scales.size());
+    auto progressState=std::make_shared<std::atomic_int>(0);
+    auto jobId=std::make_shared<quint64>(0);
+    QPointer<QDialog> progress=new QDialog(this);
+    progress->setObjectName(s("batch-export-progress"));
+    progress->setWindowTitle(QStringLiteral("批量导出进度"));
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setAttribute(Qt::WA_DeleteOnClose);
+    progress->setFixedWidth(360);
+    auto *pLayout=new QVBoxLayout(progress);
+    pLayout->setContentsMargins(16,16,16,16);
+    auto *pLabel=new QLabel(QStringLiteral("正在批量导出（0 / %1）…").arg(totalFiles),progress);
+    auto *pBar=new QProgressBar(progress);
+    pBar->setRange(0,totalFiles);pBar->setValue(0);
+    auto *pButtons=new QDialogButtonBox(QDialogButtonBox::Cancel,progress);
+    pButtons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    pLayout->addWidget(pLabel);pLayout->addWidget(pBar);pLayout->addWidget(pButtons);
+    connect(pButtons,&QDialogButtonBox::rejected,progress,&QDialog::reject);
+    connect(progress,&QDialog::rejected,this,[this,jobId]{if(*jobId)jobs_.cancel(*jobId);});
+    auto *poll=new QTimer(progress);
+    connect(poll,&QTimer::timeout,progress,[pBar,pLabel,progressState,totalFiles]{
+        const int done=progressState->load();
+        pBar->setValue(done);
+        pLabel->setText(QStringLiteral("正在批量导出（%1 / %2）…").arg(done).arg(totalFiles));
+    });
+    poll->start(50);
+    progress->show();
+
+    auto resultPtr=std::make_shared<BatchExportResult>();
+    const qint64 reservation=std::max<qint64>(32LL*1024*1024,renderReservation(source,QSize(512,512)));
+    *jobId=jobs_.submit(owner,QStringLiteral("批量导出"),reservation,[source,plan,progressState,resultPtr](const Scheduler::Cancellation &cancel)->QVariant{
+        *resultPtr=executeBatchExport(source,plan,[progressState](int done,int,const QString &){progressState->store(done);},[cancel]{return cancel->load();});
+        return resultPtr->exportedFiles;
+    },[this,progress,plan,resultPtr](const Scheduler::Result &res){
+        if(progress)progress->accept();
+        if(res.cancelled)statusBar()->showMessage(QStringLiteral("已取消批量导出。"),10000);
+        else if(!res.error.isEmpty())statusBar()->showMessage(QStringLiteral("批量导出失败：")+res.error,15000);
+        else statusBar()->showMessage(QStringLiteral("批量导出完成：共输出 %1 个文件至 %2").arg(resultPtr->exportedFiles).arg(plan.outputDir),15000);
+    });
 }
 }

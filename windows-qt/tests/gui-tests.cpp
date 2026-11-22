@@ -1296,6 +1296,39 @@ private slots:
         QVERIFY(sel.pixelColor(60,30).alpha()>220);
         QCOMPARE(sel.pixelColor(20,30).alpha(),0);
     }
+    void batchExportDialogExportsMultiScaleLayers(){
+        QTemporaryDir profile,outDir;
+        MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({64,64},pool);
+        scene.layers[0].properties[QStringLiteral("name")]=QStringLiteral("Badge");
+        QImage img(64,64,QImage::Format_RGBA8888);img.fill(Qt::transparent);
+        for(int y=16;y<48;++y)for(int x=16;x<48;++x)img.setPixelColor(x,y,QColor(30,190,110,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);
+        auto *act=window.findChild<QAction *>(QStringLiteral("batchExport"));
+        QVERIFY(act);
+        bool ran=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("batch-export-dialog"));
+            QVERIFY(dialog);
+            auto *s2=dialog->findChild<QCheckBox *>(QStringLiteral("batch-export-scale-2"));
+            auto *prefix=dialog->findChild<QLineEdit *>(QStringLiteral("batch-export-prefix"));
+            auto *dirEdit=dialog->findChild<QLineEdit *>(QStringLiteral("batch-export-dir"));
+            QVERIFY(s2&&prefix&&dirEdit);
+            s2->setChecked(true);
+            prefix->setText(QStringLiteral("ui_"));
+            dirEdit->setText(outDir.path());
+            ran=true;
+            dialog->accept();
+        });
+        act->trigger();
+        QVERIFY(ran);
+        const QString f1=outDir.filePath(QStringLiteral("ui_Badge@1x.png"));
+        const QString f2=outDir.filePath(QStringLiteral("ui_Badge@2x.png"));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(f1)&&QFileInfo::exists(f2),10000);
+        QCOMPARE(QImage(f1).size(),QSize(32,32));
+        QCOMPARE(QImage(f2).size(),QSize(64,64));
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

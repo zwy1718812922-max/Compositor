@@ -131,6 +131,7 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     file->addSeparator(); file->addAction(action(s("save"),QStringLiteral("保存"),QKeySequence::Save,[this] { save(); }));
     file->addAction(action(s("saveAs"),QStringLiteral("另存为…"),QKeySequence::SaveAs,[this] { save(true); }));
     file->addAction(action(s("export"),QStringLiteral("导出图片…"),QKeySequence(s("Ctrl+Shift+E")),[this] { exportDialog(); }));
+    file->addAction(action(s("batchExport"),QStringLiteral("批量导出…"),QKeySequence(s("Ctrl+Alt+Shift+S")),[this] { batchExportDialog(); }));
     file->addAction(action(s("exportPsd"),QStringLiteral("导出 PSD…"),{},[this]{exportPsd();}));
     file->addAction(action(s("closeDocument"),QStringLiteral("关闭文档"),QKeySequence::Close,[this] { closeDocument(tabs_->currentIndex()); }));
     auto *edit = menuBar()->addMenu(QStringLiteral("编辑"));

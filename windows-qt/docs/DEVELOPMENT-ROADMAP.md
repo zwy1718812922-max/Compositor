@@ -236,7 +236,7 @@
 - [x] **Step 8.2**：涂抹与局部模糊画笔（Smudge / Local Blur，强度与硬度可调、选区裁剪与单步撤销）
 - [x] **Step 8.3**：Cloud AI 交互深化（一键画笔涂抹重绘区域 + 多参考图融合垫图）
 - [x] **Step 9.1**：「色彩范围」智能选区（Color Range，取样/加减吸管、颜色容差、高光/中间调/阴影与六色相预设、实时黑白蒙版预览与反选）
-- [ ] **Step 9.2**：多画板 / 多图层批量导出（Batch Export，多倍率、前缀后缀、PNG/JPEG/WebP 与透明切图后台队列）
+- [x] **Step 9.2**：多画板 / 多图层批量导出（Batch Export，多倍率、前缀后缀、PNG/JPEG/WebP 与透明切图后台队列）
 - [ ] **Step 9.3**：液化滤镜（Liquify，向前变形/膨胀/褶皱/重建还原交互弹窗与单步撤销）
 - [ ] **Step 9.4**：画笔对称绘制（Symmetry Painting，垂直/水平/双轴/径向对称轴可视化与单步撤销）
 - [ ] **Step 9.5**：成片质感调色补强（渐变映射 Gradient Map / 胶片颗粒 Add Noise / 镜头暗角 Vignette）

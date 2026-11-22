@@ -3,13 +3,17 @@
 #include "image-export.h"
 #include "png-stream.h"
 #include "jpeg-stream.h"
+#include "domain/artboards.h"
 #include "domain/layer-commands.h"
 #include "persistence/project-store.h"
 #include "raster/resample.h"
 #include "render/compositor.h"
 #include <QBuffer>
+#include <QDir>
 #include <QImageWriter>
 #include <QJsonArray>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -191,5 +195,78 @@ qint64 estimateExportBytes(const QImage &previewSample,QSize targetSize,const Im
     // Larger images compress slightly better per pixel than small thumbnails.
     const double scaleFactor=ratio>1.?std::pow(ratio,format==s("png")?0.88:0.92):ratio;
     return std::max<qint64>(256,qRound64(encoded.size()*scaleFactor));
+}
+QString sanitizeExportFileName(QString name){
+    name=name.trimmed();
+    name.replace(QRegularExpression(QStringLiteral("[<>:\"/\\\\|?*\\x00-\\x1f]+")),QStringLiteral("_"));
+    name.replace(QRegularExpression(QStringLiteral("\\s+")),QStringLiteral(" "));
+    while(name.endsWith(QLatin1Char('.'))||name.endsWith(QLatin1Char(' ')))name.chop(1);
+    if(name.isEmpty())name=QStringLiteral("export");
+    return name.left(120);
+}
+BatchExportResult executeBatchExport(const Snapshot &snapshot,const BatchExportPlan &plan,const std::function<void(int,int,const QString &)> &progress,const std::function<bool()> &cancelled){
+    const RenderCancellationScope scope(cancelled);
+    checkRenderCancellation();
+    if(plan.items.empty())throw std::runtime_error("Select at least one artboard or layer to export");
+    if(plan.scales.empty())throw std::runtime_error("Select at least one export scale");
+    if(plan.outputDir.trimmed().isEmpty())throw std::runtime_error("Choose an output directory");
+    const QString fmt=plan.format.toLower();
+    if(fmt!=s("png")&&fmt!=s("jpeg")&&fmt!=s("webp"))throw std::runtime_error("Unsupported batch export format");
+    if(fmt==s("webp")&&!supportsWebpExport())throw std::runtime_error("WebP export plugin is unavailable");
+    QDir dir(plan.outputDir);
+    if(!dir.exists()&&!dir.mkpath(s(".")))throw std::runtime_error("Cannot create output directory");
+    const QString ext=fmt==s("jpeg")?s("jpg"):fmt;
+    const QString safePrefix=plan.prefix.isEmpty()?QString():sanitizeExportFileName(plan.prefix);
+    const QString safeSuffix=plan.suffix.isEmpty()?QString():sanitizeExportFileName(plan.suffix);
+    const int total=int(plan.items.size()*plan.scales.size());
+    int done=0;
+    QSet<QString> usedPaths;
+    BatchExportResult result;
+    const auto formatScaleTag=[&](double scale){
+        if(plan.scales.size()==1&&std::abs(scale-1.)<1e-6)return QString();
+        QString num=QString::number(scale,'f',2);
+        while(num.endsWith(QLatin1Char('0')))num.chop(1);
+        if(num.endsWith(QLatin1Char('.')))num.chop(1);
+        return s("@")+num+s("x");
+    };
+    for(const auto &item:plan.items){
+        checkRenderCancellation();
+        Snapshot itemSnap=item.isArtboard
+            ?artboardProject(snapshot,item.id)
+            :selectedLayersExportSnapshot(snapshot,{item.id},plan.trimTransparent,cancelled);
+        const QString baseName=sanitizeExportFileName(item.name);
+        for(double rawScale:plan.scales){
+            checkRenderCancellation();
+            const double scale=std::clamp(rawScale,0.1,8.);
+            const QSize baseSize=itemSnap.size();
+            const QSize targetSize(std::clamp(qRound(baseSize.width()*scale),1,16384),std::clamp(qRound(baseSize.height()*scale),1,16384));
+            const QString scaleTag=formatScaleTag(scale);
+            QString stem=safePrefix+baseName+safeSuffix+scaleTag;
+            QString fileName=stem+s(".")+ext;
+            QString fullPath=dir.filePath(fileName);
+            int dup=2;
+            while(usedPaths.contains(fullPath.toLower())){
+                fileName=stem+s("-")+QString::number(dup++)+s(".")+ext;
+                fullPath=dir.filePath(fileName);
+            }
+            usedPaths.insert(fullPath.toLower());
+            if(progress)progress(done,total,fileName);
+            ImageExportOptions opts;
+            opts.format=fmt;
+            opts.quality=std::clamp(plan.quality,10,100);
+            opts.webpLossless=plan.webpLossless;
+            opts.targetSize=targetSize;
+            opts.proof=true;
+            QSaveFile file(fullPath);
+            if(!file.open(QIODevice::WriteOnly))throw std::runtime_error("Cannot open batch export file");
+            writeRenderedImage(file,itemSnap,opts,cancelled);
+            if(!file.commit())throw std::runtime_error("Cannot save batch export file");
+            ++done;
+            result.exportedFiles=done;
+            result.writtenPaths.append(fullPath);
+            if(progress)progress(done,total,fileName);
+        }
+    }
+    return result;
 }
 }
