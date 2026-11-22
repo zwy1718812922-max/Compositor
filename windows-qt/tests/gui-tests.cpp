@@ -1329,6 +1329,41 @@ private slots:
         QCOMPARE(QImage(f1).size(),QSize(32,32));
         QCOMPARE(QImage(f2).size(),QSize(64,64));
     }
+    void liquifyDialogWarpsAndSupportsSingleUndo(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({100,100},pool);
+        QImage img(100,100,QImage::Format_RGBA8888);
+        for(int y=0;y<100;++y)for(int x=0;x<100;++x)img.setPixelColor(x,y,x<50?QColor(220,35,35,255):QColor(35,60,220,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        const auto origHash=doc->snapshot().layers[0].pixels.pixelHash();
+        auto *act=window.findChild<QAction *>(QStringLiteral("filterLiquify"));
+        QVERIFY(act);
+        bool dragged=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("liquify-dialog"));
+            QVERIFY(dialog);
+            auto *canvas=dialog->findChild<QWidget *>(QStringLiteral("liquify-canvas"));
+            auto *radius=dialog->findChild<QSpinBox *>(QStringLiteral("liquify-radius"));
+            auto *pressure=dialog->findChild<QSpinBox *>(QStringLiteral("liquify-pressure"));
+            QVERIFY(canvas&&radius&&pressure);
+            radius->setValue(40);pressure->setValue(95);
+            const QPoint c=canvas->rect().center();
+            const QPoint p1(c.x()-40,c.y()),p2(c.x()+70,c.y());
+            QTest::mousePress(canvas,Qt::LeftButton,Qt::NoModifier,p1);
+            QMouseEvent move(QEvent::MouseMove,p2,canvas->mapToGlobal(p2),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(canvas,&move);
+            QTest::mouseRelease(canvas,Qt::LeftButton,Qt::NoModifier,p2);
+            dragged=true;
+            dialog->accept();
+        });
+        act->trigger();
+        QVERIFY(dragged);
+        QTRY_VERIFY_WITH_TIMEOUT(doc->snapshot().layers[0].pixels.pixelHash()!=origHash,5000);
+        QVERIFY(doc->snapshot().layers[0].pixels.pixel(54,50).red()>120);
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

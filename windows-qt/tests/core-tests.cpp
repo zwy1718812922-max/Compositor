@@ -22,6 +22,7 @@
 #include "render/text-layout.h"
 #include "raster/brush-stroke.h"
 #include "raster/tone-brush.h"
+#include "raster/liquify.h"
 #include "raster/pixel-read-scope.h"
 #include "domain/layer-commands.h"
 #include "domain/layer-flatten.h"
@@ -1486,6 +1487,39 @@ Start-Sleep -Seconds 120
             QCOMPARE(wr.exportedFiles,1);
             QCOMPARE(QImage(wr.writtenPaths.front()).size(),QSize(20,20));
         }
+    }
+    void liquifyPushBloatPuckerReconstructAndSelection() {
+        auto pool=std::make_shared<PagePool>();
+        QImage base(80,80,QImage::Format_RGBA8888);
+        for(int y=0;y<80;++y)for(int x=0;x<80;++x)base.setPixelColor(x,y,x<40?QColor(220,30,30,255):QColor(30,60,220,255));
+        const auto src=TiledImage::fromImage(base,pool);
+        // 1. Forward warp (Push) moves red across seam into blue half, respecting selection.
+        LiquifyField field({80,80});
+        field.stroke(LiquifyTool::Push,{32,40},{56,40},28,0.9,0.5);
+        QVERIFY(field.isModified());
+        const Selection sel(20,20,44,40);
+        const auto pushed=field.apply(src,sel,QTransform());
+        QVERIFY(pushed.pixel(44,40).red()>140);
+        QCOMPARE(pushed.pixel(44,70),QColor(30,60,220,255)); // Outside selection untouched
+        // 2. Reconstruct reduces displacement back toward original; Reset restores exact 0 displacement.
+        for(int i=0;i<10;++i)field.stroke(LiquifyTool::Reconstruct,{44,40},{44,40},30,1.,0.5);
+        const auto recon=field.apply(src);
+        QVERIFY(recon.pixel(44,40).blue()>pushed.pixel(44,40).blue());
+        field.reset();
+        QVERIFY(!field.isModified());
+        QCOMPARE(field.apply(src).pixelHash(),src.pixelHash());
+        // 3. Bloat expands a central red disc, Pucker shrinks it.
+        QImage dot(80,80,QImage::Format_RGBA8888);dot.fill(QColor(30,60,220,255));
+        for(int y=32;y<48;++y)for(int x=32;x<48;++x)dot.setPixelColor(x,y,QColor(220,30,30,255));
+        const auto dotSrc=TiledImage::fromImage(dot,pool);
+        LiquifyField bloatField({80,80});
+        for(int i=0;i<6;++i)bloatField.stroke(LiquifyTool::Bloat,{40,40},{40,40},32,0.8,0.5);
+        const auto bloated=bloatField.apply(dotSrc);
+        QVERIFY(bloated.pixel(49,40).red()>120); // Red expanded outward
+        LiquifyField puckerField({80,80});
+        for(int i=0;i<6;++i)puckerField.stroke(LiquifyTool::Pucker,{40,40},{40,40},32,0.8,0.5);
+        const auto puckered=puckerField.apply(dotSrc);
+        QVERIFY(puckered.pixel(33,40).blue()>120); // Blue pulled inward
     }
 };
 QTEST_GUILESS_MAIN(CoreTests)

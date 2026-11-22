@@ -7,6 +7,7 @@
 #include "render/cancellation.h"
 #include "color-picker.h"
 #include "color-range-dialog.h"
+#include "liquify-dialog.h"
 #include "main-window.h"
 #include "cloud-ai-panel.h"
 #include "histogram-panel.h"
@@ -172,6 +173,42 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     auto *view = menuBar()->addMenu(QStringLiteral("视图")); view->addAction(action(s("fit"),QStringLiteral("适合窗口"),QKeySequence(s("Ctrl+0")),[this] { if (canvas()) canvas()->fit(); }));
     auto *filters=menuBar()->addMenu(QStringLiteral("滤镜"));const auto definitions=QJsonDocument::fromJson(CompositorParameterSchema).object();
     filters->addAction(action(s("filterStack"),QStringLiteral("编辑滤镜栈…"),{},[this]{editFilterStack();}));
+    filters->addAction(action(s("filterLiquify"),QStringLiteral("液化…"),QKeySequence(s("Ctrl+Shift+X")),[this]{
+        if(!canvas())return;
+        QPointer<CanvasView> view=canvas();
+        view->finishText(true);view->cancelGesture();
+        if(view->maskTarget)throw std::runtime_error("Choose the pixel layer instead of its mask");
+        const auto doc=view->document();
+        const auto snapshot=doc->snapshot();
+        const auto *layer=snapshot.find(snapshot.activeId());
+        if(!layer||layerLocked(snapshot,*layer)||!layerVisible(snapshot,*layer))throw std::runtime_error("Choose a visible unlocked pixel layer");
+        if(layer->type()!=s("raster")||layer->properties.contains(s("smartObject"))||layer->pixels.isNull())throw std::runtime_error("Rasterize this layer before using Liquify");
+        const QSize fullSize=layer->pixels.size();
+        const int longEdge=std::max(fullSize.width(),fullSize.height());
+        QImage preview=layer->pixels.region(QRect({},fullSize));
+        if(longEdge>640)preview=preview.scaled(std::max(1,qRound(fullSize.width()*640./longEdge)),std::max(1,qRound(fullSize.height()*640./longEdge)),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+        const auto revision=doc->revision();
+        const QString targetId=layer->id();
+        const auto selection=view->selection;
+        const auto transform=layerTransform(layer->properties);
+        const auto chosen=editLiquify(this,preview,fullSize);
+        if(!chosen||!view||canvas()!=view||doc->revision()!=revision||doc->inTransaction())return;
+        const auto sourcePixels=layer->pixels;
+        const auto field=*chosen;
+        const qint64 reservation=std::clamp(qint64(fullSize.width())*fullSize.height()*8,16LL*1024*1024,256LL*1024*1024);
+        auto outPixels=std::make_shared<TiledImage>();
+        jobs_.submit(doc->id(),QStringLiteral("应用液化"),reservation,[sourcePixels,field,selection,transform,outPixels](const Scheduler::Cancellation &cancel)->QVariant{
+            *outPixels=field.apply(sourcePixels,selection,transform,[cancel]{return cancel->load();});
+            return true;
+        },[this,view,doc,revision,targetId,outPixels](const Scheduler::Result &res){
+            if(res.cancelled||!view||closingDocuments_.contains(doc->id()))return;
+            if(!res.error.isEmpty()){statusBar()->showMessage(res.error,15000);return;}
+            if(doc->revision()!=revision||doc->inTransaction()){statusBar()->showMessage(QStringLiteral("液化期间文档已更改，请重试。"),10000);return;}
+            doc->edit(QStringLiteral("液化"),[&](Snapshot &state){if(auto *l=state.find(targetId))l->pixels=*outPixels;});
+            refresh();
+            statusBar()->showMessage(QStringLiteral("已应用液化变形，可单步撤销。"),6000);
+        });
+    }));
     filters->addAction(action(s("removeBackground"),QStringLiteral("AI 移除背景…"),{},[this]{subjectDialog();}));filters->addAction(action(s("selectSubject"),QStringLiteral("AI 选择主体…"),{},[this]{subjectDialog(true);}));
     const auto filterDefinitions=definitions.value(s("filters")).toObject();for(auto it=filterDefinitions.begin();it!=filterDefinitions.end();++it){const auto kind=it.key();filters->addAction(action(s("filter:")+kind,it.value().toObject().value(s("name")).toString()+QStringLiteral("…"),{},[this,kind]{editFilterStack(kind);}));}
     auto *adjustments=menuBar()->addMenu(QStringLiteral("图像调整"));auto *newAdjustments=layerMenu->addMenu(QStringLiteral("新建调整图层"));const auto adjustmentDefinitions=definitions.value(s("adjustments")).toObject();

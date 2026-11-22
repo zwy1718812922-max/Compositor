@@ -18,6 +18,7 @@ add_library(compositor_core
     src/raster/tiled-image.cpp
     src/raster/brush-stroke.cpp
     src/raster/tone-brush.cpp
+    src/raster/liquify.cpp
     src/raster/spot-heal.cpp
     src/raster/artistic-stroke.cpp
     src/raster/brush-profile.cpp
@@ -142,6 +143,7 @@ add_library(compositor_ui STATIC
     src/ui/curve-properties.cpp
     src/ui/color-picker-layout.cpp
     src/ui/color-range-dialog.cpp
+    src/ui/liquify-dialog.cpp
     src/ui/fill-dialog.cpp
     src/ui/geometry-dialog.cpp
     src/ui/workspace-panels.cpp
