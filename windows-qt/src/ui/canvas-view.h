@@ -174,6 +174,13 @@ public:
     QTransform textEditorTransform()const;
     double zoom() const { return zoom_; }
     void setZoom(double scale,QPointF anchor);
+    double viewRotation()const{return viewRotation_;}
+    bool viewFlipped()const{return viewFlipped_;}
+    bool viewTransformed()const{return viewFlipped_||std::abs(viewRotation_)>1e-6;}
+    QTransform viewTransform()const;
+    void setViewRotation(double degrees);
+    void setViewFlipped(bool flipped);
+    void resetViewOrientation();
     QString renderBackend() const;
     bool effectsReady()const;
     bool interacting()const{return document_->inTransaction()||dragging_||panning_||interactionSettleTimer_.isActive()||cameraJob_||cameraTarget_.has_value();}
@@ -277,6 +284,8 @@ private:
     std::shared_ptr<Document> document_;
     double zoom_ = 1;
     QPointF pan_{40,40}, last_, start_;
+    double viewRotation_=0,viewRotateStartAngle_=0,viewRotateStartPointer_=0;
+    bool viewFlipped_=false,rotateKeyHeld_=false,viewRotating_=false;
     bool dragging_ = false, panning_ = false,spacePanning_=false;
     std::optional<QPair<QColor,QColor>> imageToolColors_,committedToolColors_;
     quint64 foregroundRevision_=0,shapeForegroundRevision_=0;

@@ -127,7 +127,9 @@ void MainWindow::alignReferenceLayers(int operation){
 }
 void MainWindow::refreshViewportStatus(){
     auto *view=canvas();if(auto *zoom=findChild<QLineEdit *>(s("workspace-zoom"))){const QSignalBlocker guard(zoom);zoom->setEnabled(view);if(view&&!zoom->hasFocus())zoom->setText(QString::number(view->zoom()*100,'f',2)+s("%"));}
-    if(view){const auto &snapshot=view->document()->snapshot();documentStatus_->setText(QStringLiteral("%1 × %2 像素  ·  %3 ppi  ·  %4").arg(snapshot.size().width()).arg(snapshot.size().height()).arg(snapshot.properties.value(s("resolution")).toDouble(300)).arg(snapshot.properties.value(s("colorMode")).toString(s("RGB"))));}
+    if(auto *flip=findChild<QAction *>(s("flipViewHorizontal"))){const QSignalBlocker guard(flip);flip->setChecked(view&&view->viewFlipped());flip->setEnabled(view!=nullptr);}
+    if(auto *reset=findChild<QAction *>(s("resetViewOrientation")))reset->setEnabled(view&&view->viewTransformed());
+    if(view){const auto &snapshot=view->document()->snapshot();QString suffix;if(view->viewFlipped())suffix+=QStringLiteral("  ·  水平翻转");if(std::abs(view->viewRotation())>1e-4)suffix+=QStringLiteral("  ·  旋转 %1°").arg(QString::number(view->viewRotation(),'f',1));documentStatus_->setText(QStringLiteral("%1 × %2 像素  ·  %3 ppi  ·  %4%5").arg(snapshot.size().width()).arg(snapshot.size().height()).arg(snapshot.properties.value(s("resolution")).toDouble(300)).arg(snapshot.properties.value(s("colorMode")).toString(s("RGB"))).arg(suffix));}
 }
 bool MainWindow::eventFilter(QObject *object,QEvent *event){
     if(event->type()==QEvent::Resize||event->type()==QEvent::Show||event->type()==QEvent::LayoutRequest)if(auto *bar=qobject_cast<QToolBar *>(object);bar&&bar->parentWidget()==this&&bar->objectName()==s("tools"))schedulePaletteSizing(bar);

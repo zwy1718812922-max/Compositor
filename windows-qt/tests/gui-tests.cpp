@@ -1148,6 +1148,68 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(clip->text().contains(QStringLiteral("高光溢出")),10000);
         QVERIFY(panel->property("histogramHighlightClip").toDouble()>45.);
     }
+    void nonDestructiveViewFlipAndRotation(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({160,120},pool);
+        QImage img(160,120,QImage::Format_RGBA8888);img.fill(QColor(30,40,50,255));
+        // Red block on the LEFT side (x=10..50), blue block on the RIGHT side (x=110..150).
+        for(int y=20;y<100;++y){
+            for(int x=10;x<50;++x)img.setPixelColor(x,y,QColor(230,40,40,255));
+            for(int x=110;x<150;++x)img.setPixelColor(x,y,QColor(40,80,230,255));
+        }
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("firstFrameVisual").isValid(),10000);
+        const auto origHash=doc->snapshot().layers[0].pixels.pixelHash();
+        const auto origRev=doc->revision();
+        const QPointF center(view->width()/2.,view->height()/2.);
+        const QPointF docCenterBefore=view->documentPoint(center);
+        // 1. Horizontal flip mirrors display pixels and documentPoint() without modifying the document.
+        auto *flipAct=window.findChild<QAction *>(QStringLiteral("flipViewHorizontal"));
+        auto *cwAct=window.findChild<QAction *>(QStringLiteral("rotateViewCW"));
+        auto *resetAct=window.findChild<QAction *>(QStringLiteral("resetViewOrientation"));
+        QVERIFY(flipAct&&cwAct&&resetAct&&!resetAct->isEnabled());
+        flipAct->trigger();
+        QVERIFY(view->viewFlipped()&&flipAct->isChecked()&&resetAct->isEnabled());
+        QCOMPARE(doc->revision(),origRev);QVERIFY(!doc->dirty());
+        QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
+        // Center stays fixed; symmetric left/right screen points swap document X.
+        const QPointF pLeft=view->documentPoint(center-QPointF(40,0));
+        const QPointF pRight=view->documentPoint(center+QPointF(40,0));
+        QVERIFY(pLeft.x()>docCenterBefore.x()&&pRight.x()<docCenterBefore.x());
+        // Verify rendered display actually shows blue on the left and red on the right!
+        const QImage flippedFrame=view->grab().toImage();
+        const double dpr=view->devicePixelRatioF();
+        const QPoint probeLeft(qRound((center.x()-50*view->zoom())*dpr),qRound(center.y()*dpr));
+        const QPoint probeRight(qRound((center.x()+50*view->zoom())*dpr),qRound(center.y()*dpr));
+        QVERIFY(flippedFrame.pixelColor(probeLeft).blue()>180);
+        QVERIFY(flippedFrame.pixelColor(probeRight).red()>180);
+        // 2. Rotate view +15 deg via action, then interactive R + Shift drag, then Esc reset.
+        cwAct->trigger();
+        QVERIFY(std::abs(view->viewRotation()-15.)<1e-4);
+        QCOMPARE(doc->revision(),origRev);QVERIFY(!doc->dirty());
+        // Zoom stays anchored under pointer even while rotated + flipped.
+        const QPointF anchor(center.x()+35,center.y()-20);
+        const QPointF beforeZoomDoc=view->documentPoint(anchor);
+        view->setZoom(view->zoom()*1.5,anchor);
+        const QPointF afterZoomDoc=view->documentPoint(anchor);
+        QVERIFY(QLineF(beforeZoomDoc,afterZoomDoc).length()<0.01);
+        // Interactive R-key + Shift drag snaps to 15° steps.
+        QTest::keyPress(view,Qt::Key_R);
+        const QPoint dragStart(qRound(center.x()+80),qRound(center.y()));
+        const QPoint dragEnd(qRound(center.x()),qRound(center.y()+80)); // +90 deg clockwise
+        QMouseEvent press(QEvent::MouseButtonPress,dragStart,view->mapToGlobal(dragStart),Qt::LeftButton,Qt::LeftButton,Qt::ShiftModifier);
+        QMouseEvent move(QEvent::MouseMove,dragEnd,view->mapToGlobal(dragEnd),Qt::NoButton,Qt::LeftButton,Qt::ShiftModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease,dragEnd,view->mapToGlobal(dragEnd),Qt::LeftButton,Qt::NoButton,Qt::ShiftModifier);
+        QApplication::sendEvent(view,&press);QApplication::sendEvent(view,&move);QApplication::sendEvent(view,&release);
+        QTest::keyRelease(view,Qt::Key_R);
+        QVERIFY(std::abs(view->viewRotation()-105.)<1e-4);
+        // Esc resets both rotation and flip cleanly without altering document state.
+        QTest::keyClick(view,Qt::Key_Escape);
+        QVERIFY(!view->viewTransformed()&&!flipAct->isChecked()&&!resetAct->isEnabled());
+        QCOMPARE(doc->revision(),origRev);QVERIFY(!doc->dirty());
+        QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"
