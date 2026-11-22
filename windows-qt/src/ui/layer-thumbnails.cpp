@@ -24,8 +24,18 @@ static QString s(const char *v){return QString::fromLatin1(v);}
 class LayerThumbnailDelegate final:public QStyledItemDelegate {
 public:
     std::function<void(QString,bool)> selectTarget;
+    std::function<void(QString,bool,Qt::KeyboardModifiers)> loadSelection;
     std::function<void(QString)> openContents;
     using QStyledItemDelegate::QStyledItemDelegate;
+    bool hitThumbnail(const QTreeWidget *tree,const QModelIndex &index,QPoint pos,bool &mask)const{
+        if(!tree||!index.isValid())return false;
+        QStyleOptionViewItem styled;styled.initFrom(tree);styled.rect=tree->visualRect(index);styled.decorationSize=tree->iconSize();
+        initStyleOption(&styled,index);
+        const auto rectangle=tree->style()->subElementRect(QStyle::SE_ItemViewItemDecoration,&styled,tree);
+        if(!rectangle.contains(pos))return false;
+        mask=pos.x()-rectangle.x()>=38;
+        return !mask||index.data(Qt::UserRole+2).toBool();
+    }
     void paint(QPainter *painter,const QStyleOptionViewItem &option,const QModelIndex &index)const override{
         auto content=option;const bool locked=index.data(Qt::UserRole+5).toBool();
         if(locked){auto background=option;background.text.clear();background.icon={};background.features={};QApplication::style()->drawPrimitive(QStyle::PE_PanelItemViewItem,&background,painter,option.widget);content.rect.adjust(0,0,-22,0);}
@@ -34,8 +44,27 @@ public:
     }
     bool editorEvent(QEvent *event,QAbstractItemModel *model,const QStyleOptionViewItem &option,const QModelIndex &index)override{
         if(event->type()==QEvent::MouseButtonDblClick&&index.data(Qt::UserRole+4).toBool()&&openContents){auto *mouse=static_cast<QMouseEvent *>(event);QStyleOptionViewItem styled(option);initStyleOption(&styled,index);const auto rectangle=styled.widget->style()->subElementRect(QStyle::SE_ItemViewItemDecoration,&styled,styled.widget);if(mouse->button()==Qt::LeftButton&&rectangle.contains(mouse->position().toPoint())&&mouse->position().x()-rectangle.x()<32){openContents(index.data(Qt::UserRole).toString());return true;}}
-        if(event->type()==QEvent::MouseButtonRelease){auto *mouse=static_cast<QMouseEvent *>(event);QStyleOptionViewItem styled(option);initStyleOption(&styled,index);const auto rectangle=styled.widget->style()->subElementRect(QStyle::SE_ItemViewItemDecoration,&styled,styled.widget);if(mouse->button()==Qt::LeftButton&&rectangle.contains(mouse->position().toPoint())&&selectTarget){const bool mask=mouse->position().x()-rectangle.x()>=38;if(!mask||index.data(Qt::UserRole+2).toBool()){selectTarget(index.data(Qt::UserRole).toString(),mask);return true;}}}return QStyledItemDelegate::editorEvent(event,model,option,index);
+        if(event->type()==QEvent::MouseButtonRelease){auto *mouse=static_cast<QMouseEvent *>(event);QStyleOptionViewItem styled(option);initStyleOption(&styled,index);const auto rectangle=styled.widget->style()->subElementRect(QStyle::SE_ItemViewItemDecoration,&styled,styled.widget);if(mouse->button()==Qt::LeftButton&&rectangle.contains(mouse->position().toPoint())){const bool mask=mouse->position().x()-rectangle.x()>=38;if(!mask||index.data(Qt::UserRole+2).toBool()){if(mouse->modifiers().testFlag(Qt::ControlModifier))return true;if(selectTarget){selectTarget(index.data(Qt::UserRole).toString(),mask);return true;}}}}return QStyledItemDelegate::editorEvent(event,model,option,index);
     }
+};
+class LayerThumbnailCtrlFilter final:public QObject {
+public:
+    LayerThumbnailCtrlFilter(QTreeWidget *tree,LayerThumbnailDelegate *delegate,QObject *parent):QObject(parent),tree_(tree),delegate_(delegate){}
+protected:
+    bool eventFilter(QObject *,QEvent *event)override{
+        if(event->type()!=QEvent::MouseButtonPress)return false;
+        auto *mouse=static_cast<QMouseEvent *>(event);
+        if(mouse->button()!=Qt::LeftButton||!mouse->modifiers().testFlag(Qt::ControlModifier)||!delegate_->loadSelection)return false;
+        const auto pos=mouse->position().toPoint();
+        const auto index=tree_->indexAt(pos);
+        bool mask=false;
+        if(!delegate_->hitThumbnail(tree_,index,pos,mask))return false;
+        delegate_->loadSelection(index.data(Qt::UserRole).toString(),mask,mouse->modifiers());
+        return true;
+    }
+private:
+    QTreeWidget *tree_=nullptr;
+    LayerThumbnailDelegate *delegate_=nullptr;
 };
 void MainWindow::setupLayerThumbnails(){
     layers_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -53,12 +82,15 @@ void MainWindow::setupLayerThumbnails(){
         menu.addAction(ownLocked?QStringLiteral("解锁图层"):QStringLiteral("锁定图层"),this,[this,document,ids,ownLocked]{run([&]{document->edit(ownLocked?QStringLiteral("解锁图层"):QStringLiteral("锁定图层"),[&](Snapshot &snapshot){for(const auto &selected:ids)if(auto *layer=snapshot.find(selected))layer->properties[s("locked")]=!ownLocked;});});});
         command(s("group"),QStringLiteral("编组"),!locked);command(s("ungroup"),QStringLiteral("取消编组"),!locked&&ids.size()==1&&active->type()==s("group"));menu.addSeparator();
         menu.addAction(QStringLiteral("图层样式…"),this,[this]{if(auto *entry=findChild<QAction *>(s("layerStyles")))entry->trigger();})->setEnabled(!locked&&ids.size()==1);
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("载入图层选区"),this,[this,id]{run([&]{if(canvas())canvas()->loadLayerSelection(id,false,s("replace"));});})->setObjectName(s("contextLoadLayerSelection"));
+        if(!active->mask.isNull())menu.addAction(QStringLiteral("载入蒙版选区"),this,[this,id]{run([&]{if(canvas())canvas()->loadLayerSelection(id,true,s("replace"));});})->setObjectName(s("contextLoadMaskSelection"));
         menu.exec(layers_->viewport()->mapToGlobal(point));
-    });auto *delegate=new LayerThumbnailDelegate(layers_);layers_->setItemDelegate(delegate);layers_->setIconSize({72,32});auto *refreshTimer=new QTimer(layers_);refreshTimer->setSingleShot(true);connect(refreshTimer,&QTimer::timeout,this,[this]{refreshLayerThumbnails();});const auto schedule=[refreshTimer]{refreshTimer->start();};connect(layers_->verticalScrollBar(),&QScrollBar::valueChanged,this,schedule);connect(layers_->verticalScrollBar(),&QScrollBar::rangeChanged,this,schedule);connect(layers_,&QTreeWidget::itemExpanded,this,schedule);connect(layers_,&QTreeWidget::itemCollapsed,this,schedule);delegate->openContents=[this](const QString &id){run([&]{if(!canvas())return;canvas()->document()->selectLayer(id);editSmartObject();});};delegate->selectTarget=[this](const QString &id,bool mask){if(!canvas())return;auto *view=canvas();view->finishText(true);view->cancelGesture();view->document()->selectLayer(id);view->setMaskTarget(mask);refresh();if(mask){showPanel(s("mask-dock"));}};}
+    });auto *delegate=new LayerThumbnailDelegate(layers_);layers_->setItemDelegate(delegate);layers_->setIconSize({72,32});layers_->viewport()->installEventFilter(new LayerThumbnailCtrlFilter(layers_,delegate,layers_));auto *refreshTimer=new QTimer(layers_);refreshTimer->setSingleShot(true);connect(refreshTimer,&QTimer::timeout,this,[this]{refreshLayerThumbnails();});const auto schedule=[refreshTimer]{refreshTimer->start();};connect(layers_->verticalScrollBar(),&QScrollBar::valueChanged,this,schedule);connect(layers_->verticalScrollBar(),&QScrollBar::rangeChanged,this,schedule);connect(layers_,&QTreeWidget::itemExpanded,this,schedule);connect(layers_,&QTreeWidget::itemCollapsed,this,schedule);delegate->openContents=[this](const QString &id){run([&]{if(!canvas())return;canvas()->document()->selectLayer(id);editSmartObject();});};delegate->loadSelection=[this](const QString &id,bool mask,Qt::KeyboardModifiers modifiers){run([&]{if(!canvas())return;const QString mode=modifiers.testFlag(Qt::ShiftModifier)&&modifiers.testFlag(Qt::AltModifier)?s("intersect"):modifiers.testFlag(Qt::ShiftModifier)?s("add"):modifiers.testFlag(Qt::AltModifier)?s("subtract"):s("replace");canvas()->loadLayerSelection(id,mask,mode);});};delegate->selectTarget=[this](const QString &id,bool mask){if(!canvas())return;auto *view=canvas();view->finishText(true);view->cancelGesture();view->document()->selectLayer(id);view->setMaskTarget(mask);refresh();if(mask){showPanel(s("mask-dock"));}};}
 void MainWindow::refreshLayerThumbnails(){
     if(thumbnailsRefreshing_||!layers_||!tabs_||(canvas()&&canvas()->interacting()))return;
     const QScopedValueRollback<bool> thumbnailGuard(thumbnailsRefreshing_,true),refreshGuard(refreshing_,true);
-    const QSignalBlocker block(layers_);auto *view=canvas();if(!view||!view->property("firstFrameVisual").isValid())return;const auto document=view->document();const auto owner=document->id();if(layerThumbnails_.size()>256)layerThumbnails_.clear();for(QTreeWidgetItemIterator it(layers_);*it;++it){auto *item=*it;const auto *layer=document->snapshot().find(item->data(0,Qt::UserRole).toString());if(!layer)continue;item->setData(0,Qt::UserRole+2,!layer->mask.isNull());item->setData(0,Qt::UserRole+4,layer->properties.contains(s("smartObject")));if(layer->properties.contains(s("smartObject")))item->setToolTip(0,QStringLiteral("智能对象：双击左侧缩略图编辑内容；Ctrl+S 更新父文档。"));if(!layers_->visualItemRect(item).intersects(layers_->viewport()->rect()))continue;auto properties=layer->properties;for(const auto &field:{s("name"),s("x"),s("y"),s("locked"),s("visible"),s("parentId"),s("collapsed")})properties.remove(field);auto bytes=QJsonDocument(properties).toJson(QJsonDocument::Compact)+layer->pixels.contentIdentity()+layer->mask.contentIdentity();const auto key=owner+s("/")+layer->id()+s("/")+QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());item->setData(0,Qt::UserRole+3,key);if(layerThumbnails_.contains(key)){item->setIcon(0,layerThumbnails_.value(key));continue;}if(pendingThumbnails_.contains(key)||pendingThumbnails_.size()>=4)continue;pendingThumbnails_.insert(key);const Layer captured=*layer;auto result=std::make_shared<QImage>();const auto snapshot=document->snapshot();jobs_.submit(owner,QStringLiteral("图层缩略图"),24LL*1024*1024,[captured,snapshot,result](const Scheduler::Cancellation &cancel)->QVariant{
+    const QSignalBlocker block(layers_);auto *view=canvas();if(!view||!view->property("firstFrameVisual").isValid())return;const auto document=view->document();const auto owner=document->id();if(layerThumbnails_.size()>256)layerThumbnails_.clear();for(QTreeWidgetItemIterator it(layers_);*it;++it){auto *item=*it;const auto *layer=document->snapshot().find(item->data(0,Qt::UserRole).toString());if(!layer)continue;item->setData(0,Qt::UserRole+2,!layer->mask.isNull());item->setData(0,Qt::UserRole+4,layer->properties.contains(s("smartObject")));if(layer->properties.contains(s("smartObject")))item->setToolTip(0,QStringLiteral("智能对象：双击左侧缩略图编辑内容；Ctrl+点击缩略图载入选区；Ctrl+S 更新父文档。"));else item->setToolTip(0,QStringLiteral("按住 Ctrl 点击缩略图载入选区（Shift 加选，Alt 减选，Shift+Alt 交叉）。"));if(!layers_->visualItemRect(item).intersects(layers_->viewport()->rect()))continue;auto properties=layer->properties;for(const auto &field:{s("name"),s("x"),s("y"),s("locked"),s("visible"),s("parentId"),s("collapsed")})properties.remove(field);auto bytes=QJsonDocument(properties).toJson(QJsonDocument::Compact)+layer->pixels.contentIdentity()+layer->mask.contentIdentity();const auto key=owner+s("/")+layer->id()+s("/")+QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());item->setData(0,Qt::UserRole+3,key);if(layerThumbnails_.contains(key)){item->setIcon(0,layerThumbnails_.value(key));continue;}if(pendingThumbnails_.contains(key)||pendingThumbnails_.size()>=4)continue;pendingThumbnails_.insert(key);const Layer captured=*layer;auto result=std::make_shared<QImage>();const auto snapshot=document->snapshot();jobs_.submit(owner,QStringLiteral("图层缩略图"),24LL*1024*1024,[captured,snapshot,result](const Scheduler::Cancellation &cancel)->QVariant{
         const PixelReadScope reads(true);
         QImage image(72,32,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);QPainter painter(&image);for(int y=0;y<32;y+=4)for(int x=0;x<32;x+=4)painter.fillRect(x,y,4,4,(x/4+y/4)%2?QColor(130,130,130):QColor(190,190,190));
         const auto sample=[&](const TiledImage &source){

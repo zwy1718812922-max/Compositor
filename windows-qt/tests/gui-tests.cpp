@@ -961,6 +961,59 @@ private slots:
         QVERIFY(inspected);
         QCOMPARE(doc->snapshot().activeId(),filteredId);
     }
+    void ctrlClickLayerThumbnailLoadsSelectionWithoutChangingActiveLayer(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({160,120},pool);
+        QImage imgA(40,40,QImage::Format_RGBA8888);imgA.fill(QColor(220,40,40,255));
+        Layer layerA{baseLayer(QStringLiteral("raster"),QStringLiteral("LayerA")),TiledImage::fromImage(imgA,pool),{}};
+        layerA.properties[QStringLiteral("x")]=10;layerA.properties[QStringLiteral("y")]=10;
+        const auto idA=layerA.id();scene.layers.push_back(std::move(layerA));
+        QImage imgB(30,30,QImage::Format_RGBA8888);imgB.fill(QColor(40,120,220,255));
+        Layer layerB{baseLayer(QStringLiteral("raster"),QStringLiteral("LayerB")),TiledImage::fromImage(imgB,pool),{}};
+        layerB.properties[QStringLiteral("x")]=80;layerB.properties[QStringLiteral("y")]=20;
+        QImage maskB(160,120,QImage::Format_RGBA8888);maskB.fill(Qt::black);
+        for(int y=20;y<50;++y)for(int x=80;x<95;++x)maskB.setPixelColor(x,y,Qt::white);
+        layerB.mask=TiledImage::fromImage(maskB,pool);
+        layerB.properties[QStringLiteral("mask")]=QJsonObject{{QStringLiteral("x"),0},{QStringLiteral("y"),0},{QStringLiteral("scale"),1},{QStringLiteral("scaleY"),1},{QStringLiteral("rotation"),0},{QStringLiteral("skew"),0},{QStringLiteral("flipX"),false},{QStringLiteral("flipY"),false},{QStringLiteral("defaultColor"),0},{QStringLiteral("density"),1},{QStringLiteral("feather"),0},{QStringLiteral("enabled"),true},{QStringLiteral("linked"),true}};
+        const auto idB=layerB.id();scene.layers.push_back(std::move(layerB));
+        scene.properties[QStringLiteral("activeId")]=idA;scene.selectedLayers={idA};
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        auto *tree=window.findChild<QTreeWidget *>(QStringLiteral("layer-tree"));QVERIFY(tree);
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("firstFrameVisual").isValid(),10000);
+        window.refresh();QTest::qWait(80);
+        QTreeWidgetItem *itemA=nullptr,*itemB=nullptr;
+        for(QTreeWidgetItemIterator it(tree);*it;++it){
+            const auto id=(*it)->data(0,Qt::UserRole).toString();
+            if(id==idA)itemA=*it;else if(id==idB)itemB=*it;
+        }
+        QVERIFY(itemA&&itemB);
+        QTRY_VERIFY_WITH_TIMEOUT(!itemA->icon(0).isNull()&&!itemB->icon(0).isNull(),10000);
+        auto clickThumb=[&](QTreeWidgetItem *item,int offsetX,Qt::KeyboardModifiers mods){
+            const auto idx=tree->indexFromItem(item);
+            QStyleOptionViewItem opt;opt.initFrom(tree);opt.rect=tree->visualRect(idx);opt.decorationSize=tree->iconSize();opt.features=QStyleOptionViewItem::HasCheckIndicator|QStyleOptionViewItem::HasDecoration|QStyleOptionViewItem::HasDisplay;opt.checkState=item->checkState(0);opt.icon=item->icon(0);opt.text=item->text(0);
+            const auto deco=tree->style()->subElementRect(QStyle::SE_ItemViewItemDecoration,&opt,tree);
+            QVERIFY(!deco.isEmpty());
+            const QPoint pt(deco.x()+offsetX,deco.center().y());
+            QTest::mouseClick(tree->viewport(),Qt::LeftButton,mods,pt);
+        };
+        // Ctrl+Click LayerB thumbnail -> loads LayerB bounds without changing active layer A.
+        clickThumb(itemB,16,Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(view->selection.bounds(),QRect(80,20,30,30),10000);
+        QCOMPARE(doc->snapshot().activeId(),idA);
+        // Ctrl+Shift+Click LayerA thumbnail -> adds LayerA to selection.
+        clickThumb(itemA,16,Qt::ControlModifier|Qt::ShiftModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(view->selection.bounds(),QRect(10,10,100,40),10000);
+        // Ctrl+Click LayerB mask thumbnail (offsetX=52) -> replaces selection with LayerB's mask.
+        clickThumb(itemB,52,Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(view->selection.bounds(),QRect(80,20,15,30),10000);
+        QCOMPARE(doc->snapshot().activeId(),idA);
+        // Select Invert shortcut action (Ctrl+Shift+I).
+        auto *invertAction=window.findChild<QAction *>(QStringLiteral("selectInvert"));QVERIFY(invertAction);
+        QCOMPARE(invertAction->shortcut(),QKeySequence(QStringLiteral("Ctrl+Shift+I")));
+        invertAction->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(view->selection.bounds(),QRect(0,0,160,120),10000);
+        QCOMPARE(view->selection.region(QRect(85,30,1,1)).pixelColor(0,0).alpha(),0);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

@@ -1,7 +1,9 @@
 #include "selection.h"
+#include "render/canvas-blur.h"
 #include "render/cancellation.h"
 #include <QPainter>
 #include <QCache>
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -64,5 +66,114 @@ QByteArray colorSelection(const QImage &input,const std::vector<QPointF> &seeds,
         if(!contiguous){for(quint32 i=0;i<quint32(count);++i){if((i&4095)==0)check();if(matches(i))mask[i]=char(255);}continue;}
         const quint32 start=quint32(y*w+x);if(mask[start])continue;seen.fill(0);queue.clear();queue.push_back(start);seen[start]=1;for(size_t head=0;head<queue.size();++head){if((head&4095)==0)check();const auto i=queue[head];if(!matches(i))continue;mask[i]=char(255);const int xx=int(i)%w;for(const qint64 next:{xx?qint64(i)-1:-1,xx<w-1?qint64(i)+1:-1,i>=quint32(w)?qint64(i)-w:-1,qint64(i)+w<count?qint64(i)+w:-1})if(next>=0&&!seen[next]){seen[next]=1;queue.push_back(quint32(next));}}}
     return mask;
+}
+Selection modifySelectionMask(const Selection &input,QSize documentSize,const QString &operation,int radius,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
+    const RenderCancellationScope scope(cancelled);
+    checkRenderCancellation();
+    if(!pool)pool=std::make_shared<PagePool>();
+    const QRect document({},documentSize);
+    if(document.isEmpty())return {};
+    if(operation==s("invert"))return Selection(document).combined(input,s("subtract"),documentSize,std::move(pool));
+    if(input.isEmpty())return input;
+    if(operation==s("feather")){
+        radius=std::clamp(radius,1,250);
+        const double sigma=double(radius);
+        const int halo=canvasBlurRadius(sigma);
+        const auto bounds=input.bounds().adjusted(-halo,-halo,halo,halo).intersected(document);
+        if(bounds.isEmpty())return {};
+        TiledImage result(bounds.width(),bounds.height(),std::move(pool));
+        for(int y=0;y<bounds.height();y+=256)for(int x=0;x<bounds.width();x+=256){
+            checkRenderCancellation();
+            const QRect tile=QRect(x,y,256,256).intersected(QRect({},bounds.size()));
+            const QRect world=tile.translated(bounds.topLeft());
+            auto image=canvasBlur(input.region(world.adjusted(-halo,-halo,halo,halo)),sigma).copy(halo,halo,tile.width(),tile.height()).convertToFormat(QImage::Format_RGBA8888);
+            for(int yy=0;yy<image.height();++yy){auto *row=image.scanLine(yy);for(int xx=0;xx<image.width();++xx){const uchar a=row[xx*4+3];row[xx*4]=row[xx*4+1]=row[xx*4+2]=a?255:0;}}
+            result.replaceRegion(tile.topLeft(),image);
+        }
+        return Selection::fromAlpha(std::move(result),bounds.topLeft());
+    }
+    if(operation==s("border")){
+        radius=std::clamp(radius,1,250);
+        const int outerR=(radius+1)/2,innerR=radius/2;
+        const auto bounds=input.bounds().adjusted(-outerR,-outerR,outerR,outerR).intersected(document);
+        if(bounds.isEmpty())return {};
+        TiledImage result(bounds.width(),bounds.height(),std::move(pool));
+        for(int y=0;y<bounds.height();y+=256)for(int x=0;x<bounds.width();x+=256){
+            checkRenderCancellation();
+            const QRect tile=QRect(x,y,256,256).intersected(QRect({},bounds.size()));
+            const QImage src=input.region(tile.translated(bounds.topLeft()).adjusted(-outerR,-outerR,outerR,outerR));
+            QImage output(tile.size(),QImage::Format_RGBA8888);output.fill(Qt::transparent);
+            const int w=src.width(),h=src.height();
+            std::vector<uchar> hMax(size_t(w)*h,0),hMin(size_t(w)*h,255);
+            for(int yy=0;yy<h;++yy){
+                const uchar *row=src.constScanLine(yy);
+                for(int xx=outerR;xx<w-outerR;++xx){
+                    uchar hi=0,lo=255;
+                    for(int dx=-outerR;dx<=outerR;++dx){const uchar a=row[(xx+dx)*4+3];if(a>hi)hi=a;if(std::abs(dx)<=innerR&&a<lo)lo=a;}
+                    hMax[size_t(yy)*w+xx]=hi;
+                    hMin[size_t(yy)*w+xx]=innerR>0?lo:row[xx*4+3];
+                }
+            }
+            for(int yy=0;yy<tile.height();++yy){
+                uchar *dstRow=output.scanLine(yy);
+                for(int xx=0;xx<tile.width();++xx){
+                    uchar hi=0,lo=255;
+                    const int cx=xx+outerR,cy=yy+outerR;
+                    for(int dy=-outerR;dy<=outerR;++dy){
+                        const size_t idx=size_t(cy+dy)*w+cx;
+                        if(hMax[idx]>hi)hi=hMax[idx];
+                        if(std::abs(dy)<=innerR&&hMin[idx]<lo)lo=hMin[idx];
+                    }
+                    const int innerVal=innerR>0?int(lo):int(src.constScanLine(cy)[cx*4+3]);
+                    const int value=std::max(0,int(hi)-innerVal);
+                    uchar *pixel=dstRow+xx*4;pixel[0]=pixel[1]=pixel[2]=value?255:0;pixel[3]=uchar(value);
+                }
+            }
+            result.replaceRegion(tile.topLeft(),output);
+        }
+        return Selection::fromAlpha(std::move(result),bounds.topLeft());
+    }
+    if(!QStringList{s("expand"),s("contract"),s("smooth")}.contains(operation))throw std::runtime_error("Unknown selection operation");
+    radius=std::clamp(radius,1,operation==s("smooth")?64:250);
+    const auto bounds=(operation==s("contract")?input.bounds():input.bounds().adjusted(-radius,-radius,radius,radius)).intersected(document);
+    if(bounds.isEmpty())return {};
+    TiledImage result(bounds.width(),bounds.height(),std::move(pool));
+    for(int y=0;y<bounds.height();y+=256)for(int x=0;x<bounds.width();x+=256){
+        checkRenderCancellation();
+        const QRect tile=QRect(x,y,256,256).intersected(QRect({},bounds.size()));
+        const auto src=input.region(tile.translated(bounds.topLeft()).adjusted(-radius,-radius,radius,radius));
+        QImage output(tile.size(),QImage::Format_RGBA8888);output.fill(Qt::transparent);
+        const int w=src.width(),h=src.height(),n=radius*2+1;std::vector<int> horizontal(size_t(w)*h);
+        for(int yy=0;yy<h;++yy){
+            const uchar *row=src.constScanLine(yy);
+            for(int xx=radius;xx<w-radius;++xx){
+                int value=operation==s("contract")?255:0;
+                for(int dx=-radius;dx<=radius;++dx){
+                    const int a=row[(xx+dx)*4+3];
+                    if(operation==s("expand"))value=std::max(value,a);
+                    else if(operation==s("contract"))value=std::min(value,a);
+                    else value+=a;
+                }
+                horizontal[size_t(yy)*w+xx]=(operation==s("expand")||operation==s("contract"))?value:value/n;
+            }
+        }
+        for(int yy=0;yy<tile.height();++yy){
+            uchar *dstRow=output.scanLine(yy);
+            for(int xx=0;xx<tile.width();++xx){
+                int value=operation==s("contract")?255:0;
+                for(int dy=0;dy<n;++dy){
+                    const int a=horizontal[size_t(yy+dy)*w+xx+radius];
+                    if(operation==s("expand"))value=std::max(value,a);
+                    else if(operation==s("contract"))value=std::min(value,a);
+                    else value+=a;
+                }
+                if(operation!=s("expand")&&operation!=s("contract"))value/=n;
+                if(operation==s("smooth"))value=value>=128?255:0;
+                uchar *pixel=dstRow+xx*4;pixel[0]=pixel[1]=pixel[2]=value?255:0;pixel[3]=uchar(value);
+            }
+        }
+        result.replaceRegion(tile.topLeft(),output);
+    }
+    return Selection::fromAlpha(std::move(result),bounds.topLeft());
 }
 }

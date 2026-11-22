@@ -81,4 +81,109 @@ Snapshot pixelCommand(Snapshot snapshot,const QString &command,const Selection &
     }
     check(cancelled);validateMetadata(ProjectStore::metadata(snapshot));return snapshot;
 }
+Selection selectionFromLayer(const Snapshot &snapshot,const QString &layerId,bool fromMask,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
+    check(cancelled);
+    if(!pool)pool=std::make_shared<PagePool>();
+    const auto *target=snapshot.find(layerId);
+    if(!target)throw std::runtime_error("Selected layer was not found");
+    const QRect canvas({},snapshot.size());
+    if(canvas.isEmpty())return {};
+    auto loadMask=[&](const Layer &source){
+        if(source.mask.isNull())throw std::runtime_error("The selected layer has no mask");
+        Layer copy=source;
+        auto props=copy.properties.value(s("mask")).toObject();
+        props[s("enabled")]=true;
+        copy.properties[s("mask")]=props;
+        TiledImage alpha(canvas.width(),canvas.height(),pool);
+        tiles(canvas.size(),cancelled,[&](QRect part){
+            const auto rendered=renderMask(copy,part,1).convertToFormat(QImage::Format_RGBA8888);
+            QImage tile(part.size(),QImage::Format_RGBA8888);
+            for(int yy=0;yy<part.height();++yy){
+                const uchar *src=rendered.constScanLine(yy);
+                uchar *dst=tile.scanLine(yy);
+                for(int xx=0;xx<part.width();++xx){
+                    const uchar a=src[xx*4+3];
+                    dst[xx*4]=dst[xx*4+1]=dst[xx*4+2]=a?255:0;
+                    dst[xx*4+3]=a;
+                }
+            }
+            alpha.replaceRegion(part.topLeft(),tile);
+        });
+        return Selection::fromAlpha(std::move(alpha),{});
+    };
+    if(fromMask)return loadMask(*target);
+    if(target->type()==s("adjustment"))return target->mask.isNull()?Selection(canvas):loadMask(*target);
+    const auto transform=layerTransform(target->properties);
+    const auto filters=target->properties.value(s("filters")).toArray();
+    const bool hasFilters=std::any_of(filters.begin(),filters.end(),[](const QJsonValue &entry){const auto f=entry.toObject();return f.value(s("enabled")).toBool(true)&&f.value(s("strength")).toDouble(1)>0;});
+    const bool simpleRaster=target->type()==s("raster")&&!target->pixels.isNull()&&!hasFilters&&!target->properties.contains(s("cornerRadii"))&&transform.m11()==1&&transform.m22()==1&&transform.m12()==0&&transform.m21()==0&&transform.dx()==std::floor(transform.dx())&&transform.dy()==std::floor(transform.dy());
+    if(simpleRaster){
+        const QPoint offset(int(transform.dx()),int(transform.dy()));
+        const QRect visible=QRect(offset,target->pixels.size()).intersected(canvas);
+        if(visible.isEmpty())return {};
+        TiledImage alpha(visible.width(),visible.height(),pool);
+        tiles(visible.size(),cancelled,[&](QRect part){
+            auto tile=target->pixels.region(part.translated(visible.topLeft()-offset));
+            for(int yy=0;yy<tile.height();++yy){
+                uchar *row=tile.scanLine(yy);
+                for(int xx=0;xx<tile.width();++xx){const uchar a=row[xx*4+3];row[xx*4]=row[xx*4+1]=row[xx*4+2]=a?255:0;}
+            }
+            alpha.replaceRegion(part.topLeft(),tile);
+        });
+        return Selection::fromAlpha(std::move(alpha),visible.topLeft());
+    }
+    Snapshot scene{snapshot.properties,{},snapshot.colorProfile,{}};
+    scene.properties[s("colorMode")]=s("RGB");
+    QSet<QString> members{layerId};
+    if(target->type()==s("group")){
+        for(const auto &layer:snapshot.layers){
+            const Layer *current=&layer;
+            QSet<QString> seen;
+            while(current&&current->id()!=layerId){
+                if(seen.contains(current->id()))break;
+                seen.insert(current->id());
+                current=snapshot.find(current->properties.value(s("parentId")).toString());
+            }
+            if(current)members.insert(layer.id());
+        }
+    }
+    for(const auto &layer:snapshot.layers){
+        if(!members.contains(layer.id()))continue;
+        Layer copy=layer;
+        if(copy.id()==layerId){
+            copy.properties[s("parentId")]=QJsonValue();
+            copy.properties[s("visible")]=true;
+            copy.properties[s("opacity")]=1;
+            copy.properties[s("blend")]=s("source-over");
+            copy.properties[s("clipping")]=false;
+            copy.properties[s("stylesEnabled")]=false;
+            copy.mask={};
+            copy.properties.remove(s("mask"));
+        }
+        scene.layers.push_back(std::move(copy));
+    }
+    QRect bounds=canvas;
+    if(target->type()!=s("group")&&!hasFilters){
+        const QRect projected=transform.mapRect(QRectF({},layerSize(*target))).toAlignedRect().adjusted(-4,-4,4,4).intersected(canvas);
+        if(projected.isEmpty())return {};
+        bounds=projected;
+    }
+    TiledImage alpha(bounds.width(),bounds.height(),pool);
+    tiles(bounds.size(),cancelled,[&](QRect part){
+        const QRect docPart=part.translated(bounds.topLeft());
+        const auto rendered=render(scene,docPart,1,false,false,false).convertToFormat(QImage::Format_RGBA8888);
+        QImage tile(part.size(),QImage::Format_RGBA8888);
+        for(int yy=0;yy<part.height();++yy){
+            const uchar *src=rendered.constScanLine(yy);
+            uchar *dst=tile.scanLine(yy);
+            for(int xx=0;xx<part.width();++xx){
+                const uchar a=src[xx*4+3];
+                dst[xx*4]=dst[xx*4+1]=dst[xx*4+2]=a?255:0;
+                dst[xx*4+3]=a;
+            }
+        }
+        alpha.replaceRegion(part.topLeft(),tile);
+    });
+    return Selection::fromAlpha(std::move(alpha),bounds.topLeft());
+}
 }

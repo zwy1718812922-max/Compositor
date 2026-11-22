@@ -1141,6 +1141,50 @@ Start-Sleep -Seconds 120
         QVERIFY(warnings.join(QLatin1Char('\n')).contains(QStringLiteral("模糊主图")));
         QVERIFY(warnings.join(QLatin1Char('\n')).contains(QStringLiteral("矢量按钮")));
     }
+    void selectionRefinementAndLoadFromLayer() {
+        auto pool=std::make_shared<PagePool>();
+        const QSize canvas(120,100);
+        const Selection box(QRect(30,20,40,30));
+        // 1. Invert, expand, contract, border, feather, smooth.
+        const auto inv=modifySelectionMask(box,canvas,QStringLiteral("invert"),1,pool);
+        QCOMPARE(inv.region(QRect(0,0,1,1)).pixelColor(0,0).alpha(),255);
+        QCOMPARE(inv.region(QRect(45,35,1,1)).pixelColor(0,0).alpha(),0);
+        const auto expanded=modifySelectionMask(box,canvas,QStringLiteral("expand"),4,pool);
+        QCOMPARE(expanded.bounds(),QRect(26,16,48,38));
+        const auto contracted=modifySelectionMask(box,canvas,QStringLiteral("contract"),3,pool);
+        QCOMPARE(contracted.bounds(),QRect(33,23,34,24));
+        const auto ring=modifySelectionMask(box,canvas,QStringLiteral("border"),4,pool);
+        QCOMPARE(ring.bounds(),QRect(28,18,44,34));
+        QCOMPARE(ring.region(QRect(50,35,1,1)).pixelColor(0,0).alpha(),0); // Hollow interior
+        QCOMPARE(ring.region(QRect(29,35,1,1)).pixelColor(0,0).alpha(),255); // Outer edge
+        QCOMPARE(ring.region(QRect(31,35,1,1)).pixelColor(0,0).alpha(),255); // Inner edge
+        const auto feathered=modifySelectionMask(box,canvas,QStringLiteral("feather"),4,pool);
+        QCOMPARE(feathered.region(QRect(50,35,1,1)).pixelColor(0,0).alpha(),255);
+        const int edgeAlpha=feathered.region(QRect(30,35,1,1)).pixelColor(0,0).alpha();
+        QVERIFY(edgeAlpha>60&&edgeAlpha<210); // Smooth Gaussian transition across boundary
+        QCOMPARE(feathered.region(QRect(5,5,1,1)).pixelColor(0,0).alpha(),0);
+        // 2. Load selection from raster alpha, vector shape, and layer mask (even when disabled).
+        auto doc=blankDocument(canvas,pool);
+        QImage boxImg(30,20,QImage::Format_RGBA8888);boxImg.fill(Qt::transparent);
+        for(int y=5;y<15;++y)for(int x=4;x<24;++x)boxImg.setPixelColor(x,y,QColor(255,40,10,200));
+        Layer raster{baseLayer(QStringLiteral("raster"),QStringLiteral("AlphaLayer")),TiledImage::fromImage(boxImg,pool),{}};
+        raster.properties[QStringLiteral("x")]=10;raster.properties[QStringLiteral("y")]=15;
+        raster.properties[QStringLiteral("visible")]=false; // Hidden layer can still load selection
+        QImage maskImg(120,100,QImage::Format_RGBA8888);maskImg.fill(Qt::black);
+        for(int y=40;y<60;++y)for(int x=50;x<80;++x)maskImg.setPixelColor(x,y,Qt::white);
+        raster.mask=TiledImage::fromImage(maskImg,pool);
+        raster.properties[QStringLiteral("mask")]=QJsonObject{{QStringLiteral("x"),0},{QStringLiteral("y"),0},{QStringLiteral("scale"),1},{QStringLiteral("scaleY"),1},{QStringLiteral("rotation"),0},{QStringLiteral("skew"),0},{QStringLiteral("flipX"),false},{QStringLiteral("flipY"),false},{QStringLiteral("defaultColor"),0},{QStringLiteral("density"),1},{QStringLiteral("feather"),0},{QStringLiteral("enabled"),false},{QStringLiteral("linked"),true}};
+        const auto rasterId=raster.id();doc.layers.push_back(std::move(raster));
+        const auto shapeId=createShape(doc,QStringLiteral("rect"),{70,10},{100,35},QStringLiteral("#22aa44"),1);
+        const auto fromRaster=selectionFromLayer(doc,rasterId,false,pool);
+        QCOMPARE(fromRaster.bounds(),QRect(14,20,20,10));
+        QCOMPARE(fromRaster.region(QRect(20,25,1,1)).pixelColor(0,0).alpha(),200);
+        const auto fromMask=selectionFromLayer(doc,rasterId,true,pool);
+        QCOMPARE(fromMask.bounds(),QRect(50,40,30,20));
+        const auto fromShape=selectionFromLayer(doc,shapeId,false,pool);
+        QCOMPARE(fromShape.bounds(),QRect(70,10,30,25));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,selectionFromLayer(doc,shapeId,true,pool));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

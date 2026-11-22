@@ -205,7 +205,28 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     transformOptions->addAction(QStringLiteral("应用数值"),this,[this,tx,ty,tw,th,ta]{run([&]{if(canvas())canvas()->applyTransformValues(tx->value(),ty->value(),tw->value(),th->value(),ta->value());tx->setValue(0);ty->setValue(0);tw->setValue(100);th->setValue(100);ta->setValue(0);});});
     transformOptions->addAction(QStringLiteral("完成"),this,[this]{if(canvas())canvas()->finishTransformSession();});transformOptions->addAction(QStringLiteral("取消"),this,[this]{if(canvas())canvas()->cancelGesture();});
     auto *selectionMenu=menuBar()->addMenu(QStringLiteral("选择"));
-    for(const auto &[id,label]:std::vector<std::pair<QString,QString>>{{s("invert"),QStringLiteral("反选")},{s("feather"),QStringLiteral("羽化…")},{s("expand"),QStringLiteral("扩展…")},{s("contract"),QStringLiteral("收缩…")},{s("smooth"),QStringLiteral("平滑…")}}){selectionMenu->addAction(label,this,[this,id]{run([&]{if(!canvas())return;int radius=1;if(id!=s("invert")){bool ok=false;radius=QInputDialog::getInt(this,QStringLiteral("调整选区"),QStringLiteral("半径（像素）"),3,1,64,1,&ok);if(!ok)return;}canvas()->modifySelection(id,radius);});});}
+    for(const auto &[id,actionName,label,shortcut,maxRadius]:std::vector<std::tuple<QString,QString,QString,QString,int>>{
+        {s("invert"),s("selectInvert"),QStringLiteral("反选"),s("Ctrl+Shift+I"),1},
+        {s("feather"),s("selectFeather"),QStringLiteral("羽化…"),s("Shift+F6"),250},
+        {s("expand"),s("selectExpand"),QStringLiteral("扩展…"),{},250},
+        {s("contract"),s("selectContract"),QStringLiteral("收缩…"),{},250},
+        {s("smooth"),s("selectSmooth"),QStringLiteral("平滑…"),{},64},
+        {s("border"),s("selectBorder"),QStringLiteral("边界…"),{},250}}){
+        selectionMenu->addAction(action(actionName,label,QKeySequence(shortcut),[this,id,maxRadius]{
+            if(!canvas())return;
+            int radius=1;
+            if(id!=s("invert")){
+                bool ok=false;
+                radius=QInputDialog::getInt(this,QStringLiteral("调整选区"),id==s("border")?QStringLiteral("边界宽度（像素）"):QStringLiteral("半径（像素）"),3,1,maxRadius,1,&ok);
+                if(!ok)return;
+            }
+            canvas()->modifySelection(id,radius);
+        }));
+    }
+    selectionMenu->addSeparator();
+    selectionMenu->addAction(action(s("loadLayerSelection"),QStringLiteral("载入图层选区"),{},[this]{if(!canvas())return;const auto active=canvas()->document()->snapshot().activeId();if(!active.isEmpty())canvas()->loadLayerSelection(active,false,s("replace"));}));
+    selectionMenu->addAction(action(s("loadMaskSelection"),QStringLiteral("载入图层蒙版选区"),{},[this]{if(!canvas())return;const auto active=canvas()->document()->snapshot().activeId();if(!active.isEmpty())canvas()->loadLayerSelection(active,true,s("replace"));}));
+    selectionMenu->addSeparator();
     auto *selectionOptions=addToolBar(QStringLiteral("选区选项"));selectionOptions->setObjectName(s("selection-options"));
     auto *boardOptions=addToolBar(QStringLiteral("画板选项"));boardOptions->setObjectName(s("artboard-options"));auto *boardPreset=new QComboBox(boardOptions);boardPreset->setObjectName(s("artboard-preset"));boardPreset->addItem(QStringLiteral("自定义"),QSize());for(const auto &[size,label]:std::vector<std::pair<QSize,QString>>{{{1920,1080},QStringLiteral("1920 × 1080")},{{1080,1920},QStringLiteral("1080 × 1920")},{{1080,1080},QStringLiteral("1080 × 1080")},{{3508,4961},QStringLiteral("A3 竖版 · 300 ppi")}})boardPreset->addItem(label,size);boardOptions->addWidget(boardPreset);auto *boardWidth=new EditorInteger(boardOptions),*boardHeight=new EditorInteger(boardOptions);boardWidth->setObjectName(s("artboard-width"));boardHeight->setObjectName(s("artboard-height"));for(auto *field:{boardWidth,boardHeight}){field->setRange(1,16384);boardOptions->addWidget(field);}boardWidth->setPrefix(QStringLiteral("宽 "));boardHeight->setPrefix(QStringLiteral("高 "));const auto boardDimensions=[this,boardWidth,boardHeight]{run([&]{if(canvas())canvas()->resizeActiveArtboard({boardWidth->value(),boardHeight->value()});});};connect(boardWidth,&QSpinBox::editingFinished,this,boardDimensions);connect(boardHeight,&QSpinBox::editingFinished,this,boardDimensions);connect(boardPreset,&QComboBox::activated,this,[this,boardPreset](int){const auto size=boardPreset->currentData().toSize();if(size.isValid())run([&]{if(canvas())canvas()->resizeActiveArtboard(size);});});boardOptions->addAction(action(s("artboardSwap"),QStringLiteral("横竖互换"),{},[this,boardWidth,boardHeight]{if(canvas())canvas()->resizeActiveArtboard({boardHeight->value(),boardWidth->value()});}));boardOptions->addAction(action(s("newArtboard"),QStringLiteral("新建画板"),{},[this]{if(canvas())canvas()->newArtboard();}));boardOptions->addAction(action(s("copyArtboard"),QStringLiteral("复制画板及内容"),{},[this]{if(canvas())canvas()->newArtboard(s("right"),true);}));boardOptions->addAction(action(s("deleteArtboard"),QStringLiteral("删除画板及内容"),{},[this]{if(!canvas())return;const auto *active=canvas()->document()->snapshot().find(canvas()->document()->snapshot().activeId());if(!active||!isArtboard(*active))throw std::runtime_error("Select an artboard first");canvas()->cancelGesture();applyLayerCommand(*canvas()->document(),s("deleteLayer"));}));
     auto *ratio=new QComboBox;ratio->setObjectName(s("selection-ratio"));ratio->addItem(QStringLiteral("自由比例"),0.);ratio->addItem(s("1 : 1"),1.);ratio->addItem(s("4 : 3"),4./3);ratio->addItem(s("16 : 9"),16./9);selectionOptions->addWidget(ratio);connect(ratio,&QComboBox::activated,this,[this,ratio]{if(canvas())canvas()->selectionRatio=ratio->currentData().toDouble();});

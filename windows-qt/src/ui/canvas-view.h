@@ -134,6 +134,7 @@ public:
     void updateManualSelection(QPointF point);
     void finishManualSelection();
     void modifySelection(const QString &operation,int radius=1,bool record=true);
+    void loadLayerSelection(const QString &layerId,bool fromMask=false,const QString &mode=QStringLiteral("replace"));
     QPolygonF selectionVertices_;
     QPainterPath selectionPaint_;
     bool polygonSelecting_=false;

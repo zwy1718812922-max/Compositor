@@ -1,4 +1,5 @@
 #include "canvas-view.h"
+#include "domain/pixel-commands.h"
 #include <QPainterPathStroker>
 #include <QPainter>
 #include <QLineF>
@@ -46,16 +47,16 @@ void CanvasView::finishPixelSelection(){if(selectionJob_){selectionCommitPending
 void CanvasView::toggleQuickMask(){if(quickMask){quickMask=false;changeTool(quickMaskTool.isEmpty()?s("select"):quickMaskTool);}else{finishText(true);cancelGesture();quickMaskTool=tool;if(selection.isEmpty())setSelection(Selection(QRect({},document_->snapshot().size())));changeTool(s("selectionBrush"));quickMask=true;}notify();}
 void CanvasView::modifySelection(const QString &operation,int radius,bool record){
     const auto input=selection;cancelGesture();const auto size=document_->snapshot().size();
-    computeSelection([selection=input,size,operation,radius](const std::function<bool()> &cancelled)mutable{const RenderCancellationScope scope(cancelled);
-auto pool=std::make_shared<PagePool>();
-    if(operation==s("invert")){return Selection(QRect({},size)).combined(selection,s("subtract"),size,pool);}
-    if(selection.isEmpty())return selection;radius=std::clamp(radius,1,64);const auto bounds=selection.bounds().adjusted(-radius,-radius,radius,radius).intersected(QRect({},size));TiledImage result(bounds.width(),bounds.height(),pool);
-    for(int y=0;y<bounds.height();y+=256)for(int x=0;x<bounds.width();x+=256){checkRenderCancellation();const QRect tile=QRect(x,y,256,256).intersected(QRect({},bounds.size()));const auto input=selection.region(tile.translated(bounds.topLeft()).adjusted(-radius,-radius,radius,radius));QImage output(tile.size(),QImage::Format_RGBA8888);output.fill(Qt::transparent);
-        // Separable neighborhood operations keep memory bounded to one tile.
-        const int w=input.width(),h=input.height(),n=radius*2+1;std::vector<int> horizontal(w*h);
-        for(int yy=0;yy<h;++yy)for(int xx=radius;xx<w-radius;++xx){int value=operation==s("contract")?255:0;for(int dx=-radius;dx<=radius;++dx){int a=input.constScanLine(yy)[(xx+dx)*4+3];if(operation==s("expand"))value=std::max(value,a);else if(operation==s("contract"))value=std::min(value,a);else value+=a;}horizontal[yy*w+xx]=(operation==s("expand")||operation==s("contract"))?value:value/n;}
-        for(int yy=0;yy<tile.height();++yy)for(int xx=0;xx<tile.width();++xx){int value=operation==s("contract")?255:0;for(int dy=0;dy<n;++dy){int a=horizontal[(yy+dy)*w+xx+radius];if(operation==s("expand"))value=std::max(value,a);else if(operation==s("contract"))value=std::min(value,a);else value+=a;}if(operation!=s("expand")&&operation!=s("contract"))value/=n;if(operation==s("smooth"))value=value>=128?255:0;auto *pixel=output.scanLine(yy)+xx*4;pixel[0]=pixel[1]=pixel[2]=255;pixel[3]=uchar(value);}result.replaceRegion(tile.topLeft(),output);
-    }auto next=Selection::fromAlpha(std::move(result),bounds.topLeft());return next;
+    computeSelection([selection=input,size,operation,radius](const std::function<bool()> &cancelled){
+        return modifySelectionMask(selection,size,operation,radius,std::make_shared<PagePool>(),cancelled);
     },record);
+}
+void CanvasView::loadLayerSelection(const QString &layerId,bool fromMask,const QString &mode){
+    const auto snapshot=document_->snapshot();const auto baseline=selection;cancelGesture();
+    computeSelection([snapshot,baseline,layerId,fromMask,mode](const std::function<bool()> &cancelled){
+        auto pool=std::make_shared<PagePool>();
+        const auto loaded=selectionFromLayer(snapshot,layerId,fromMask,pool,cancelled);
+        return baseline.combined(loaded,mode,snapshot.size(),pool);
+    },true);
 }
 }

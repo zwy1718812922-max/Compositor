@@ -31,5 +31,6 @@ private:
 };
 QByteArray colorSelection(const QImage &source,const std::vector<QPointF> &seeds,int tolerance,bool contiguous,const std::function<bool()> &cancelled={});
 TiledImage scaleSelectionAlpha(const QByteArray &alpha,QSize sourceSize,QSize targetSize,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
+Selection modifySelectionMask(const Selection &input,QSize documentSize,const QString &operation,int radius,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
 }
 Q_DECLARE_METATYPE(compositor::Selection)
