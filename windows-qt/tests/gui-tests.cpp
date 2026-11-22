@@ -1364,6 +1364,30 @@ private slots:
         QVERIFY(doc->undo());
         QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
     }
+    void symmetryBrushDrawsMirroredStrokeWithSingleUndo(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({100,100},pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        view->actualSize();view->changeTool(QStringLiteral("brush"));
+        view->color=QColor(220,40,40);view->diameter=14;view->hardness=1.;view->opacity=1.;
+        window.refresh();
+        const auto origHash=doc->snapshot().layers[0].pixels.pixelHash();
+        auto *symCombo=window.findChild<QComboBox *>(QStringLiteral("brush-symmetry-mode"));
+        QVERIFY(symCombo);
+        symCombo->setCurrentIndex(symCombo->findData(QStringLiteral("dual")));
+        QMetaObject::invokeMethod(symCombo,"activated",Qt::DirectConnection,Q_ARG(int,symCombo->currentIndex()));
+        QCOMPARE(view->symmetryMode,QStringLiteral("dual"));
+        const auto toScreen=[&](QPointF d){return ((d-view->documentPoint({}))*view->zoom()).toPoint();};
+        const QPoint p1=toScreen({20,25}),p2=toScreen({28,25});
+        QTest::mousePress(view,Qt::LeftButton,Qt::NoModifier,p1);
+        QMouseEvent move(QEvent::MouseMove,p2,view->mapToGlobal(p2),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(view,&move);
+        QTest::mouseRelease(view,Qt::LeftButton,Qt::NoModifier,p2);
+        const auto &px=doc->snapshot().layers[0].pixels;
+        QVERIFY(px.pixel(24,25).red()>180&&px.pixel(76,25).red()>180&&px.pixel(24,75).red()>180&&px.pixel(76,75).red()>180);
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

@@ -1521,6 +1521,36 @@ Start-Sleep -Seconds 120
         const auto puckered=puckerField.apply(dotSrc);
         QVERIFY(puckered.pixel(33,40).blue()>120); // Blue pulled inward
     }
+    void brushSymmetryVerticalDualRadialAndArtisticProfile() {
+        auto pool=std::make_shared<PagePool>();
+        QCOMPARE(buildSymmetryTransforms(QStringLiteral("off"),{50,50}).size(),size_t(0));
+        QCOMPARE(buildSymmetryTransforms(QStringLiteral("vertical"),{50,50}).size(),size_t(1));
+        QCOMPARE(buildSymmetryTransforms(QStringLiteral("horizontal"),{50,50}).size(),size_t(1));
+        QCOMPARE(buildSymmetryTransforms(QStringLiteral("dual"),{50,50}).size(),size_t(3));
+        QCOMPARE(buildSymmetryTransforms(QStringLiteral("radial"),{50,50},6).size(),size_t(5));
+        // 1. Simple BrushStroke with dual symmetry paints all 4 quadrants cleanly.
+        TiledImage canvas(100,100,pool);
+        BrushSettings bs;bs.diameter=12;bs.hardness=1.;bs.opacity=1.;bs.color=QColor(220,40,40,255);
+        bs.symmetryTransforms=buildSymmetryTransforms(QStringLiteral("dual"),{50,50});
+        BrushStroke stroke(canvas,bs);
+        stroke.append(canvas,{20,25});stroke.append(canvas,{25,25});
+        QVERIFY(canvas.pixel(22,25).red()>200);
+        QVERIFY(canvas.pixel(78,25).red()>200);
+        QVERIFY(canvas.pixel(22,75).red()>200);
+        QVERIFY(canvas.pixel(78,75).red()>200);
+        QCOMPARE(canvas.pixel(50,50).alpha(),0);
+        // 2. ArtisticStroke (MyPaint profile) with vertical symmetry mirrors cleanly.
+        TiledImage artCanvas(100,100,pool);
+        BrushSettings abs;abs.diameter=14;abs.hardness=1.;abs.opacity=1.;abs.color=QColor(40,80,230,255);
+        abs.profile=BrushProfile{};
+        abs.symmetryTransforms=buildSymmetryTransforms(QStringLiteral("vertical"),{50,50});
+        BrushStroke artStroke(artCanvas,abs);
+        artStroke.append(artCanvas,{20,50},1.,.016,{},false);
+        artStroke.append(artCanvas,{28,50},1.,.016,{},false);
+        artStroke.finish(artCanvas,{28,50},1.,false);
+        QVERIFY(artCanvas.pixel(24,50).blue()>180);
+        QVERIFY(artCanvas.pixel(76,50).blue()>180);
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

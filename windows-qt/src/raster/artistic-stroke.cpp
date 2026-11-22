@@ -37,7 +37,13 @@ struct ArtisticStroke::State {
         if(profile.pressureOpacity)pressureCoverage=TiledImage(image.width(),image.height(),image.pool());
         surface.owner=this;mypaint_surface_init(&surface.api);
         surface.api.draw_dab=[](MyPaintSurface *s,float x,float y,float radius,float r,float g,float b,float alpha,float hardness,float eraser,float aspect,float angle,float lock,float colorize)->int{
-            auto *owner=reinterpret_cast<Surface *>(s)->owner;try{return owner->dab({x,y},radius,QColor::fromRgbF(std::clamp(r,0.f,1.f),std::clamp(g,0.f,1.f),std::clamp(b,0.f,1.f)),alpha,hardness,eraser,aspect,angle,lock,colorize);}catch(...){owner->failure=std::current_exception();return 0;}
+            auto *owner=reinterpret_cast<Surface *>(s)->owner;try{
+                const QColor c=QColor::fromRgbF(std::clamp(r,0.f,1.f),std::clamp(g,0.f,1.f),std::clamp(b,0.f,1.f));
+                int drawn=owner->dab({x,y},radius,c,alpha,hardness,eraser,aspect,angle,lock,colorize,{});
+                for(const auto &symT:owner->settings.symmetryTransforms)
+                    drawn|=owner->dab({x,y},radius,c,alpha,hardness,eraser,aspect,angle,lock,colorize,symT);
+                return drawn;
+            }catch(...){owner->failure=std::current_exception();return 0;}
         };
         surface.api.get_color=[](MyPaintSurface *s,float x,float y,float,float *r,float *g,float *b,float *a){
             auto *owner=reinterpret_cast<Surface *>(s)->owner;try{const auto p=owner->inverse.map(QPointF(x,y)).toPoint();QColor c(Qt::transparent);if(QRect({},owner->working.size()).contains(p)){const int key=(p.y()/512)*owner->columns+p.x()/512;const auto found=owner->tiles.constFind(key);c=found==owner->tiles.cend()?owner->working.pixel(p.x(),p.y()):found->pixelColor(p.x()%512,p.y()%512);}*r=c.redF();*g=c.greenF();*b=c.blueF();*a=c.alphaF();}catch(...){owner->failure=std::current_exception();*r=*g=*b=*a=0;}
@@ -75,14 +81,14 @@ struct ArtisticStroke::State {
     ~State(){if(brush)mypaint_brush_unref(brush);}
     QRect tileRect(int key)const{return QRect((key%columns)*512,(key/columns)*512,512,512).intersected(QRect({},working.size()));}
     QImage &tile(int key){if(!tiles.contains(key))tiles.insert(key,working.region(tileRect(key)).convertToFormat(QImage::Format_ARGB32_Premultiplied));return tiles[key];}
-    int dab(QPointF point,double radius,QColor color,double alpha,double hardness,double eraser,double aspect,double angle,double lock,double){
+    int dab(QPointF point,double radius,QColor color,double alpha,double hardness,double eraser,double aspect,double angle,double lock,double,const QTransform &symTransform={}){
         if(failure||!std::isfinite(radius)||radius<=0||!std::isfinite(point.x())||!std::isfinite(point.y()))return 0;
         // The engine interpolates raw pressure for each dab, including sparse input.
         const double rawPressure=double(mypaint_brush_get_state(brush,MYPAINT_BRUSH_STATE_PRESSURE));if(penInput&&rawPressure<=0)return 0;
         const double dabPressure=profile.mappedPressure(rawPressure);
         alpha=std::clamp(alpha*profile.flow*(profile.pressureFlow?dabPressure:1),0.,1.);if(alpha<=0||settings.opacity<=0)return 0;
         radius=std::clamp(radius,.2,1000.);aspect=std::clamp(aspect,1.,10.);hardness=std::clamp(hardness,0.,1.);
-        QTransform tipToDocument;tipToDocument.translate(point.x(),point.y());tipToDocument.rotate(angle);tipToDocument.scale(radius,radius/aspect);const auto transform=tipToDocument*inverse;
+        QTransform tipToDocument;tipToDocument.translate(point.x(),point.y());tipToDocument.rotate(angle);tipToDocument.scale(radius,radius/aspect);const auto transform=tipToDocument*symTransform*inverse;
         auto affected=transform.mapRect(QRectF(-1,-1,2,2)).toAlignedRect().adjusted(-1,-1,1,1).intersected(QRect({},working.size()));if(!settings.selection.isEmpty())affected=affected.intersected(inverse.mapRect(QRectF(settings.selection.bounds())).toAlignedRect());if(affected.isEmpty())return 0;
         const int tipKey=customTip.isNull()?qRound(hardness*100):-1;auto *mask=customTip.isNull()?tips.object(tipKey):&customTip;if(!mask){auto generated=new QImage(128,128,QImage::Format_ARGB32_Premultiplied);for(int y=0;y<128;++y){auto *line=reinterpret_cast<QRgb *>(generated->scanLine(y));for(int x=0;x<128;++x){const double d=std::hypot((x+ .5-64)/63.,(y+.5-64)/63.);double coverage=d>=1?0:d<=hardness?1:std::pow((1-d)/std::max(.001,1-hardness),2);const quint32 n=(quint32(x)*374761393u+quint32(y)*668265263u)^0x9e3779b9u;const double noise=((n^(n>>13))*1274126177u&65535)/65535.;coverage*=1-profile.grain+profile.grain*std::pow(noise,2);const int a=qRound(coverage*255);line[x]=qRgba(a,a,a,a);}}tips.insert(tipKey,generated);mask=generated;}
         if(settings.mask){const int gray=settings.erase?255:qRound(settings.color.red()*.2126+settings.color.green()*.7152+settings.color.blue()*.0722);color=QColor(gray,gray,gray);}

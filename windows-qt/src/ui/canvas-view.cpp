@@ -643,6 +643,30 @@ void CanvasView::paintOverlays(QPainter &painter){
     painter.restore();
     if(retouchTool()&&retouchSource_){const auto source=pan_+(retouchOffset_&&brushHoverVisible_&&(retouchAligned||dragging_)?documentPoint(brushHover_)+*retouchOffset_:*retouchSource_)*zoom_;painter.save();for(const auto &pen:std::vector<QPen>{QPen(Qt::black,3),QPen(Qt::white,1)}){painter.setPen(pen);painter.drawLine(source-QPointF(7,0),source+QPointF(7,0));painter.drawLine(source-QPointF(0,7),source+QPointF(0,7));}painter.restore();}
     paintDeformation(painter);paintTransform(painter);paintShapeControls(painter);paintCurves(painter);paintGradient(painter);paintArtboards(painter);paintSmartGuides(painter);
+    if((tool==s("brush")||tool==s("eraser"))&&symmetryMode!=s("off")){
+        const auto docSize=document_->snapshot().size();
+        const QPointF cDoc=activeSymmetryCenter();
+        const QPointF cScr=pan_+cDoc*zoom_;
+        const double diag=std::hypot(double(docSize.width()),double(docSize.height()))*zoom_;
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing,true);
+        painter.setPen(QPen(QColor(56,217,245,210),1.5,Qt::DashLine));
+        if(symmetryMode==s("vertical")||symmetryMode==s("dual"))
+            painter.drawLine(QPointF(cScr.x(),canvas.top()),QPointF(cScr.x(),canvas.bottom()));
+        if(symmetryMode==s("horizontal")||symmetryMode==s("dual"))
+            painter.drawLine(QPointF(canvas.left(),cScr.y()),QPointF(canvas.right(),cScr.y()));
+        if(symmetryMode==s("radial")){
+            const int n=std::clamp(symmetrySegments,3,12);
+            for(int k=0;k<n;++k){
+                const double rad=k*2.*3.14159265358979323846/double(n);
+                painter.drawLine(cScr,cScr+QPointF(std::cos(rad)*diag,std::sin(rad)*diag));
+            }
+        }
+        painter.setPen(QPen(QColor(20,24,30,220),2.));
+        painter.setBrush(QColor(56,217,245,230));
+        painter.drawEllipse(cScr,5.,5.);
+        painter.restore();
+    }
     painter.restore();
     if(retouchTool()&&!retouchPreview_.isNull()&&brushHoverVisible_&&!dragging_){painter.save();const double size=diameter*zoom_;const QRectF target(brushHover_-QPointF(size/2,size/2),QSizeF(size,size));QPainterPath clip;clip.addEllipse(target);painter.setClipPath(clip);painter.setOpacity(.45);painter.drawImage(target,retouchPreview_);painter.restore();}
     if(brushHoverVisible_&&(tool==s("brush")||tool==s("eraser")||retouchTool()||toneBrushTool()||smudgeTool()||tool==s("selectionBrush"))&&!panning_&&!spacePanning_&&!viewRotating_&&!colorSampleDragging()){
@@ -724,8 +748,12 @@ void CanvasView::contextMenuEvent(QContextMenuEvent *event){
         event->accept();return;
     }
 if(!rulerSettings(document_->snapshot()).value(s("visible")).toBool()||(event->pos().x()>=24&&event->pos().y()>=24)){QWidget::contextMenuEvent(event);return;}cancelGesture();QMenu menu(this);for(const auto &[unit,label]:std::vector<std::pair<QString,QString>>{{s("px"),QStringLiteral("像素")},{s("in"),QStringLiteral("英寸")},{s("cm"),QStringLiteral("厘米")},{s("mm"),QStringLiteral("毫米")},{s("pt"),QStringLiteral("点")}}){auto *action=menu.addAction(label);action->setData(unit);action->setCheckable(true);action->setChecked(rulerSettings(document_->snapshot()).value(s("unit"))==unit);}if(auto *choice=menu.exec(event->globalPos())){try{document_->edit(QStringLiteral("标尺单位"),[&](Snapshot &state){guideCommand(state,s("rulerUnit"),choice->data().toString());});notify();}catch(const std::exception &e){if(error)error(QString::fromUtf8(e.what()));}}}
+QPointF CanvasView::activeSymmetryCenter()const{
+    const auto sz=document_->snapshot().size();
+    return symmetryCenter.value_or(QPointF(sz.width()/2.,sz.height()/2.));
+}
 void CanvasView::paintTo(QPointF point,quint64 timestamp) {
-    if(!stroke_){const auto &snapshot=document_->snapshot();const auto *layer=snapshot.find(snapshot.activeId());if(!layer||!editable(snapshot,*layer))throw std::runtime_error("Show and unlock the layer and its parent groups before painting");if(!maskTarget&&(layer->type()!=s("raster")||layer->properties.contains(s("smartObject"))))throw std::runtime_error("Rasterize this layer before painting");const auto &target=maskTarget?layer->mask:layer->pixels;if(target.isNull())throw std::runtime_error("Choose a pixel layer or an existing mask");BrushSettings settings;settings.profile=brushInputPen_?brushPenProfile_:brushProfile;settings.diameter=diameter;settings.hardness=hardness;settings.opacity=opacity;settings.color=color;settings.mask=maskTarget;settings.erase=tool==s("eraser");settings.selection=selection;settings.localToDocument=layerTransform(maskTarget?layer->properties.value(s("mask")).toObject():layer->properties);stroke_=std::make_unique<BrushStroke>(target,settings);strokeLayer_=layer->id();strokeMask_=maskTarget;brushLastTimestamp_=0;brushSampleClock_.start();if(brushProfile.spray)brushSprayTimer_.start();}
+    if(!stroke_){const auto &snapshot=document_->snapshot();const auto *layer=snapshot.find(snapshot.activeId());if(!layer||!editable(snapshot,*layer))throw std::runtime_error("Show and unlock the layer and its parent groups before painting");if(!maskTarget&&(layer->type()!=s("raster")||layer->properties.contains(s("smartObject"))))throw std::runtime_error("Rasterize this layer before painting");const auto &target=maskTarget?layer->mask:layer->pixels;if(target.isNull())throw std::runtime_error("Choose a pixel layer or an existing mask");BrushSettings settings;settings.profile=brushInputPen_?brushPenProfile_:brushProfile;settings.diameter=diameter;settings.hardness=hardness;settings.opacity=opacity;settings.color=color;settings.mask=maskTarget;settings.erase=tool==s("eraser");settings.selection=selection;settings.localToDocument=layerTransform(maskTarget?layer->properties.value(s("mask")).toObject():layer->properties);settings.symmetryTransforms=buildSymmetryTransforms(symmetryMode,activeSymmetryCenter(),symmetrySegments);stroke_=std::make_unique<BrushStroke>(target,settings);strokeLayer_=layer->id();strokeMask_=maskTarget;brushLastTimestamp_=0;brushSampleClock_.start();if(brushProfile.spray)brushSprayTimer_.start();}
     document_->preview([&](Snapshot &snapshot){auto *layer=snapshot.find(strokeLayer_);if(!layer||!editable(snapshot,*layer))throw std::runtime_error("Brush layer became unavailable");const double seconds=timestamp&&brushLastTimestamp_&&timestamp>brushLastTimestamp_?(timestamp-brushLastTimestamp_)/1000.:brushSampleClock_.isValid()?brushSampleClock_.nsecsElapsed()/1e9:.016;brushLastTimestamp_=timestamp;brushSampleClock_.restart();stroke_->append(strokeMask_?layer->mask:layer->pixels,point,brushPressure_,seconds,brushTilt_,brushInputPen_);});last_=point;notify();
 }
 void CanvasView::toneBrushTo(QPointF point){
@@ -846,7 +874,10 @@ void CanvasView::mousePressEvent(QMouseEvent *event) {
             const auto *layer = document_->snapshot().find(document_->snapshot().activeId()); if (!layer || !editable(document_->snapshot(),*layer)||isArtboard(*layer)) return;
             for(const auto &item:document_->snapshot().layers)if(isArtboard(item)&&document_->snapshot().selectedLayers.contains(item.id()))return;
             startProperties_ = layer->properties;moveBaseline_=document_->snapshot();moveMaskOnly_=maskTarget&&!layer->mask.isNull()&&!layer->properties.value(s("mask")).toObject().value(s("linked")).toBool()&&!event->modifiers().testFlag(Qt::AltModifier);moveCopy_=event->modifiers().testFlag(Qt::AltModifier);moveCopied_=false;moveChanged_=false;moveSnapPlan_=snappingEnabled?planSnapping(*moveBaseline_,moveMaskOnly_):SnapPlan{};smartSnap_.reset();
-        } else if (tool == s("brush") || tool == s("eraser")) { document_->begin(tool == s("brush") ? QStringLiteral("画笔") : QStringLiteral("橡皮擦")); paintTo(point,event->timestamp()); }
+        } else if (tool == s("brush") || tool == s("eraser")) {
+            if(symmetryMode!=s("off")&&QLineF(viewTransform().map(pan_+activeSymmetryCenter()*zoom_),event->position()).length()<=10.){symmetryDragging_=true;dragging_=true;setCursor(Qt::SizeAllCursor);return;}
+            document_->begin(tool == s("brush") ? QStringLiteral("画笔") : QStringLiteral("橡皮擦")); paintTo(point,event->timestamp());
+        }
         else if (toneBrushTool()) { document_->begin(tool==s("dodge")?QStringLiteral("减淡"):tool==s("burn")?QStringLiteral("加深"):QStringLiteral("海绵")); toneBrushTo(point); }
         else if (smudgeTool()) { document_->begin(smudgeMode==s("blur")?QStringLiteral("局部模糊"):QStringLiteral("涂抹")); smudgeTo(point); }
         else return;
@@ -891,6 +922,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event) {
         else if(retouchTool()){retouchTo(point);}
         else if(manualSelectionTool()){updateManualSelection(point);}
         else if(tool==s("quickSelect")){if(selectionSeeds_.empty()||QLineF(selectionSeeds_.back(),point).length()>=std::max(2.,selectionDiameter/3.))selectionSeeds_.push_back(point);}
+        else if(symmetryDragging_){symmetryCenter=point;update();}
         else if (tool == s("brush") || tool == s("eraser")) paintTo(point,event->timestamp());
         else if (toneBrushTool()) toneBrushTo(point);
         else if (smudgeTool()) smudgeTo(point);
@@ -916,6 +948,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event) {
     const auto finishPoint=brushTabletDispatch_&&!brushReleaseSample_?last_:documentPoint(event->position());
     if(stroke_)try{document_->preview([&](Snapshot &snapshot){if(auto *layer=snapshot.find(strokeLayer_))stroke_->finish(strokeMask_?layer->mask:layer->pixels,finishPoint,brushPressure_,brushInputPen_);});}catch(const std::exception &e){cancelGesture();if(error)error(QString::fromUtf8(e.what()));return;}
     dragging_ = false;brushSprayTimer_.stop();
+    if(symmetryDragging_){symmetryDragging_=false;dragging_=false;unsetCursor();notify();return;}
     if(deformationDragging_||pivotDragging_){deformationDragging_=pivotDragging_=false;notify();return;}
     if(retouchTool()){finishRetouch();notify();return;}
     if(manualSelectionTool()){if(!polygonSelecting_)finishManualSelection();return;}
@@ -966,7 +999,7 @@ void CanvasView::setZoom(double scale,QPointF anchor){
     cancelSharpCamera();zoom_=scale;pan_=pan;syncTextEditor();refreshPreview();if(viewportChanged)viewportChanged();
 }
 
-void CanvasView::cancelGesture() { transformSession_=false;transformSelectionOnly_=false;deformationDragging_=pivotDragging_=false;deformationControls_.clear();deformationSource_.reset();deformationFrame_.reset();transformPivot_.reset();transformMode=s("free"); cancelRetouch(); if(selectionCommitPending_||(dragging_&&manualSelectionTool())||polygonSelecting_)selection=selectionBaseline_;polygonSelecting_=false;selectionVertices_.clear();selectionPaint_=QPainterPath(); brushSprayTimer_.stop();brushPenDown_=false; propertyInteraction_=false;cancelMoveScene();cancelSharpCamera();cancelColorSample(); gradientDragging_=false;gradientBaseline_.reset(); curveBoxSelecting_=false;curveNodeHover_=-1;curveInsert=false;curveHover_.reset();curveHoverClosing_=false;curveDraft_.reset();curveExisting_.clear();curveNodeDragging_=false;curveBaseline_.reset();shapeCreating_=false;radiusCorner_=-1;radiusBaseline_.reset();transformGesture_.reset();transformBaseline_.reset();transformKey_.clear();boardCreating_=false;boardDragId_.clear();boardDragKey_.clear();guideDragId_.clear();guideDragAxis_.clear();originDragging_=false;cancelSelection();if(dragging_&&(tool==s("select")||tool==s("objectSelect")))selection=selectionBaseline_;if(dragging_&&tool==s("crop"))cropRectangle=cropBaseline_;dragging_ = panning_ = textCreating_ = false;stroke_.reset();toneStroke_.reset();smudgeStroke_.reset();strokeLayer_.clear();moveBaseline_.reset();moveTranslation_.reset();smartSnap_.reset(); document_->cancel(); finishText(false); completeToolShortcut();notify(); }
+void CanvasView::cancelGesture() { transformSession_=false;transformSelectionOnly_=false;deformationDragging_=pivotDragging_=false;deformationControls_.clear();deformationSource_.reset();deformationFrame_.reset();transformPivot_.reset();transformMode=s("free"); cancelRetouch(); if(selectionCommitPending_||(dragging_&&manualSelectionTool())||polygonSelecting_)selection=selectionBaseline_;polygonSelecting_=false;selectionVertices_.clear();selectionPaint_=QPainterPath(); brushSprayTimer_.stop();brushPenDown_=false; propertyInteraction_=false;cancelMoveScene();cancelSharpCamera();cancelColorSample(); gradientDragging_=false;gradientBaseline_.reset(); curveBoxSelecting_=false;curveNodeHover_=-1;curveInsert=false;curveHover_.reset();curveHoverClosing_=false;curveDraft_.reset();curveExisting_.clear();curveNodeDragging_=false;curveBaseline_.reset();shapeCreating_=false;radiusCorner_=-1;radiusBaseline_.reset();transformGesture_.reset();transformBaseline_.reset();transformKey_.clear();boardCreating_=false;boardDragId_.clear();boardDragKey_.clear();guideDragId_.clear();guideDragAxis_.clear();originDragging_=false;cancelSelection();if(dragging_&&(tool==s("select")||tool==s("objectSelect")))selection=selectionBaseline_;if(dragging_&&tool==s("crop"))cropRectangle=cropBaseline_;dragging_ = panning_ = textCreating_ = symmetryDragging_ = false;stroke_.reset();toneStroke_.reset();smudgeStroke_.reset();strokeLayer_.clear();moveBaseline_.reset();moveTranslation_.reset();smartSnap_.reset(); document_->cancel(); finishText(false); completeToolShortcut();notify(); }
 static QString shortcutTool(const QKeyEvent *event){
     if(event->modifiers()==Qt::ShiftModifier){if(event->key()==Qt::Key_P)return s("penInterpolate");if(event->key()==Qt::Key_V)return s("move");if(event->key()==Qt::Key_U)return s("rect");if(event->key()==Qt::Key_M)return s("select");if(event->key()==Qt::Key_L)return s("lasso");if(event->key()==Qt::Key_W)return s("objectSelect");if(event->key()==Qt::Key_J)return s("spotHeal");if(event->key()==Qt::Key_K)return s("dodge");return {};}
     if(event->modifiers()!=Qt::NoModifier)return {};

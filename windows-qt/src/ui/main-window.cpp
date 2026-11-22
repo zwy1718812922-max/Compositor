@@ -253,6 +253,19 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     auto *smudgeOptions=addToolBar(QStringLiteral("涂抹画笔选项"));smudgeOptions->setObjectName(s("smudge-options"));
     auto *smudgeMode=new QComboBox;smudgeMode->setObjectName(s("smudge-mode"));smudgeMode->addItem(QStringLiteral("涂抹"),s("smudge"));smudgeMode->addItem(QStringLiteral("局部模糊"),s("blur"));smudgeOptions->addWidget(smudgeMode);connect(smudgeMode,&QComboBox::activated,this,[this,smudgeMode]{if(canvas())canvas()->smudgeMode=smudgeMode->currentData().toString();});
     auto *smudgeStrength=new EditorNumber;smudgeStrength->setObjectName(s("smudge-strength"));smudgeStrength->setRange(1,100);smudgeStrength->setDecimals(0);smudgeStrength->setValue(50);smudgeStrength->setPrefix(QStringLiteral("强度 "));smudgeStrength->setSuffix(s("%"));smudgeOptions->addWidget(smudgeStrength);connect(smudgeStrength,&QDoubleSpinBox::valueChanged,this,[this](double value){if(canvas())canvas()->smudgeStrength=value/100.;});
+    auto *symmetryOptions=addToolBar(QStringLiteral("对称绘制选项"));symmetryOptions->setObjectName(s("symmetry-options"));
+    auto *symMode=new QComboBox;symMode->setObjectName(s("brush-symmetry-mode"));
+    symMode->addItem(QStringLiteral("对称: 关"),s("off"));
+    symMode->addItem(QStringLiteral("垂直对称"),s("vertical"));
+    symMode->addItem(QStringLiteral("水平对称"),s("horizontal"));
+    symMode->addItem(QStringLiteral("双轴对称"),s("dual"));
+    symMode->addItem(QStringLiteral("径向对称"),s("radial"));
+    symmetryOptions->addWidget(symMode);
+    connect(symMode,&QComboBox::activated,this,[this,symMode]{if(canvas()){canvas()->symmetryMode=symMode->currentData().toString();canvas()->update();refresh();}});
+    auto *symSeg=new EditorInteger;symSeg->setObjectName(s("brush-symmetry-segments"));symSeg->setRange(3,12);symSeg->setValue(6);symSeg->setPrefix(QStringLiteral("瓣数 "));symmetryOptions->addWidget(symSeg);
+    connect(symSeg,&QSpinBox::valueChanged,this,[this](int value){if(canvas()){canvas()->symmetrySegments=value;canvas()->update();}});
+    auto *symReset=new QPushButton(QStringLiteral("居中对称轴"));symReset->setObjectName(s("brush-symmetry-reset"));symmetryOptions->addWidget(symReset);
+    connect(symReset,&QPushButton::clicked,this,[this]{if(canvas()){canvas()->symmetryCenter.reset();canvas()->update();}});
     auto *transformOptions=addToolBar(QStringLiteral("变换选项"));transformOptions->setObjectName(s("transform-options"));
     auto makeTransformField=[&](const char *id,const QString &prefix,double initial,double minimum,double maximum){auto *field=new QDoubleSpinBox;field->setObjectName(s(id));field->setRange(minimum,maximum);field->setDecimals(2);field->setValue(initial);field->setPrefix(prefix);field->setMaximumWidth(110);transformOptions->addWidget(field);return field;};
     auto *tx=makeTransformField("transform-x",QStringLiteral("X "),0,-100000,100000),*ty=makeTransformField("transform-y",QStringLiteral("Y "),0,-100000,100000),*tw=makeTransformField("transform-width",QStringLiteral("宽% "),100,1,10000),*th=makeTransformField("transform-height",QStringLiteral("高% "),100,1,10000),*ta=makeTransformField("transform-angle",QStringLiteral("角度 "),0,-360,360);
@@ -380,6 +393,10 @@ void MainWindow::refresh() {
         if(auto *bar=findChild<QToolBar *>(s("smudge-options")))bar->setVisible(view&&view->smudgeTool());
         if(auto *box=findChild<QComboBox *>(s("smudge-mode"))){QSignalBlocker block(box);box->setCurrentIndex(std::max(0,box->findData(view->smudgeMode)));}
         if(auto *spin=findChild<QDoubleSpinBox *>(s("smudge-strength"));spin&&!spin->hasFocus()){QSignalBlocker block(spin);spin->setValue(view->smudgeStrength*100.);}
+        if(auto *bar=findChild<QToolBar *>(s("symmetry-options")))bar->setVisible(view&&(view->tool==s("brush")||view->tool==s("eraser")));
+        if(auto *box=findChild<QComboBox *>(s("brush-symmetry-mode"))){QSignalBlocker block(box);box->setCurrentIndex(std::max(0,box->findData(view->symmetryMode)));}
+        if(auto *spin=findChild<QSpinBox *>(s("brush-symmetry-segments"))){QSignalBlocker block(spin);spin->setValue(view->symmetrySegments);spin->setVisible(view->symmetryMode==s("radial"));}
+        if(auto *btn=findChild<QPushButton *>(s("brush-symmetry-reset")))btn->setVisible(view->symmetryMode!=s("off"));
         if(auto *bar=findChild<QToolBar *>(s("selection-options")))bar->setVisible(QStringList{s("select"),s("ellipseSelect"),s("lasso"),s("polygonLasso"),s("selectionBrush"),s("objectSelect"),s("wand"),s("quickSelect")}.contains(view->tool));
         if(auto *mode=findChild<QComboBox *>(s("selection-mode"))){QSignalBlocker block(mode);mode->setCurrentIndex(mode->findData(view->selectionMode));}
         for(const auto &[name,value]:std::vector<std::pair<QString,int>>{{s("selection-hardness"),qRound(view->selectionHardness*100)},{s("selection-opacity"),qRound(view->selectionOpacity*100)}})if(auto *box=findChild<QSpinBox *>(name)){QSignalBlocker block(box);box->setValue(value);box->setVisible(view->tool==s("selectionBrush"));}
@@ -402,7 +419,7 @@ void MainWindow::refresh() {
         const auto ruler=rulerSettings(snapshot);for(const auto &[command,key]:std::vector<std::pair<QString,QString>>{{s("toggleRulers"),s("visible")},{s("toggleGuides"),s("guidesVisible")},{s("lockGuides"),s("locked")}})findChild<QAction *>(command)->setChecked(ruler.value(key).toBool());
         documentStatus_->setText(QStringLiteral("%1 × %2 px   %3%   %4 dpi   %5   %6").arg(snapshot.size().width()).arg(snapshot.size().height()).arg(qRound(view->zoom()*100)).arg(snapshot.properties.value(s("resolution")).toDouble(300)).arg(snapshot.properties.value(s("colorMode")).toString(s("RGB"))).arg(view->maskTarget?QStringLiteral("绘制蒙版"):QStringLiteral("绘制图层")));view->refreshPreview();
     }
-    if(!canvas()){layers_->clear();layers_->setProperty("documentOwner",QVariant());inspector_->setDocument({});documentStatus_->clear();for(const auto &name:{s("artboard-options"),s("gradient-options"),s("curve-options"),s("selection-options"),s("retouch-options"),s("tone-options"),s("smudge-options"),s("transform-options")})if(auto *bar=findChild<QToolBar *>(name))bar->hide();}
+    if(!canvas()){layers_->clear();layers_->setProperty("documentOwner",QVariant());inspector_->setDocument({});documentStatus_->clear();for(const auto &name:{s("artboard-options"),s("gradient-options"),s("curve-options"),s("selection-options"),s("retouch-options"),s("tone-options"),s("smudge-options"),s("symmetry-options"),s("transform-options")})if(auto *bar=findChild<QToolBar *>(name))bar->hide();}
     refreshFamiliarWorkspace();refreshToolProperties();
     if(homeVisible_){for(auto *bar:findChildren<QToolBar *>())bar->hide();menuBar()->hide();statusBar()->hide();}
     refreshing_ = false;

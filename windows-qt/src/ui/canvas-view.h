@@ -52,6 +52,10 @@ public:
     QString smudgeMode=QStringLiteral("smudge");
     double smudgeStrength=0.5;
     bool smudgeTool()const{return tool==QStringLiteral("smudge");}
+    QString symmetryMode=QStringLiteral("off"); // off, vertical, horizontal, dual, radial
+    int symmetrySegments=6;
+    std::optional<QPointF> symmetryCenter;
+    QPointF activeSymmetryCenter()const;
     BrushProfile brushProfile;
     std::function<BrushProfile(const BrushProfile &,const QPointingDevice *)> calibratedBrush;
     bool maskTarget = false;
@@ -383,6 +387,7 @@ private:
     QElapsedTimer brushSampleClock_;
     quint64 brushLastTimestamp_=0;
     bool brushTabletDispatch_=false,brushPenDown_=false,brushInputPen_=false;
+    bool symmetryDragging_=false;
     double brushPressure_=1;
     BrushProfile brushPenProfile_;
     bool brushReleaseSample_=false;

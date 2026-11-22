@@ -4,6 +4,7 @@
 #include "brush-profile.h"
 #include <QTransform>
 #include <optional>
+#include <vector>
 
 namespace compositor {
 struct BrushSettings {
@@ -13,7 +14,9 @@ struct BrushSettings {
     QTransform localToDocument;
     Selection selection;
     std::optional<BrushProfile> profile;
+    std::vector<QTransform> symmetryTransforms;
 };
+std::vector<QTransform> buildSymmetryTransforms(const QString &mode,QPointF center,int segments=6);
 class BrushStroke {
 public:
     BrushStroke(const TiledImage &baseline,BrushSettings settings);
