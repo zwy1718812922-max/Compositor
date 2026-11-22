@@ -18,6 +18,7 @@
 #include "ui/ai-setup-dialog.h"
 #include "ui/beauty-dialog.h"
 #include "ui/layer-inspector.h"
+#include "ui/histogram-panel.h"
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -1105,6 +1106,47 @@ private slots:
         QCOMPARE(visibleIds(),QSet<QString>{styledId});
         styledFilter->click();
         QCOMPARE(visibleIds().size(),3);
+    }
+    void histogramPanelComputesStatsAndClipWarnings(){
+        // 1. Pure computeHistogram exact math (ignoring transparent pixels).
+        QImage testImg(10,10,QImage::Format_RGBA8888);testImg.fill(Qt::transparent);
+        for(int y=0;y<5;++y)for(int x=0;x<10;++x)testImg.setPixelColor(x,y,QColor(0,0,0,255)); // 50 black
+        for(int y=5;y<8;++y)for(int x=0;x<10;++x)testImg.setPixelColor(x,y,QColor(255,255,255,255)); // 30 white
+        for(int y=8;y<10;++y)for(int x=0;x<10;++x)testImg.setPixelColor(x,y,QColor(128,128,128,0)); // 20 transparent (ignored)
+        const auto hist=computeHistogram(testImg);
+        QCOMPARE(hist.sampledPixels,quint64(80));
+        QCOMPARE(hist.lum[0],quint32(50));QCOMPARE(hist.lum[255],quint32(30));
+        QVERIFY(std::abs(hist.shadowClipPercent(QStringLiteral("lum"))-62.5)<0.01);
+        QVERIFY(std::abs(hist.highlightClipPercent(QStringLiteral("lum"))-37.5)<0.01);
+        QCOMPARE(hist.median(QStringLiteral("lum")),0);
+        // 2. Live panel updates asynchronously in PanelWorkspace and flags clipping.
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1280,820);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({80,60},pool);
+        QImage mid(80,60,QImage::Format_RGBA8888);mid.fill(QColor(120,130,140,255));
+        scene.layers[0].pixels=TiledImage::fromImage(mid,pool);
+        window.addDocument(scene,false);auto doc=window.canvas()->document();
+        auto *workspace=window.findChild<PanelWorkspace *>();QVERIFY(workspace);
+        workspace->showPanel(QStringLiteral("histogram-dock"));
+        auto *panel=window.findChild<HistogramPanel *>(QStringLiteral("histogram-panel"));
+        auto *clip=window.findChild<QLabel *>(QStringLiteral("histogram-clip-warning"));
+        auto *stats=window.findChild<QLabel *>(QStringLiteral("histogram-stats"));
+        auto *channel=window.findChild<QComboBox *>(QStringLiteral("histogram-channel"));
+        QVERIFY(panel&&clip&&stats&&channel);
+        QTRY_VERIFY_WITH_TIMEOUT(panel->data().sampledPixels>0,10000);
+        QVERIFY(clip->text().contains(QStringLiteral("曝光正常")));
+        QVERIFY(stats->text().contains(QStringLiteral("均值")));
+        // Switch to red channel and verify stats reflect red (120).
+        channel->setCurrentIndex(channel->findData(QStringLiteral("red")));
+        QVERIFY(stats->text().contains(QStringLiteral("120.0")));
+        // Paint pure white over half the canvas -> triggers highlight clip warning.
+        doc->edit(QStringLiteral("Blowout"),[&](Snapshot &st){
+            QImage blown(80,60,QImage::Format_RGBA8888);blown.fill(QColor(120,130,140,255));
+            for(int y=0;y<30;++y)for(int x=0;x<80;++x)blown.setPixelColor(x,y,QColor(255,255,255,255));
+            st.layers[0].pixels=TiledImage::fromImage(blown,pool);
+        });
+        window.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(clip->text().contains(QStringLiteral("高光溢出")),10000);
+        QVERIFY(panel->property("histogramHighlightClip").toDouble()>45.);
     }
 };
 QTEST_MAIN(GuiTests)

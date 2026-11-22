@@ -1,5 +1,6 @@
 #include "adjustment-panel.h"
 #include "cloud-ai-panel.h"
+#include "histogram-panel.h"
 #include <QMessageBox>
 #include <QFileDialog>
 #include <QSaveFile>
@@ -121,7 +122,7 @@ void PanelWorkspace::resetLayout(){
     for(const auto &name:{s("properties-dock"),s("mask-dock")})addDockWidgetTabToArea(map.value(name),top);
     auto *brush=addDockWidget(ads::BottomDockWidgetArea,map.value(s("brush-dock")),top);
     auto *layers=addDockWidget(ads::BottomDockWidgetArea,map.value(s("layers-dock")),brush);
-    for(const auto &name:{s("history-dock"),s("information-dock"),s("character-dock"),s("paragraph-dock"),s("adjustments-dock"),s("cloud-ai-dock")}){
+    for(const auto &name:{s("history-dock"),s("information-dock"),s("histogram-dock"),s("character-dock"),s("paragraph-dock"),s("adjustments-dock"),s("cloud-ai-dock")}){
         if(auto *dock=map.value(name)){addAutoHideDockWidget(ads::SideBarRight,dock);dock->toggleView(true);if(auto *automatic=dock->autoHideDockContainer()){automatic->setSize(320);automatic->collapseView(true);}}
     }
     for(const auto &name:{s("canvas-dock"),s("swatches-dock"),s("properties-dock"),s("mask-dock"),s("brush-dock"),s("layers-dock")})map.value(name)->toggleView(true);
@@ -163,9 +164,9 @@ bool PanelWorkspace::restoreLayout(const QByteArray &bytes){
     const auto payload=QByteArray::fromBase64(state.value(s("docks")).toString().toLatin1());if(payload.isEmpty()||payload.size()>1024*1024)return false;
     if(railSplitter_)railSplitter_->setHandleWidth(4);railSplitter_.clear();
     const auto previous=saveState(1);restoring_=true;const bool okay=restoreState(payload,1);
-    // Older workspaces do not contain the AI dock. ADS leaves unmatched docks
+    // Older workspaces do not contain newer docks. ADS leaves unmatched docks
     // detached; setAutoHide() requires an attached container and would crash.
-    if(okay)if(auto *dock=findDockWidget(s("cloud-ai-dock"));dock&&!dock->dockAreaWidget()&&!dock->isAutoHide()){
+    if(okay)for(const auto &name:{s("cloud-ai-dock"),s("histogram-dock")})if(auto *dock=findDockWidget(name);dock&&!dock->dockAreaWidget()&&!dock->isAutoHide()){
         auto *automatic=addAutoHideDockWidget(ads::SideBarRight,dock);dock->toggleView(true);automatic->setSize(320);automatic->collapseView(true);
     }
     if(okay){const auto rails=state.value(s("expandedRails")).toObject();for(auto *dock:dockWidgetsMap())dock->setProperty("expandedRail",rails.contains(dock->objectName())?QVariant(rails.value(dock->objectName()).toInt()):QVariant());restoredLayout_=bytes;expandedPanels_=state.value(s("expandedPanels")).toArray();panelSizes_.clear();const auto sizes=state.value(s("panelSizes")).toObject();for(auto it=sizes.begin();it!=sizes.end();++it){const auto size=it.value().toArray();panelSizes_[it.key()]={size.at(0).toInt(),size.at(1).toInt()};}collapsedGroups_=state.value(s("groups")).toArray();railWidths_.clear();const auto widths=state.value(s("railWidths")).toObject();for(auto it=widths.begin();it!=widths.end();++it)railWidths_[it.key().toInt()]=std::clamp(it.value().toInt(36),36,180);currentWorkspace_=state.value(s("workspace")).toString();}
@@ -205,7 +206,7 @@ void PanelWorkspace::initialize(QMenu *menu){
     compactInitialColumn_=settings_->value(s("panels/compactWidthsVersion")).toInt()<1;
     ready_=true;
     menu->clear();
-    for(const auto &id:{s("swatches-dock"),s("properties-dock"),s("mask-dock"),s("brush-dock"),s("layers-dock"),s("history-dock"),s("information-dock"),s("character-dock"),s("paragraph-dock"),s("adjustments-dock"),s("cloud-ai-dock"),s("canvas-dock")}){
+    for(const auto &id:{s("swatches-dock"),s("properties-dock"),s("mask-dock"),s("brush-dock"),s("layers-dock"),s("history-dock"),s("information-dock"),s("histogram-dock"),s("character-dock"),s("paragraph-dock"),s("adjustments-dock"),s("cloud-ai-dock"),s("canvas-dock")}){
         auto *dock=findDockWidget(id);menu->addAction(dock->toggleViewAction());
         const QHash<QString,QString> keys{{s("brush-dock"),s("F5")},{s("layers-dock"),s("F7")},{s("information-dock"),s("F8")}};
         if(keys.contains(id)){dock->toggleViewAction()->setShortcut(QKeySequence(keys.value(id)));parentWidget()->addAction(dock->toggleViewAction());}
@@ -446,6 +447,8 @@ void MainWindow::setupPanelDocking(){
     cloudAiPanel_->changed=[this]{refresh();};
     cloudAiPanel_->openResult=[this](TiledImage pixels){auto state=blankDocument(pixels.size(),pool_);state.layers.front().pixels=std::move(pixels);state.layers.front().properties[s("name")]=QStringLiteral("AI 生成");addDocument(std::move(state),true,{},QStringLiteral("AI 生成"));};
     panelWorkspace_->addPanel(s("cloud-ai-dock"),QStringLiteral("AI 图像处理"),editorIcon(s("photo")),cloudAiPanel_);
+    histogramPanel_=new HistogramPanel(&jobs_);
+    panelWorkspace_->addPanel(s("histogram-dock"),QStringLiteral("直方图"),editorIcon(s("adjustments")),histogramPanel_);
     QMenu *menu=nullptr;for(auto *entry:menuBar()->actions())if(entry->menu()&&entry->menu()->title().contains(QStringLiteral("窗口"))){menu=entry->menu();break;}
     for(const auto &entry:std::vector<std::pair<QString,QString>>{{s("panelSwatches"),s("swatches-dock")},{s("panelProperties"),s("properties-dock")},{s("panelMask"),s("mask-dock")},{s("panelBrush"),s("brush-dock")},{s("panelLayers"),s("layers-dock")},{s("panelCanvas"),s("canvas-dock")}}){if(auto *command=findChild<QAction *>(entry.first)){disconnect(command,nullptr,this,nullptr);connect(command,&QAction::triggered,this,[this,id=entry.second]{showPanel(id);});}}
     if(auto *reset=findChild<QAction *>(s("resetPanels"))){disconnect(reset,nullptr,this,nullptr);connect(reset,&QAction::triggered,panelWorkspace_,&PanelWorkspace::resetLayout);}

@@ -8,6 +8,7 @@
 #include "color-picker.h"
 #include "main-window.h"
 #include "cloud-ai-panel.h"
+#include "histogram-panel.h"
 #include "platform/runtime-diagnostics.h"
 #include <QDesktopServices>
 #include <QUrl>
@@ -91,6 +92,7 @@ protected:
 struct MainWindow::ClipboardTransfer {quint64 serial=0;QImage image;std::vector<QPointer<CanvasView>> pasteTargets;};
 MainWindow::~MainWindow(){
     if(cloudAiPanel_)cloudAiPanel_->shutdown();
+    if(histogramPanel_)histogramPanel_->shutdown();
     refreshing_=true;thumbnailsRefreshing_=true;
     for(auto *root:panelContentRoots()){QObject::disconnect(root,nullptr,this,nullptr);for(auto *child:root->findChildren<QObject *>())QObject::disconnect(child,nullptr,this,nullptr);}
     for(auto *child:findChildren<QObject *>())QObject::disconnect(child,nullptr,this,nullptr);
@@ -290,7 +292,7 @@ void MainWindow::addDocument(Snapshot snapshot, bool dirty, const QString &path,
     const auto boardDefaults=layerDefaults_.artboard();view->artboardDraft={boardDefaults.value(s("width")).toInt(),boardDefaults.value(s("height")).toInt()};view->artboardBackground=boardDefaults.value(s("background")).toString();view->workspaceBackground=workspaceBackground_;view->checkerSize=checkerSize_;view->wheelZoomStep=settings_->value(s("zoom/wheelStep"),1.08).toDouble();view->document()->setHistoryLimit(historySteps_);view->showTransform=showTransform_;view->autoSelect=settings_->value(s("move/autoSelect"),true).toBool();view->autoSelectMode=settings_->value(s("move/autoSelectMode"),s("layer")).toString();view->snappingEnabled=snappingEnabled_;tabs_->addTab(view,QStringLiteral("未命名")); tabs_->setCurrentWidget(view);setHomeVisible(false); view->fit();const auto initialZoom=view->zoom();const auto initialOrigin=view->documentPoint({});QTimer::singleShot(0,view,[view,initialZoom,initialOrigin]{if(view->zoom()==initialZoom&&view->documentPoint({})==initialOrigin)view->fit();view->setProperty("initializingPreview",false);view->refreshPreview();}); refresh();view->setFocus();
 }
 void MainWindow::refresh() {
-    if(auto *view=canvas();view&&view->document()->inTransaction()){view->update();return;}
+    if(auto *view=canvas();view&&view->document()->inTransaction()){if(histogramPanel_)histogramPanel_->setDocument(view->document());view->update();return;}
     if (refreshing_) return; refreshing_ = true;rememberLayerDefaults();refreshCurveAppearance();refreshShapeOptions();refreshColorSampling();refreshWorkspacePanels();
     for (int i=0;i<tabs_->count();++i) { auto *view = dynamic_cast<CanvasView *>(tabs_->widget(i)); if (!view) continue; const auto document = view->document(); const auto name = document->displayName(); tabs_->setTabText(i,name+(document->dirty()?s(" *"):QString())); }
     if (auto *view = canvas()) {

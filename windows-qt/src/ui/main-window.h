@@ -25,6 +25,7 @@ class PanelWorkspace;
 class BrushLibrary;
 class AdjustmentPanel;
 class CloudAiPanel;
+class HistogramPanel;
 class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr,const QString &profile = {});
@@ -60,6 +61,7 @@ private:
     BrushLibrary *brushLibrary_=nullptr;
     AdjustmentPanel *adjustmentPanel_=nullptr;
     CloudAiPanel *cloudAiPanel_=nullptr;
+    HistogramPanel *histogramPanel_=nullptr;
     QList<QWidget *> panelContentRoots()const;
     void setupPanelDocking();
     void showPanel(const QString &name);

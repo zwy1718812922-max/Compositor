@@ -124,6 +124,7 @@ add_library(compositor_ui STATIC
     src/ui/transform-view.cpp
     src/ui/shape-view.cpp
     src/ui/adjustment-panel.cpp
+    src/ui/histogram-panel.cpp
     src/ui/tool-properties.cpp
     src/ui/curve-view.cpp
     src/ui/gradient-view.cpp
