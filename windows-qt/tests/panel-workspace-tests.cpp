@@ -166,7 +166,7 @@ private slots:
         QTemporaryDir profile;QByteArray saved;QStringList original;
         {
             MainWindow window(nullptr,profile.path());window.resize(1360,860);window.show();window.raise();window.activateWindow();QVERIFY(QTest::qWaitForWindowExposed(&window));scene(window);QTest::qWait(400);
-            auto *manager=window.findChild<PanelWorkspace *>();QVERIFY(manager);QCOMPARE(manager->dockWidgetsMap().size(),13);QVERIFY(manager->findDockWidget(s("histogram-dock")));
+            auto *manager=window.findChild<PanelWorkspace *>();QVERIFY(manager);QCOMPARE(manager->dockWidgetsMap().size(),14);QVERIFY(manager->findDockWidget(s("histogram-dock")));QVERIFY(manager->findDockWidget(s("navigator-dock")));
             auto *properties=manager->findDockWidget(s("properties-dock"));auto *brush=manager->findDockWidget(s("brush-dock"));auto *history=manager->findDockWidget(s("history-dock"));QVERIFY(properties&&brush&&history);auto *content=properties->widget();
             
             capture(window,s("01-docked"));

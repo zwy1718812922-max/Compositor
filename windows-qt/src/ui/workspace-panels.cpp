@@ -1,6 +1,7 @@
 #include "adjustment-panel.h"
 #include "cloud-ai-panel.h"
 #include "histogram-panel.h"
+#include "navigator-panel.h"
 #include "panel-workspace.h"
 #include <DockWidget.h>
 #include "dock-activation.h"
@@ -41,6 +42,7 @@ void MainWindow::rebuildUserSwatches(){
 void MainWindow::refreshWorkspacePanels(){
     if(cloudAiPanel_)cloudAiPanel_->refreshTarget(canvas());
     if(histogramPanel_)histogramPanel_->setDocument(canvas()?canvas()->document():nullptr);
+    if(navigatorPanel_)navigatorPanel_->setCanvas(canvas());
     if(adjustmentPanel_)adjustmentPanel_->setDocument(canvas()?canvas()->document():nullptr);
     if(canvas())canvas()->syncMaskTarget();
     if(maskInspector_)maskInspector_->setDocument(canvas()?canvas()->document():nullptr);

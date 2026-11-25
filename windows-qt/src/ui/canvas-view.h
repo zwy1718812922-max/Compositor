@@ -191,6 +191,11 @@ public:
     QTransform textEditorTransform()const;
     double zoom() const { return zoom_; }
     void setZoom(double scale,QPointF anchor);
+    QRectF visibleDocumentRectF()const;
+    void centerDocumentPoint(QPointF documentPoint);
+    bool gridVisible=false;
+    int gridSpacing=64;
+    int gridSubdivisions=4;
     double viewRotation()const{return viewRotation_;}
     bool viewFlipped()const{return viewFlipped_;}
     bool viewTransformed()const{return viewFlipped_||std::abs(viewRotation_)>1e-6;}

@@ -556,6 +556,22 @@ QPointF CanvasView::documentPoint(QPointF screen) const {
     if(viewTransformed())screen=viewTransform().inverted().map(screen);
     return (screen-pan_)/zoom_;
 }
+QRectF CanvasView::visibleDocumentRectF()const{
+    double minX=0,maxX=0,minY=0,maxY=0;bool first=true;
+    for(const QPointF &corner:QPolygonF(QRectF(rect()))){
+        const QPointF doc=documentPoint(corner);
+        if(first){minX=maxX=doc.x();minY=maxY=doc.y();first=false;}
+        else{minX=std::min(minX,doc.x());maxX=std::max(maxX,doc.x());minY=std::min(minY,doc.y());maxY=std::max(maxY,doc.y());}
+    }
+    return QRectF(QPointF(minX,minY),QPointF(maxX,maxY));
+}
+void CanvasView::centerDocumentPoint(QPointF docPoint){
+    cancelSharpCamera();cancelMoveScene();
+    const QPointF center(width()/2.,height()/2.);
+    pan_=center-docPoint*zoom_;
+    syncTextEditor();refreshPreview();update();
+    if(viewportChanged)viewportChanged();
+}
 void CanvasView::paintEvent(QPaintEvent *) {
     syncTextEditor();
     if(surface_&&surface_->isVisible()){surface_->update();return;}
@@ -635,6 +651,50 @@ void CanvasView::paintOverlays(QPainter &painter){
     if(viewTransformed())painter.setTransform(viewTransform(),true);
     const QRectF canvas(pan_,QSizeF(document_->snapshot().size())*zoom_);const auto border=canvas.toAlignedRect();const QColor edge(s("#111217"));
     painter.fillRect(QRect(border.left(),border.top(),border.width()+1,1),edge);painter.fillRect(QRect(border.left(),border.top()+border.height(),border.width()+1,1),edge);painter.fillRect(QRect(border.left(),border.top(),1,border.height()+1),edge);painter.fillRect(QRect(border.left()+border.width(),border.top(),1,border.height()+1),edge);
+    if(gridVisible){
+        const auto docSize=document_->snapshot().size();
+        const int major=std::clamp(gridSpacing,4,512);
+        const int subDiv=std::clamp(gridSubdivisions,1,8);
+        const double majorScreen=major*zoom_;
+        const double subStep=double(major)/double(subDiv);
+        const double subScreen=subStep*zoom_;
+        const QRect vis=visibleDocumentRegion().intersected(QRect({},docSize));
+        if(!vis.isEmpty()&&majorScreen>=4.){
+            painter.save();
+            painter.setClipRect(canvas);
+            if(subDiv>1&&subScreen>=6.){
+                painter.setPen(QPen(QColor(120,160,210,55),1));
+                const int sx0=std::max(0,int(std::floor(vis.left()/subStep)));
+                const int sx1=int(std::ceil(vis.right()/subStep));
+                for(int i=sx0;i<=sx1;++i){
+                    if(i%subDiv==0)continue;
+                    const double x=pan_.x()+i*subStep*zoom_;
+                    painter.drawLine(QPointF(x,canvas.top()),QPointF(x,canvas.bottom()));
+                }
+                const int sy0=std::max(0,int(std::floor(vis.top()/subStep)));
+                const int sy1=int(std::ceil(vis.bottom()/subStep));
+                for(int i=sy0;i<=sy1;++i){
+                    if(i%subDiv==0)continue;
+                    const double y=pan_.y()+i*subStep*zoom_;
+                    painter.drawLine(QPointF(canvas.left(),y),QPointF(canvas.right(),y));
+                }
+            }
+            painter.setPen(QPen(QColor(110,165,230,115),1));
+            const int mx0=std::max(0,vis.left()/major);
+            const int mx1=(vis.right()+major-1)/major;
+            for(int i=mx0;i<=mx1;++i){
+                const double x=pan_.x()+i*major*zoom_;
+                painter.drawLine(QPointF(x,canvas.top()),QPointF(x,canvas.bottom()));
+            }
+            const int my0=std::max(0,vis.top()/major);
+            const int my1=(vis.bottom()+major-1)/major;
+            for(int i=my0;i<=my1;++i){
+                const double y=pan_.y()+i*major*zoom_;
+                painter.drawLine(QPointF(canvas.left(),y),QPointF(canvas.right(),y));
+            }
+            painter.restore();
+        }
+    }
     painter.save(); painter.translate(pan_); painter.scale(zoom_,zoom_);
     if(textCreating_){painter.setPen(QPen(QColor(s("#73a5ff")),1/zoom_,Qt::DashLine));painter.setBrush(Qt::NoBrush);painter.drawRect(QRectF(start_,last_).normalized());}
     if(!cropRectangle.isEmpty()){painter.setPen(QPen(QColor(s("#73a5ff")),1/zoom_,Qt::DashLine));painter.setBrush(Qt::NoBrush);painter.drawRect(cropRectangle);}

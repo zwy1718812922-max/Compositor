@@ -11,6 +11,7 @@
 #include "main-window.h"
 #include "cloud-ai-panel.h"
 #include "histogram-panel.h"
+#include "navigator-panel.h"
 #include "platform/runtime-diagnostics.h"
 #include <QDesktopServices>
 #include <QUrl>
@@ -95,6 +96,7 @@ struct MainWindow::ClipboardTransfer {quint64 serial=0;QImage image;std::vector<
 MainWindow::~MainWindow(){
     if(cloudAiPanel_)cloudAiPanel_->shutdown();
     if(histogramPanel_)histogramPanel_->shutdown();
+    if(navigatorPanel_)navigatorPanel_->shutdown();
     refreshing_=true;thumbnailsRefreshing_=true;
     for(auto *root:panelContentRoots()){QObject::disconnect(root,nullptr,this,nullptr);for(auto *child:root->findChildren<QObject *>())QObject::disconnect(child,nullptr,this,nullptr);}
     for(auto *child:findChildren<QObject *>())QObject::disconnect(child,nullptr,this,nullptr);
@@ -217,6 +219,71 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     auto *transformToggle=action(s("showTransform"),QStringLiteral("显示变换控件"),{},[this]{showTransform_=!showTransform_;for(int i=0;i<tabs_->count();++i)if(auto *page=dynamic_cast<CanvasView *>(tabs_->widget(i))){page->cancelGesture();page->showTransform=showTransform_;page->update();}});transformToggle->setCheckable(true);transformToggle->setChecked(showTransform_);view->addAction(transformToggle);
     auto *snapToggle=action(s("snap"),QStringLiteral("智能吸附"),{},[this]{snappingEnabled_=!snappingEnabled_;for(int i=0;i<tabs_->count();++i)if(auto *page=dynamic_cast<CanvasView *>(tabs_->widget(i))){page->snappingEnabled=snappingEnabled_;page->update();}});snapToggle->setCheckable(true);snapToggle->setChecked(snappingEnabled_);view->addAction(snapToggle);
     for(const auto &[command,label]:std::vector<std::pair<QString,QString>>{{s("toggleRulers"),QStringLiteral("显示标尺")},{s("toggleGuides"),QStringLiteral("显示参考线")},{s("lockGuides"),QStringLiteral("锁定参考线")},{s("clearGuides"),QStringLiteral("清除参考线")},{s("resetRulerOrigin"),QStringLiteral("重置标尺原点")}}){auto *item=action(command,label,command==s("toggleRulers")?QKeySequence(s("Ctrl+R")):QKeySequence(),[this,command]{if(!canvas())return;canvas()->finishText(true);canvas()->cancelGesture();canvas()->document()->edit(QStringLiteral("标尺 / 参考线"),[&](Snapshot &state){guideCommand(state,command);});});if(command==s("toggleRulers")||command==s("toggleGuides")||command==s("lockGuides"))item->setCheckable(true);view->addAction(item);}
+    view->addAction(action(s("guideLayout"),QStringLiteral("新建参考线布局…"),{},[this]{
+        if(!canvas())return;
+        QPointer<CanvasView> view=canvas();
+        view->finishText(true);view->cancelGesture();
+        QDialog dialog(this);dialog.setObjectName(s("guide-layout-dialog"));dialog.setWindowTitle(QStringLiteral("新建参考线布局"));
+        auto *layout=new QVBoxLayout(&dialog);auto *form=new QFormLayout;
+        auto makeInt=[&](const char *name,int min,int max,int val,const QString &suffix={}){auto *sp=new QSpinBox(&dialog);sp->setObjectName(s(name));sp->setRange(min,max);sp->setValue(val);if(!suffix.isEmpty())sp->setSuffix(suffix);return sp;};
+        auto *cols=makeInt("guide-layout-cols",0,64,3);
+        auto *rows=makeInt("guide-layout-rows",0,64,2);
+        auto *gutX=makeInt("guide-layout-gutter-x",0,2000,20,QStringLiteral(" px"));
+        auto *gutY=makeInt("guide-layout-gutter-y",0,2000,20,QStringLiteral(" px"));
+        auto *mTop=makeInt("guide-layout-margin-top",0,4000,40,QStringLiteral(" px"));
+        auto *mBottom=makeInt("guide-layout-margin-bottom",0,4000,40,QStringLiteral(" px"));
+        auto *mLeft=makeInt("guide-layout-margin-left",0,4000,40,QStringLiteral(" px"));
+        auto *mRight=makeInt("guide-layout-margin-right",0,4000,40,QStringLiteral(" px"));
+        auto *clearExisting=new QCheckBox(QStringLiteral("清除现有参考线"),&dialog);clearExisting->setObjectName(s("guide-layout-clear"));clearExisting->setChecked(true);
+        form->addRow(QStringLiteral("列数"),cols);form->addRow(QStringLiteral("列间距（槽宽）"),gutX);
+        form->addRow(QStringLiteral("行数"),rows);form->addRow(QStringLiteral("行间距"),gutY);
+        form->addRow(QStringLiteral("上边距"),mTop);form->addRow(QStringLiteral("下边距"),mBottom);
+        form->addRow(QStringLiteral("左边距"),mLeft);form->addRow(QStringLiteral("右边距"),mRight);
+        form->addRow(clearExisting);
+        layout->addLayout(form);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+        buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("生成参考线"));
+        buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        layout->addWidget(buttons);
+        prepareLegacyDialog(dialog);
+        if(dialog.exec()!=QDialog::Accepted||!view)return;
+        GuideLayoutOptions opts;
+        opts.columns=cols->value();opts.rows=rows->value();
+        opts.gutterX=gutX->value();opts.gutterY=gutY->value();
+        opts.marginTop=mTop->value();opts.marginBottom=mBottom->value();
+        opts.marginLeft=mLeft->value();opts.marginRight=mRight->value();
+        opts.clearExisting=clearExisting->isChecked();
+        int count=0;
+        view->document()->edit(QStringLiteral("新建参考线布局"),[&](Snapshot &state){count=applyGuideLayout(state,opts);});
+        refresh();
+        statusBar()->showMessage(QStringLiteral("已生成 %1 条参考线，可单步撤销。").arg(count),6000);
+    }));
+    gridSpacing_=std::clamp(settings_->value(s("view/gridSpacing"),64).toInt(),4,512);
+    gridSubdivisions_=std::clamp(settings_->value(s("view/gridSubdivisions"),4).toInt(),1,8);
+    auto *gridToggle=action(s("toggleGrid"),QStringLiteral("显示网格"),QKeySequence(s("Ctrl+'")),[this]{
+        gridVisible_=!gridVisible_;
+        for(int i=0;i<tabs_->count();++i)if(auto *page=dynamic_cast<CanvasView *>(tabs_->widget(i))){page->gridVisible=gridVisible_;page->update();}
+    });
+    gridToggle->setCheckable(true);gridToggle->setChecked(gridVisible_);view->addAction(gridToggle);
+    view->addAction(action(s("gridSettings"),QStringLiteral("网格设置…"),{},[this]{
+        QDialog dialog(this);dialog.setObjectName(s("grid-settings-dialog"));dialog.setWindowTitle(QStringLiteral("网格设置"));
+        auto *layout=new QVBoxLayout(&dialog);auto *form=new QFormLayout;
+        auto *sp=new QSpinBox(&dialog);sp->setObjectName(s("grid-spacing"));sp->setRange(4,512);sp->setValue(gridSpacing_);sp->setSuffix(QStringLiteral(" px"));
+        auto *sub=new QSpinBox(&dialog);sub->setObjectName(s("grid-subdivisions"));sub->setRange(1,8);sub->setValue(gridSubdivisions_);
+        form->addRow(QStringLiteral("主网格间距"),sp);form->addRow(QStringLiteral("子网格细分"),sub);
+        layout->addLayout(form);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        layout->addWidget(buttons);
+        prepareLegacyDialog(dialog);
+        if(dialog.exec()!=QDialog::Accepted)return;
+        gridSpacing_=sp->value();gridSubdivisions_=sub->value();
+        settings_->setValue(s("view/gridSpacing"),gridSpacing_);settings_->setValue(s("view/gridSubdivisions"),gridSubdivisions_);
+        for(int i=0;i<tabs_->count();++i)if(auto *page=dynamic_cast<CanvasView *>(tabs_->widget(i))){page->gridSpacing=gridSpacing_;page->gridSubdivisions=gridSubdivisions_;page->update();}
+    }));
     view->addAction(action(s("actual"),QStringLiteral("实际像素"),QKeySequence(s("Ctrl+1")),[this] { if (canvas()) canvas()->actualSize(); }));
     view->addSeparator();
     auto *flipView=action(s("flipViewHorizontal"),QStringLiteral("水平翻转预览"),QKeySequence(s("Shift+H")),[this]{if(canvas())canvas()->setViewFlipped(!canvas()->viewFlipped());});
@@ -363,7 +430,7 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
 }
 void MainWindow::addDocument(Snapshot snapshot, bool dirty, const QString &path,const QString &displayName) {
     auto document = std::make_shared<Document>(std::move(snapshot),dirty); document->setOpenedPath(path);document->setDisplayName(displayName);
-    auto *view = new CanvasView(document);view->retouchScope=settings_->value(s("retouch/scope"),s("below")).toString();view->retouchAligned=settings_->value(s("retouch/aligned"),true).toBool();view->retouchNewLayer=settings_->value(s("retouch/separate"),true).toBool();view->setProperty("initializingPreview",true);view->viewportChanged=[this,view]{refreshViewportStatus();if(view==canvas()&&view->property("firstFrameVisual").isValid()){if(!view->property("thumbnailVisual").isValid()||view->property("thumbnailVisual").toULongLong()!=view->document()->visualRevision()){view->setProperty("thumbnailVisual",qulonglong(view->document()->visualRevision()));refreshLayerThumbnails();}if(!view->property("recoveryPresentationSeen").toBool()){view->setProperty("recoveryPresentationSeen",true);recoveryTimer_.start();}else if(!recoveryTimer_.isActive())recoveryTimer_.start();}};view->scheduler=&jobs_;view->sampleSize=settings_->value(s("eyedropper/size"),1).toInt();view->sampleScope=settings_->value(s("eyedropper/scope"),s("visible")).toString();view->sampleFeedback=settings_->value(s("eyedropper/feedback"),true).toBool();view->sampleChanged=[this]{refreshColorSampling();};view->colorChosen=[this](QColor color){rememberChosenColor(color);};view->toolColorsCommitted=[this,view](QColor foreground,QColor background){settings_->setValue(s("foreground"),foreground.name());settings_->setValue(s("background"),background.name());settings_->sync();for(int i=0;i<tabs_->count();++i)if(auto *other=dynamic_cast<CanvasView *>(tabs_->widget(i));other&&other!=view)other->restoreToolColors(foreground,background);};view->prepareLayer=[this,view](QJsonObject properties){properties=layerDefaults_.apply(std::move(properties));if(properties.value(s("type"))==s("text"))properties[s("color")]=view->color.name();return properties;};view->prepareCurve=[this](QJsonObject shape){return layerDefaults_.applyCurve(std::move(shape));};view->curveDefaultsChanged=[this](const QJsonObject &shape){setCurveDefaults(shape);};view->cropRequested=[this,view](QRect rectangle){run([&]{applyCrop(view,rectangle);});};view->objectSelectionRequested=[this,view](QRect rectangle,QString mode){run([&]{QPointer<CanvasView> guardedView(view);auto document=view->document();const auto &state=document->snapshot();for(auto it=state.layers.rbegin();it!=state.layers.rend();++it)if(it->type()==s("raster")&&layerVisible(state,*it)&&QRectF({},it->pixels.size()).contains(layerTransform(it->properties).inverted().map(rectangle.center()))){document->selectLayer(it->id());break;}const auto *layer=document->snapshot().find(document->snapshot().activeId());if(!layer||layer->type()!=s("raster"))throw std::runtime_error("Choose a pixel layer for object selection");const auto local=layerTransform(layer->properties).inverted().mapRect(QRectF(rectangle)).toAlignedRect().intersected(QRect({},layer->pixels.size()));if(local.isEmpty())return;const auto previous=view->selectionMode;view->selectionMode=mode;auto restore=qScopeGuard([guardedView,previous]{if(guardedView)guardedView->selectionMode=previous;});subjectDialog(true,local,true);});}; view->changed = [this] { refresh(); }; view->error = [this](const QString &message) { statusBar()->showMessage(message,10000); };
+    auto *view = new CanvasView(document);view->gridVisible=gridVisible_;view->gridSpacing=gridSpacing_;view->gridSubdivisions=gridSubdivisions_;view->retouchScope=settings_->value(s("retouch/scope"),s("below")).toString();view->retouchAligned=settings_->value(s("retouch/aligned"),true).toBool();view->retouchNewLayer=settings_->value(s("retouch/separate"),true).toBool();view->setProperty("initializingPreview",true);view->viewportChanged=[this,view]{refreshViewportStatus();if(navigatorPanel_&&view==canvas())navigatorPanel_->refreshViewport();if(view==canvas()&&view->property("firstFrameVisual").isValid()){if(!view->property("thumbnailVisual").isValid()||view->property("thumbnailVisual").toULongLong()!=view->document()->visualRevision()){view->setProperty("thumbnailVisual",qulonglong(view->document()->visualRevision()));refreshLayerThumbnails();}if(!view->property("recoveryPresentationSeen").toBool()){view->setProperty("recoveryPresentationSeen",true);recoveryTimer_.start();}else if(!recoveryTimer_.isActive())recoveryTimer_.start();}};view->scheduler=&jobs_;view->sampleSize=settings_->value(s("eyedropper/size"),1).toInt();view->sampleScope=settings_->value(s("eyedropper/scope"),s("visible")).toString();view->sampleFeedback=settings_->value(s("eyedropper/feedback"),true).toBool();view->sampleChanged=[this]{refreshColorSampling();};view->colorChosen=[this](QColor color){rememberChosenColor(color);};view->toolColorsCommitted=[this,view](QColor foreground,QColor background){settings_->setValue(s("foreground"),foreground.name());settings_->setValue(s("background"),background.name());settings_->sync();for(int i=0;i<tabs_->count();++i)if(auto *other=dynamic_cast<CanvasView *>(tabs_->widget(i));other&&other!=view)other->restoreToolColors(foreground,background);};view->prepareLayer=[this,view](QJsonObject properties){properties=layerDefaults_.apply(std::move(properties));if(properties.value(s("type"))==s("text"))properties[s("color")]=view->color.name();return properties;};view->prepareCurve=[this](QJsonObject shape){return layerDefaults_.applyCurve(std::move(shape));};view->curveDefaultsChanged=[this](const QJsonObject &shape){setCurveDefaults(shape);};view->cropRequested=[this,view](QRect rectangle){run([&]{applyCrop(view,rectangle);});};view->objectSelectionRequested=[this,view](QRect rectangle,QString mode){run([&]{QPointer<CanvasView> guardedView(view);auto document=view->document();const auto &state=document->snapshot();for(auto it=state.layers.rbegin();it!=state.layers.rend();++it)if(it->type()==s("raster")&&layerVisible(state,*it)&&QRectF({},it->pixels.size()).contains(layerTransform(it->properties).inverted().map(rectangle.center()))){document->selectLayer(it->id());break;}const auto *layer=document->snapshot().find(document->snapshot().activeId());if(!layer||layer->type()!=s("raster"))throw std::runtime_error("Choose a pixel layer for object selection");const auto local=layerTransform(layer->properties).inverted().mapRect(QRectF(rectangle)).toAlignedRect().intersected(QRect({},layer->pixels.size()));if(local.isEmpty())return;const auto previous=view->selectionMode;view->selectionMode=mode;auto restore=qScopeGuard([guardedView,previous]{if(guardedView)guardedView->selectionMode=previous;});subjectDialog(true,local,true);});}; view->changed = [this] { refresh(); }; view->error = [this](const QString &message) { statusBar()->showMessage(message,10000); };
     const auto boundedSetting=[&](const char *key,double fallback,double low,double high){bool ok=false;const double value=settings_->value(s(key),fallback).toDouble(&ok);return ok&&std::isfinite(value)?std::clamp(value,low,high):fallback;};view->diameter=boundedSetting("brush/diameter",20,1,500);view->hardness=boundedSetting("brush/hardness",1,0,1);view->opacity=boundedSetting("brush/opacity",1,0,1);const QColor foreground(settings_->value(s("foreground"),s("#000000")).toString());if(foreground.isValid())view->color=foreground;const QColor background(settings_->value(s("background"),s("#ffffff")).toString());if(background.isValid())view->backgroundColor=background;try{const auto bytes=settings_->value(s("gradient/defaults")).toByteArray();if(!bytes.isEmpty()&&bytes.size()<32768){const auto gradient=QJsonDocument::fromJson(bytes).object();validateGradient(gradient,false);view->gradientDefaults=gradient;view->gradientColorSource=settings_->value(s("gradient/colorSource"),s("custom")).toString();}}catch(const std::exception &){}view->gradientOpacity=boundedSetting("gradient/opacity",1,0,1);view->curveSnapping=settings_->value(s("curve/snapping"),true).toBool();view->curveReference=settings_->value(s("curve/reference"),true).toBool();view->curveDistance=boundedSetting("curve/distance",0,0,100000);view->curveDegree=int(boundedSetting("curve/degree",3,1,11));const auto penTool=settings_->value(s("curve/tool"),s("penInterpolate")).toString();view->preferredPenTool=penTool==s("penControl")?penTool:s("penInterpolate");const auto curveStyle=settings_->value(s("curve/style"),s("solid")).toString();if(QStringList{s("solid"),s("dash"),s("path")}.contains(curveStyle))view->curveStyle=curveStyle;
     brushLibrary_->initialize(view);
     const auto boardDefaults=layerDefaults_.artboard();view->artboardDraft={boardDefaults.value(s("width")).toInt(),boardDefaults.value(s("height")).toInt()};view->artboardBackground=boardDefaults.value(s("background")).toString();view->workspaceBackground=workspaceBackground_;view->checkerSize=checkerSize_;view->wheelZoomStep=settings_->value(s("zoom/wheelStep"),1.08).toDouble();view->document()->setHistoryLimit(historySteps_);view->showTransform=showTransform_;view->autoSelect=settings_->value(s("move/autoSelect"),true).toBool();view->autoSelectMode=settings_->value(s("move/autoSelectMode"),s("layer")).toString();view->snappingEnabled=snappingEnabled_;tabs_->addTab(view,QStringLiteral("未命名")); tabs_->setCurrentWidget(view);setHomeVisible(false); view->fit();const auto initialZoom=view->zoom();const auto initialOrigin=view->documentPoint({});QTimer::singleShot(0,view,[view,initialZoom,initialOrigin]{if(view->zoom()==initialZoom&&view->documentPoint({})==initialOrigin)view->fit();view->setProperty("initializingPreview",false);view->refreshPreview();}); refresh();view->setFocus();

@@ -19,6 +19,7 @@
 #include "ui/beauty-dialog.h"
 #include "ui/layer-inspector.h"
 #include "ui/histogram-panel.h"
+#include "ui/navigator-panel.h"
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -1428,6 +1429,45 @@ private slots:
         QVERIFY(presetApplied);
         const auto adj=doc->snapshot().layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("values")).toObject();
         QCOMPARE(adj.value(QStringLiteral("midColor")).toString(),QStringLiteral("#c67b35"));
+    }
+    void navigatorPanelGuideLayoutAndGridToggle(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({800,600},pool);
+        QImage img(800,600,QImage::Format_RGBA8888);img.fill(QColor(50,120,200,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        auto *ws=window.findChild<PanelWorkspace *>();QVERIFY(ws);
+        ws->showPanel(QStringLiteral("navigator-dock"));
+        auto *nav=window.findChild<NavigatorPanel *>(QStringLiteral("navigator-panel"));
+        auto *slider=window.findChild<QSlider *>(QStringLiteral("navigator-zoom-slider"));
+        QVERIFY(nav&&slider);
+        QTRY_VERIFY_WITH_TIMEOUT(!nav->thumbnail().isNull(),10000);
+        // Zoom slider updates canvas zoom; centerDocumentPoint pans cleanly.
+        slider->setValue(750);
+        QVERIFY(view->zoom()>1.5);
+        view->centerDocumentPoint({100,100});
+        const QPointF visCenter=view->visibleDocumentRectF().center();
+        QVERIFY(QLineF(visCenter,QPointF(100,100)).length()<2.0);
+        // Guide layout dialog generates guides in a single undo step.
+        bool ranLayout=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("guide-layout-dialog"));
+            QVERIFY(dialog);
+            dialog->findChild<QSpinBox *>(QStringLiteral("guide-layout-cols"))->setValue(2);
+            dialog->findChild<QSpinBox *>(QStringLiteral("guide-layout-rows"))->setValue(2);
+            ranLayout=true;
+            dialog->accept();
+        });
+        window.findChild<QAction *>(QStringLiteral("guideLayout"))->trigger();
+        QVERIFY(ranLayout);
+        QVERIFY(doc->snapshot().properties.value(QStringLiteral("guides")).toArray().size()>=4);
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().properties.value(QStringLiteral("guides")).toArray().size(),0);
+        // Grid toggle turns gridVisible on and off cleanly.
+        auto *gridAct=window.findChild<QAction *>(QStringLiteral("toggleGrid"));
+        QVERIFY(gridAct&&!view->gridVisible);
+        gridAct->trigger();QVERIFY(view->gridVisible&&gridAct->isChecked());
+        gridAct->trigger();QVERIFY(!view->gridVisible&&!gridAct->isChecked());
     }
 };
 QTEST_MAIN(GuiTests)

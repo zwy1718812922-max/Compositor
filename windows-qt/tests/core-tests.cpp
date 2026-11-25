@@ -1604,6 +1604,22 @@ Start-Sleep -Seconds 120
         QCOMPARE(revMapped.pixelColor(0,0),QColor(0xf0,0xf4,0xfa,255));
         QCOMPARE(revMapped.pixelColor(2,0),QColor(0x10,0x20,0x30,255));
     }
+    void guideLayoutGeneratesColumnsRowsMarginsAndDedups() {
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({1000,600},pool);
+        GuideLayoutOptions opts;opts.columns=3;opts.rows=2;opts.gutterX=20;opts.gutterY=20;opts.marginLeft=40;opts.marginRight=40;opts.marginTop=30;opts.marginBottom=30;opts.clearExisting=true;
+        const int added=applyGuideLayout(scene,opts);
+        // Columns: 2 margins (40,960) + 4 inner gutter edges = 6 vertical; Rows: 2 margins (30,570) + 2 inner gutter edges = 4 horizontal => 10 guides.
+        QCOMPARE(added,10);
+        QCOMPARE(scene.properties.value(QStringLiteral("guides")).toArray().size(),10);
+        QVERIFY(rulerSettings(scene).value(QStringLiteral("guidesVisible")).toBool());
+        // Re-running without clearExisting deduplicates identical positions (adds 0).
+        opts.clearExisting=false;
+        QCOMPARE(applyGuideLayout(scene,opts),0);
+        // Locked guides reject layout generation.
+        guideCommand(scene,QStringLiteral("lockGuides"));
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,applyGuideLayout(scene,opts));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"
