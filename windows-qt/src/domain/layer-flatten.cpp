@@ -4,6 +4,7 @@
 #include "render/compositor.h"
 #include "render/text-layout.h"
 #include "render/effects.h"
+#include "render/filters.h"
 #include <QFontMetricsF>
 #include <QJsonArray>
 #include <cmath>
@@ -47,5 +48,75 @@ Snapshot flattenLayers(Snapshot source,const QString &command,std::shared_ptr<Pa
         Layer merged{baseLayer(s("raster"),visible?QStringLiteral("合并可见图层"):active->properties.value(s("name")).toString()),std::move(pixels),{}};if(!visible&&!parent.isEmpty())merged.properties[s("parentId")]=parent;const auto nextId=merged.id();std::vector<Layer> layers;bool inserted=false;for(auto layer:source.layers){if(!visible&&!inserted&&removed.contains(layer.id())){layers.push_back(merged);inserted=true;}if(!removed.contains(layer.id())||hidden.contains(layer.id())){if(hidden.contains(layer.id())&&removed.contains(layer.properties.value(s("parentId")).toString())&&!hidden.contains(layer.properties.value(s("parentId")).toString())){layer.properties[s("parentId")]=QJsonValue();layer.properties[s("visible")]=false;}layers.push_back(std::move(layer));}}if(visible)layers.push_back(std::move(merged));source.layers=std::move(layers);canonicalizeLayers(source);source.properties[s("activeId")]=nextId;source.selectedLayers={nextId};
     }
     check();validateMetadata(ProjectStore::metadata(source));return source;
+}
+
+Snapshot buildFrequencySeparation(const Snapshot &snapshot,double radius,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
+    const auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("Cancelled");};
+    check();
+    const double r=std::clamp(radius,0.5,50.);
+    Snapshot next=snapshot;
+    const QString activeId=next.activeId();
+    const auto *orig=next.find(activeId);
+    if(!orig||layerLocked(next,*orig)||!layerVisible(next,*orig))throw std::runtime_error("Choose a visible unlocked raster layer for Frequency Separation");
+    if(orig->type()!=s("raster")||orig->properties.contains(s("smartObject"))||orig->pixels.isNull())throw std::runtime_error("Rasterize the active layer before building Frequency Separation");
+
+    const QSize sz=orig->pixels.size();
+    const QImage origImg=orig->pixels.region(QRect({},sz)).convertToFormat(QImage::Format_RGBA8888);
+    check();
+    const QJsonObject blurFilter{{s("kind"),s("gaussian")},{s("enabled"),true},{s("strength"),1.},{s("values"),QJsonObject{{s("radius"),r}}}};
+    const QImage lowImg=filterImage(origImg,blurFilter).convertToFormat(QImage::Format_RGBA8888);
+    check();
+    QImage highImg(sz,QImage::Format_RGBA8888);
+    for(int y=0;y<sz.height();++y){
+        if((y&31)==0)check();
+        const uchar *oRow=origImg.constScanLine(y);
+        const uchar *lRow=lowImg.constScanLine(y);
+        uchar *hRow=highImg.scanLine(y);
+        for(int x=0;x<sz.width();++x){
+            const uchar *op=oRow+x*4;
+            const uchar *lp=lRow+x*4;
+            uchar *hp=hRow+x*4;
+            for(int c=0;c<3;++c){
+                const int val=qRound(128.0+(double(op[c])-double(lp[c]))*0.5);
+                hp[c]=uchar(std::clamp(val,0,255));
+            }
+            hp[3]=op[3];
+        }
+    }
+    check();
+    const QString parentId=orig->properties.value(s("parentId")).toString();
+    Layer group{baseLayer(s("group"),QStringLiteral("高低频磨皮")),{},{}};
+    group.properties[s("parentId")]=parentId.isEmpty()?QJsonValue():QJsonValue(parentId);
+    group.properties[s("blend")]=s("pass-through");
+    group.properties[s("collapsed")]=false;
+    const QString groupId=group.id();
+
+    Layer lowLayer{baseLayer(s("raster"),QStringLiteral("低频 · 光影与色彩")),TiledImage::fromImage(lowImg,pool),orig->mask};
+    Layer highLayer{baseLayer(s("raster"),QStringLiteral("高频 · 纹理与细节")),TiledImage::fromImage(highImg,pool),orig->mask};
+    for(const char *k:{"x","y","scale","scaleY","rotation","skew","flipX","flipY","mask"}){
+        if(orig->properties.contains(s(k))){
+            lowLayer.properties[s(k)]=orig->properties.value(s(k));
+            highLayer.properties[s(k)]=orig->properties.value(s(k));
+        }
+    }
+    lowLayer.properties[s("parentId")]=groupId;
+    lowLayer.properties[s("blend")]=s("source-over");
+    highLayer.properties[s("parentId")]=groupId;
+    highLayer.properties[s("blend")]=s("linear-light");
+    const QString highId=highLayer.id();
+
+    if(auto *origMut=next.find(activeId))origMut->properties[s("visible")]=false;
+    auto where=std::find_if(next.layers.begin(),next.layers.end(),[&](const Layer &l){return l.id()==activeId;});
+    std::vector<Layer> inserted;
+    inserted.push_back(std::move(lowLayer));
+    inserted.push_back(std::move(highLayer));
+    inserted.push_back(std::move(group));
+    if(where!=next.layers.end())next.layers.insert(where+1,std::make_move_iterator(inserted.begin()),std::make_move_iterator(inserted.end()));
+    else next.layers.insert(next.layers.end(),std::make_move_iterator(inserted.begin()),std::make_move_iterator(inserted.end()));
+    canonicalizeLayers(next);
+    next.properties[s("activeId")]=highId;
+    next.selectedLayers={highId};
+    validateMetadata(ProjectStore::metadata(next));
+    return next;
 }
 }

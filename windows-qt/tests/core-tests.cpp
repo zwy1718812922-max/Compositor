@@ -1717,6 +1717,27 @@ Start-Sleep -Seconds 120
         QVERIFY(persp.size().height()>55&&persp.size().height()<80);
         QCOMPARE(persp.layers[0].pixels.pixel(persp.size().width()/2,persp.size().height()/2),QColor(60,130,210,255));
     }
+    void frequencySeparationReconstructsOriginalAccurately() {
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({80,80},pool);
+        QImage img(80,80,QImage::Format_RGBA8888);
+        for(int y=0;y<80;++y)for(int x=0;x<80;++x){
+            const int checker=((x/4+y/4)&1)?24:-24;
+            img.setPixelColor(x,y,QColor(std::clamp(120+x+checker,0,255),std::clamp(110+y/2+checker,0,255),std::clamp(150-x/2+checker,0,255),255));
+        }
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        const QImage before=compositor::render(scene,QRect(0,0,80,80));
+        const Snapshot separated=buildFrequencySeparation(scene,4.0,pool);
+        QCOMPARE(int(separated.layers.size()),4); // original (hidden) + low + high + group
+        QVERIFY(!separated.layers.front().properties.value(QStringLiteral("visible")).toBool(true));
+        const QImage after=compositor::render(separated,QRect(0,0,80,80));
+        int maxDiff=0;
+        for(int y=8;y<72;++y)for(int x=8;x<72;++x){
+            const QColor a=before.pixelColor(x,y),b=after.pixelColor(x,y);
+            maxDiff=std::max({maxDiff,std::abs(a.red()-b.red()),std::abs(a.green()-b.green()),std::abs(a.blue()-b.blue())});
+        }
+        QVERIFY2(maxDiff<=3,qPrintable(QStringLiteral("Frequency separation reconstruction diff too large: %1").arg(maxDiff)));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

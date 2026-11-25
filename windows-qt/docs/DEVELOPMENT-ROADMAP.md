@@ -246,5 +246,5 @@
 - [x] **Step 10.3**：本地离线内容识别填充（Content-Aware Fill，复用多尺度 PatchMatch + Poisson/SOR 引擎对任意选区智能修补与单步撤销）
 - [x] **Step 10.4**：8 色独立 HSL 混色器（红/橙/黄/绿/青/蓝/紫/品红独立色相/饱和度/明度调节，支持非破坏性调整图层与直接调色）
 - [x] **Step 10.5**：裁剪工具进阶（一键拉直水平/垂直参考线自动旋正裁切 + 四角透视裁剪矫正，单步撤销）
-- [ ] **Step 10.6**：一键高低频磨皮架构（Frequency Separation，自动构建低频光影与高频纹理 `linear-light` 无损重建图层组）
+- [x] **Step 10.6**：一键高低频磨皮架构（Frequency Separation，自动构建低频光影与高频纹理 `linear-light` 无损重建图层组）
 - [ ] **Step 10.7**：将阶段一～十全部成果打包并静默覆盖安装至本机（含 SHA-256 与 `--diagnostics` 核验）

@@ -1566,6 +1566,28 @@ private slots:
         QVERIFY(doc->undo());
         QCOMPARE(doc->snapshot().size(),QSize(200,120));
     }
+    void frequencySeparationCreatesEditableGroupWithSingleUndo(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({100,100},pool);
+        QImage img(100,100,QImage::Format_RGBA8888);img.fill(QColor(190,150,130,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto doc=window.canvas()->document();
+        bool ran=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("frequency-separation-dialog"));
+            QVERIFY(dialog);
+            dialog->findChild<QDoubleSpinBox *>(QStringLiteral("freq-sep-radius"))->setValue(3.5);
+            ran=true;
+            dialog->accept();
+        });
+        window.findChild<QAction *>(QStringLiteral("frequencySeparation"))->trigger();
+        QVERIFY(ran);
+        QTRY_COMPARE_WITH_TIMEOUT(int(doc->snapshot().layers.size()),4,10000);
+        QCOMPARE(doc->snapshot().find(doc->snapshot().activeId())->properties.value(QStringLiteral("blend")).toString(),QStringLiteral("linear-light"));
+        QVERIFY(doc->undo());
+        QCOMPARE(int(doc->snapshot().layers.size()),1);
+        QVERIFY(doc->snapshot().layers[0].properties.value(QStringLiteral("visible")).toBool(true));
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

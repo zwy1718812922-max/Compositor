@@ -244,6 +244,54 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
             statusBar()->showMessage(QStringLiteral("已应用液化变形，可单步撤销。"),6000);
         });
     }));
+    filters->addAction(action(s("frequencySeparation"),QStringLiteral("高低频磨皮（一键搭建）…"),{},[this]{
+        if(!canvas())return;
+        QPointer<CanvasView> view=canvas();
+        view->finishText(true);view->cancelGesture();
+        const auto doc=view->document();
+        const auto snapshot=doc->snapshot();
+        const auto *layer=snapshot.find(snapshot.activeId());
+        if(!layer||layerLocked(snapshot,*layer)||!layerVisible(snapshot,*layer)){statusBar()->showMessage(QStringLiteral("请选择可见且未锁定的像素图层"),5000);return;}
+        if(layer->type()!=s("raster")||layer->properties.contains(s("smartObject"))||layer->pixels.isNull()){statusBar()->showMessage(QStringLiteral("请先栅格化图层再搭建高低频磨皮"),5000);return;}
+        QDialog dialog(this);
+        dialog.setObjectName(s("frequency-separation-dialog"));
+        dialog.setWindowTitle(QStringLiteral("高低频磨皮（一键搭建）"));
+        auto *lay=new QVBoxLayout(&dialog);
+        auto *form=new QFormLayout;
+        auto *radiusBox=new QDoubleSpinBox(&dialog);
+        radiusBox->setObjectName(s("freq-sep-radius"));
+        radiusBox->setRange(0.5,50.0);radiusBox->setSingleStep(0.5);radiusBox->setDecimals(1);radiusBox->setValue(4.0);radiusBox->setSuffix(QStringLiteral(" px"));
+        form->addRow(QStringLiteral("低频高斯模糊半径"),radiusBox);
+        auto *hint=new QLabel(QStringLiteral("将自动创建「高低频磨皮」图层组：\n• 低频 · 光影与色彩（磨皮、均匀肤色）\n• 高频 · 纹理与细节（线性光无损重建，可用修补/图章去瑕疵）"),&dialog);
+        hint->setWordWrap(true);
+        lay->addLayout(form);lay->addWidget(hint);
+        auto *btns=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+        btns->button(QDialogButtonBox::Ok)->setText(QStringLiteral("一键搭建"));
+        btns->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+        connect(btns,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(btns,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        lay->addWidget(btns);
+        if(dialog.exec()!=QDialog::Accepted||!view||canvas()!=view)return;
+        const double radius=radiusBox->value();
+        const auto rev=doc->revision();
+        const auto pool=pool_;
+        const QSize sz=layer->pixels.size();
+        const qint64 reservation=std::clamp(qint64(sz.width())*sz.height()*12,16LL*1024*1024,256LL*1024*1024);
+        auto outSnap=std::make_shared<Snapshot>();
+        jobs_.submit(doc->id(),QStringLiteral("高低频磨皮"),reservation,[snapshot,radius,pool,outSnap](const Scheduler::Cancellation &cancel)->QVariant{
+            *outSnap=buildFrequencySeparation(snapshot,radius,pool,[cancel]{return cancel->load();});
+            return true;
+        },[this,view,doc,rev,outSnap](const Scheduler::Result &res){
+            if(res.cancelled||!view||closingDocuments_.contains(doc->id()))return;
+            if(!res.error.isEmpty()){statusBar()->showMessage(res.error,10000);return;}
+            if(doc->revision()!=rev||doc->inTransaction()){statusBar()->showMessage(QStringLiteral("搭建期间文档已更改，请重试。"),8000);return;}
+            Snapshot next=std::move(*outSnap);
+            doc->edit(QStringLiteral("一键高低频磨皮"),[&](Snapshot &state){state=std::move(next);});
+            view->refreshPreview();
+            refresh();
+            statusBar()->showMessage(QStringLiteral("已搭建「高低频磨皮」图层组，可单步撤销。"),6000);
+        });
+    }));
     filters->addAction(action(s("removeBackground"),QStringLiteral("AI 移除背景…"),{},[this]{subjectDialog();}));filters->addAction(action(s("selectSubject"),QStringLiteral("AI 选择主体…"),{},[this]{subjectDialog(true);}));
     const auto filterDefinitions=definitions.value(s("filters")).toObject();for(auto it=filterDefinitions.begin();it!=filterDefinitions.end();++it){const auto kind=it.key();filters->addAction(action(s("filter:")+kind,it.value().toObject().value(s("name")).toString()+QStringLiteral("…"),{},[this,kind]{editFilterStack(kind);}));}
     auto *adjustments=menuBar()->addMenu(QStringLiteral("图像调整"));auto *newAdjustments=layerMenu->addMenu(QStringLiteral("新建调整图层"));const auto adjustmentDefinitions=definitions.value(s("adjustments")).toObject();
