@@ -501,6 +501,26 @@ void CanvasView::commitCropTool(){
     }
     if(cropRequested)cropRequested(cropRectangle.isEmpty()?selection.bounds():cropRectangle);
 }
+void CanvasView::clearMeasurement(){
+    measureActive=false;measureDragging_=false;update();if(changed)changed();
+}
+bool CanvasView::addColorSampler(QPointF docPoint){
+    const QSize sz=document_->snapshot().size();
+    const QPointF clamped(std::clamp(docPoint.x(),0.,double(std::max(0,sz.width()-1))),std::clamp(docPoint.y(),0.,double(std::max(0,sz.height()-1))));
+    const double hitDist=12./std::max(0.05,zoom_);
+    for(int i=0;i<colorSamplers.size();++i){
+        if(QLineF(colorSamplers[i],clamped).length()<=hitDist){colorSamplers[i]=clamped;update();if(changed)changed();return true;}
+    }
+    if(colorSamplers.size()>=4)return false;
+    colorSamplers.append(clamped);
+    update();
+    if(changed)changed();
+    return true;
+}
+void CanvasView::clearColorSamplers(){
+    if(colorSamplers.isEmpty())return;
+    colorSamplers.clear();update();if(changed)changed();
+}
 void CanvasView::finishColorSelection(){
     if(!scheduler)throw std::runtime_error("Selection scheduler is unavailable");
     const auto snapshot=document_->snapshot();const auto revision=document_->revision();const auto serial=++selectionSerial_;const auto mode=selectionGestureMode_;auto seeds=std::move(selectionSeeds_);const bool all=selectionAllLayers,quick=tool==s("quickSelect"),contiguous=quick||selectionContiguous;const int tolerance=selectionTolerance,selectionWidth=selectionDiameter;
@@ -757,6 +777,51 @@ void CanvasView::paintOverlays(QPainter &painter){
         painter.setBrush(QColor(s("#73a5ff")));painter.setPen(QPen(Qt::white,1.2/zoom_));
         for(const auto &pt:perspectiveQuad)painter.drawRect(QRectF(pt.x()-hr,pt.y()-hr,hr*2.,hr*2.));
     }
+    if(measureActive){
+        painter.setPen(QPen(QColor(0,0,0,180),3./zoom_));painter.drawLine(measureStart,measureEnd);
+        painter.setPen(QPen(QColor(s("#ffd644")),1.5/zoom_));painter.drawLine(measureStart,measureEnd);
+        const double cr=5./zoom_;
+        for(const QPointF &pt:{measureStart,measureEnd}){
+            painter.setPen(QPen(Qt::black,2.5/zoom_));
+            painter.drawLine(QPointF(pt.x()-cr,pt.y()),QPointF(pt.x()+cr,pt.y()));
+            painter.drawLine(QPointF(pt.x(),pt.y()-cr),QPointF(pt.x(),pt.y()+cr));
+            painter.setPen(QPen(QColor(s("#ffd644")),1.3/zoom_));
+            painter.drawLine(QPointF(pt.x()-cr,pt.y()),QPointF(pt.x()+cr,pt.y()));
+            painter.drawLine(QPointF(pt.x(),pt.y()-cr),QPointF(pt.x(),pt.y()+cr));
+        }
+        const double dx=measureEnd.x()-measureStart.x(),dy=measureEnd.y()-measureStart.y();
+        const double dist=std::hypot(dx,dy);
+        const double ang=std::atan2(dy,dx)*180./3.14159265358979323846;
+        painter.save();
+        painter.translate((measureStart+measureEnd)*0.5);painter.scale(1./zoom_,1./zoom_);
+        const QString badge=QStringLiteral("D:%1px  ΔX:%2  ΔY:%3  %4°").arg(dist,0,'f',1).arg(dx,0,'f',1).arg(dy,0,'f',1).arg(ang,0,'f',1);
+        const QRectF bg(8,-22,220,20);
+        painter.fillRect(bg,QColor(20,24,30,215));
+        painter.setPen(QColor(s("#ffd644")));
+        painter.drawText(bg,Qt::AlignCenter,badge);
+        painter.restore();
+    }
+    if(!colorSamplers.isEmpty()){
+        const double cr=6./zoom_;
+        for(int i=0;i<colorSamplers.size();++i){
+            const QPointF pt=colorSamplers[i];
+            painter.setPen(QPen(Qt::black,2.4/zoom_));painter.setBrush(Qt::NoBrush);
+            painter.drawEllipse(pt,cr*0.65,cr*0.65);
+            painter.drawLine(QPointF(pt.x()-cr,pt.y()),QPointF(pt.x()+cr,pt.y()));
+            painter.drawLine(QPointF(pt.x(),pt.y()-cr),QPointF(pt.x(),pt.y()+cr));
+            painter.setPen(QPen(QColor(s("#4de8ff")),1.2/zoom_));
+            painter.drawEllipse(pt,cr*0.65,cr*0.65);
+            painter.drawLine(QPointF(pt.x()-cr,pt.y()),QPointF(pt.x()+cr,pt.y()));
+            painter.drawLine(QPointF(pt.x(),pt.y()-cr),QPointF(pt.x(),pt.y()+cr));
+            painter.save();
+            painter.translate(pt);painter.scale(1./zoom_,1./zoom_);
+            const QRectF tag(7,-15,22,15);
+            painter.fillRect(tag,QColor(20,24,30,215));
+            painter.setPen(QColor(s("#4de8ff")));
+            painter.drawText(tag,Qt::AlignCenter,QStringLiteral("#%1").arg(i+1));
+            painter.restore();
+        }
+    }
     paintSelectionOverlay(painter);
     if(dragging_&&tool==s("quickSelect")&&!selectionSeeds_.empty()){QPainterPath path;path.moveTo(selectionSeeds_.front());for(const auto &point:selectionSeeds_)path.lineTo(point);painter.setPen(QPen(QColor(70,140,255,90),selectionDiameter,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));painter.drawPath(path);}
     painter.restore();
@@ -954,6 +1019,16 @@ void CanvasView::mousePressEvent(QMouseEvent *event) {
     setFocus(); const auto point = documentPoint(event->position()); start_ = last_ = point;
     if(event->button()==Qt::RightButton&&curveDraft_){try{finishCurve();}catch(const std::exception &e){if(error)error(QString::fromUtf8(e.what()));}return;}
     if (event->button() != Qt::LeftButton) return;
+    if(tool==s("measure")){measureStart=measureEnd=point;measureActive=true;measureDragging_=true;dragging_=true;update();if(changed)changed();return;}
+    if(tool==s("eyedropper")&&event->modifiers().testFlag(Qt::ShiftModifier)){
+        if(event->modifiers().testFlag(Qt::AltModifier)){
+            const double hitDist=14./std::max(0.05,zoom_);
+            for(int i=0;i<colorSamplers.size();++i){if(QLineF(colorSamplers[i],point).length()<=hitDist){colorSamplers.removeAt(i);update();if(changed)changed();return;}}
+            return;
+        }
+        addColorSampler(point);
+        return;
+    }
     if(tool==s("eyedropper")||colorPicking()||((tool==s("brush")||tool==s("eraser"))&&event->modifiers().testFlag(Qt::AltModifier))){startColorSample(point,event->modifiers().testFlag(Qt::AltModifier)&&tool==s("eyedropper"));return;}
     try {
         cancelSelection();
@@ -1060,6 +1135,16 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event) {
         else if (toneBrushTool()) toneBrushTo(point);
         else if (smudgeTool()) smudgeTo(point);
         else if (tool == s("select")||tool==s("objectSelect")) { const auto &snap=document_->snapshot();auto pool=!snap.layers.empty()&&!snap.layers.front().pixels.isNull()?snap.layers.front().pixels.pool():std::make_shared<PagePool>();selection = selectionBaseline_.combined(Selection(QRectF(start_,selectionRatio>0?QPointF(point.x(),start_.y()+(point.y()<start_.y()?-1:1)*std::abs(point.x()-start_.x())/selectionRatio):point).normalized().toAlignedRect()),selectionGestureMode_,snap.size(),pool);update(); }
+        else if(tool==s("measure")&&measureDragging_){
+            QPointF endPt=point;
+            if(event->modifiers().testFlag(Qt::ShiftModifier)){
+                const double dx=point.x()-measureStart.x(),dy=point.y()-measureStart.y();
+                const double len=std::hypot(dx,dy);
+                const double snapped=std::round(std::atan2(dy,dx)/(3.14159265358979323846/4.))*(3.14159265358979323846/4.);
+                endPt=QPointF(measureStart.x()+std::cos(snapped)*len,measureStart.y()+std::sin(snapped)*len);
+            }
+            measureEnd=endPt;update();if(changed)changed();
+        }
         else if(tool==s("crop")){
             if(cropMode==s("straighten")&&straightenDragging_){straightenEnd_=point;update();}
             else if(cropMode==s("perspective")&&perspectiveHandle_>=0){perspectiveQuad[size_t(perspectiveHandle_)]=point;update();}
@@ -1095,6 +1180,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event) {
         return;
     }
     if(perspectiveHandle_>=0){perspectiveHandle_=-1;update();return;}
+    if(measureDragging_){measureDragging_=false;update();if(changed)changed();return;}
     if(deformationDragging_||pivotDragging_){deformationDragging_=pivotDragging_=false;notify();return;}
     if(retouchTool()){finishRetouch();notify();return;}
     if(manualSelectionTool()){if(!polygonSelecting_)finishManualSelection();return;}
@@ -1152,7 +1238,7 @@ static QString shortcutTool(const QKeyEvent *event){
     switch(event->key()){case Qt::Key_L:return s("lasso");case Qt::Key_J:return s("spotHeal");case Qt::Key_K:return s("dodge");case Qt::Key_N:return s("smudge");case Qt::Key_S:return s("clone");case Qt::Key_V:return s("move");case Qt::Key_B:return s("brush");case Qt::Key_E:return s("eraser");case Qt::Key_T:return s("text");case Qt::Key_U:return s("rect");case Qt::Key_O:return s("ellipse");case Qt::Key_M:return s("select");case Qt::Key_C:return s("crop");case Qt::Key_G:return s("gradient");case Qt::Key_P:return s("penInterpolate");case Qt::Key_W:return s("objectSelect");case Qt::Key_I:return s("eyedropper");case Qt::Key_H:return s("hand");default:return {};}
 }
 QString CanvasView::toolShortcutTarget(int key,bool cycle)const{
-    const QHash<int,QStringList> groups{{Qt::Key_M,{s("select"),s("ellipseSelect")}},{Qt::Key_L,{s("lasso"),s("polygonLasso"),s("selectionBrush")}},{Qt::Key_W,{s("objectSelect"),s("quickSelect"),s("wand")}},{Qt::Key_J,{s("spotHeal"),s("heal")}},{Qt::Key_K,{s("dodge"),s("burn"),s("sponge")}}};if(groups.contains(key)){const auto list=groups.value(key);return cycle?list[(list.indexOf(tool)+1)%list.size()]:preferredToolGroups.value(key,list.first());}
+    const QHash<int,QStringList> groups{{Qt::Key_M,{s("select"),s("ellipseSelect")}},{Qt::Key_L,{s("lasso"),s("polygonLasso"),s("selectionBrush")}},{Qt::Key_W,{s("objectSelect"),s("quickSelect"),s("wand")}},{Qt::Key_J,{s("spotHeal"),s("heal")}},{Qt::Key_K,{s("dodge"),s("burn"),s("sponge")}},{Qt::Key_I,{s("eyedropper"),s("measure")}}};if(groups.contains(key)){const auto list=groups.value(key);return cycle?list[(list.indexOf(tool)+1)%list.size()]:preferredToolGroups.value(key,list.first());}
 
     if(key==Qt::Key_P)return cycle?(tool==s("penControl")?s("penInterpolate"):s("penControl")):preferredPenTool;
     if(key==Qt::Key_V)return cycle?(tool==s("artboard")?s("move"):s("artboard")):s("move");

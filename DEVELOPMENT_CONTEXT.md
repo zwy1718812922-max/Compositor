@@ -50,7 +50,13 @@
   - `bea5fda`（Step 10.5）：裁剪工具升级——新增裁剪选项栏 `crop-options`，支持「普通裁剪」「一键拉直（拖参考线自动旋正并内接裁切零黑边）」「透视裁剪（4 角拖拽 + 3×3 透视网格单应性矫正）」，均支持单步撤销。
   - `8432924`（Step 10.6）：新增「滤镜 → 高低频磨皮（一键搭建）…」（`frequencySeparation`），同时补齐 `linear-light`（线性光）混合模式与 PSD `lLit` 双向支持；一键生成「高低频磨皮」图层组（「低频 · 光影与色彩」+「高频 · 纹理与细节」`linear-light` 无损重建 ≤ 3/255），隐藏原图非破坏性保留并支持单步撤销。
   - Step 10.7：通过 `windows-qt/scripts/package.py` 生成最新不含私密源码的原生候选安装包（`dist/candidate-20261125-161721/PrismPhotoStudio-0.18.32-x64-Native-Setup.exe`，含 `imageformats/qwebp.dll`），静默覆盖安装至 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native`；校验安装版与构建版 `PrismPhotoStudio.exe` SHA-256 完全一致（`991D18F7746E6D4D99A06DCE745E2DC50D8FD93390ED8BFB9D302097FF59C46F`），并在隔离系统 `PATH` 下运行 `--diagnostics` 通过（`RC=0`，`chineseQtTranslations=true`），未触碰 `CompositorZH-Lite`、用户工程或用户设置。
-- **下一步**：可在本地原生版中直接体验阶段一～十全部新功能；后续按需推进阶段五（`release-check.py` 一键发布与隐私审计流水线）或开启新一轮功能迭代。
+- **阶段十一（自动调色/白平衡、三色轮色彩分级、文字变形、存储/载入选区、测距标尺与取样点）已完成（5 个独立提交）**：
+  - `2e11bfd`（Step 11.1）：新增一键「自动色调 / 自动色阶（`Ctrl+Shift+L`）」「自动对比度（`Ctrl+Alt+Shift+L`）」「自动白平衡（`Ctrl+Shift+B`）」（自动创建可编辑非破坏性调整图层）以及「白平衡 / 色温色调（`whiteBalance`）」调整与中性灰吸管校正。
+  - `ca6be2c`（Step 11.2）：新增「色彩分级（三色轮）」（`colorGrading`），提供阴影/中间调/高光交互色轮控件、明度/混合度/明暗平衡滑块，支持调整面板、非破坏性调整图层与 `.ccompx` 持久化（`adjustment_panel_tests` 6/6 全绿）。
+  - `cc7cfdf`（Step 11.3）：新增非破坏性「文字变形（`textWarp`）」（弧形/拱形/旗帜/波浪/凸起，支持弯曲度与水平/垂直扭曲），2× 超采样抗锯齿渲染，保持双击可编辑与 `.ccompx` 持久化。
+  - `5f16789`（Step 11.4）：新增「选择 → 存储选区… / 载入选区…」，将命名选区以 PNG 压缩 Alpha 存入 `.ccompx` 工程，支持替换/加选/减选/交叉与删除（单步撤销）。
+  - Step 11.5：新增「标尺测距（`measure`，与吸管同组 `I`/`Shift+I`）」工具（实时 HUD 距离/ΔX/ΔY/角度、`Shift` 45° 吸附、一键按角度拉直）与画布固定颜色取样点（吸管 `Shift+点击` 固定最多 4 点 `#1–#4`，`Alt+Shift+点击` 移除，在「信息」面板实时更新 RGB/HSL/HEX 数值；`panel_workspace_tests` 9/9 全绿）。
+- **下一步**：如需将阶段十一成果同步到本机安装目录，执行打包与静默覆盖安装即可；后续也可继续推进批处理动作预设或阶段五发布审计流水线。
 
 ## 待开发需求 API 图像处理三服务商（2026-11-07）
 

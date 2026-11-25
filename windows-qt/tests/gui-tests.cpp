@@ -1700,6 +1700,39 @@ private slots:
         QVERIFY(deletedOk);
         QCOMPARE(doc->snapshot().properties.value(QStringLiteral("savedSelections")).toArray().size(),0);
     }
+    void measureRulerToolAndPinnedColorSamplersUpdateInfoDock(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({200,120},pool);
+        QImage img(200,120,QImage::Format_RGBA8888);
+        for(int y=0;y<120;++y)for(int x=0;x<200;++x)img.setPixelColor(x,y,x<100?QColor(210,40,40,255):QColor(40,180,90,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        // Pin 2 color samplers and verify Info dock displays live RGB/HSL for both.
+        QVERIFY(view->addColorSampler({30,60}));
+        QVERIFY(view->addColorSampler({150,60}));
+        QCOMPARE(view->colorSamplers.size(),2);
+        auto *infoLabel=window.findChild<QLabel *>(QStringLiteral("document-information"));
+        QVERIFY(infoLabel);
+        QVERIFY(infoLabel->text().contains(QStringLiteral("#1")));
+        QVERIFY(infoLabel->text().contains(QStringLiteral("210,40,40")));
+        QVERIFY(infoLabel->text().contains(QStringLiteral("#2")));
+        QVERIFY(infoLabel->text().contains(QStringLiteral("40,180,90")));
+        // Switch to Measure tool, set a tilted measurement, verify readout and one-click straighten.
+        window.findChild<QAction *>(QStringLiteral("tool-measure"))->trigger();
+        auto *measureBar=window.findChild<QToolBar *>(QStringLiteral("measure-options"));
+        QVERIFY(measureBar&&measureBar->isVisible());
+        view->measureStart={20,50};view->measureEnd={180,64};view->measureActive=true;
+        window.refresh();
+        auto *readout=window.findChild<QLabel *>(QStringLiteral("measure-readout"));
+        QVERIFY(readout&&readout->text().contains(QStringLiteral("D:")));
+        window.findChild<QPushButton *>(QStringLiteral("measure-straighten"))->click();
+        QVERIFY(doc->snapshot().size()!=QSize(200,120));
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().size(),QSize(200,120));
+        // Clear samplers cleanly.
+        view->clearColorSamplers();
+        QCOMPARE(view->colorSamplers.size(),0);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

@@ -174,6 +174,12 @@ public:
     std::function<void(std::array<QPointF,4>)> perspectiveCropRequested;
     void setCropMode(const QString &mode);
     void commitCropTool();
+    bool measureActive=false;
+    QPointF measureStart,measureEnd;
+    void clearMeasurement();
+    QList<QPointF> colorSamplers;
+    bool addColorSampler(QPointF docPoint);
+    void clearColorSamplers();
     std::function<void(QRect,QString)> objectSelectionRequested;
     int selectionTolerance=32,selectionDiameter=30;
     bool selectionContiguous=true,selectionAllLayers=false;
@@ -247,6 +253,7 @@ private:
     bool straightenDragging_=false;
     QPointF straightenStart_,straightenEnd_;
     int perspectiveHandle_=-1;
+    bool measureDragging_=false;
     void paintCanvas(QPainter &painter,bool content=true,bool overlays=true);
     std::unique_ptr<TranslationPlan> moveTranslation_;
     struct MoveScene;

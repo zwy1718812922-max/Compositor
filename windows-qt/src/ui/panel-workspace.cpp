@@ -207,7 +207,7 @@ void PanelWorkspace::initialize(QMenu *menu){
     compactInitialColumn_=settings_->value(s("panels/compactWidthsVersion")).toInt()<1;
     ready_=true;
     menu->clear();
-    for(const auto &id:{s("swatches-dock"),s("properties-dock"),s("mask-dock"),s("brush-dock"),s("layers-dock"),s("history-dock"),s("information-dock"),s("histogram-dock"),s("character-dock"),s("paragraph-dock"),s("adjustments-dock"),s("cloud-ai-dock"),s("canvas-dock")}){
+    for(const auto &id:{s("swatches-dock"),s("properties-dock"),s("mask-dock"),s("brush-dock"),s("layers-dock"),s("history-dock"),s("information-dock"),s("histogram-dock"),s("navigator-dock"),s("character-dock"),s("paragraph-dock"),s("adjustments-dock"),s("cloud-ai-dock"),s("canvas-dock")}){
         auto *dock=findDockWidget(id);menu->addAction(dock->toggleViewAction());
         const QHash<QString,QString> keys{{s("brush-dock"),s("F5")},{s("layers-dock"),s("F7")},{s("information-dock"),s("F8")}};
         if(keys.contains(id)){dock->toggleViewAction()->setShortcut(QKeySequence(keys.value(id)));parentWidget()->addAction(dock->toggleViewAction());}
