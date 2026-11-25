@@ -1513,6 +1513,34 @@ private slots:
         QVERIFY(doc->undo());
         QCOMPARE(doc->snapshot().layers[0].pixels.pixel(64,64),QColor(220,25,25,255));
     }
+    void hslMixerAdjustmentLayerModifiesTargetBandOnly(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({100,100},pool);
+        QImage img(100,100,QImage::Format_RGBA8888);
+        for(int y=0;y<100;++y)for(int x=0;x<100;++x)img.setPixelColor(x,y,x<50?QColor(220,35,35,255):QColor(35,85,220,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto doc=window.canvas()->document();
+        bool ran=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("adjustment-dialog"));
+            QVERIFY(dialog);
+            auto *band=dialog->findChild<QComboBox *>(QStringLiteral("parameter-hslMixer-band"));
+            auto *sat=dialog->findChild<QDoubleSpinBox *>(QStringLiteral("parameter-hslMixer-sat"));
+            QVERIFY(band&&sat);
+            band->setCurrentIndex(band->findData(QStringLiteral("red")));
+            sat->setValue(-100);
+            ran=true;
+            dialog->accept();
+        });
+        window.findChild<QAction *>(QStringLiteral("adjustment:hslMixer"))->trigger();
+        QVERIFY(ran);
+        QCOMPARE(int(doc->snapshot().layers.size()),2);
+        const QImage rendered=compositor::render(doc->snapshot(),QRect(0,0,100,100));
+        // Red half desaturated to gray; blue half stays vividly blue.
+        const QColor leftC=rendered.pixelColor(25,50),rightC=rendered.pixelColor(75,50);
+        QVERIFY(std::abs(leftC.red()-leftC.green())<=3&&std::abs(leftC.green()-leftC.blue())<=3);
+        QVERIFY(rightC.blue()>200&&rightC.red()<60);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

@@ -87,7 +87,15 @@ static QJsonObject parseCube(const QString &text,const QString &name){QJsonObjec
 QJsonObject editableAdjustmentValues(const QString &kind,QJsonObject values){
     if(kind==s("curves")&&!values.contains(s("points"))){values[s("interpolation")]=s("smooth");QJsonArray points;const int segments=values.value(s("amount")).toDouble()==0?1:16;for(int i=0;i<=segments;++i){const double input=std::round(i/double(segments)*255),x=input/255,output=std::clamp(255*(x+values.value(s("amount")).toDouble()/100*(3*x*x-2*x*x*x-x)),0.,255.);points.append(QJsonArray{input,output});}values[s("points")]=QJsonObject{{s("rgb"),points}};}
     if(kind==s("photo")||kind==s("gradientMap")){if(!values.contains(s("color")))values[s("color")]=kind==s("gradientMap")?s("#000000"):s("#ec8d32");if(!values.contains(s("color2")))values[s("color2")]=s("#ffffff");}
-    if(kind==s("selective")&&!values.contains(s("range")))values[s("range")]=s("neutrals");return values;
+    if(kind==s("selective")&&!values.contains(s("range")))values[s("range")]=s("neutrals");
+    if(kind==s("hslMixer")){
+        QJsonObject bands=values.value(s("bands")).toObject();
+        for(const char *k:{"red","orange","yellow","green","cyan","blue","purple","magenta"}){
+            if(!bands.contains(s(k))||bands.value(s(k)).toArray().size()!=3)bands[s(k)]=QJsonArray{0,0,0};
+        }
+        values[s("bands")]=bands;
+    }
+    return values;
 }
 void adjustmentFields(QFormLayout *form,const QJsonObject &definition,QJsonObject values,const std::function<void(QJsonObject)> &change,const QString &kind){
     auto state=std::make_shared<QJsonObject>(editableAdjustmentValues(kind,std::move(values)));
@@ -145,6 +153,59 @@ void adjustmentFields(QFormLayout *form,const QJsonObject &definition,QJsonObjec
         }
     }
     if(kind==s("selective")){auto *combo=new QComboBox;combo->setObjectName(s("parameter-range"));const QStringList labels{QStringLiteral("红色"),QStringLiteral("中性色"),QStringLiteral("黑色"),QStringLiteral("白色")},keys{s("reds"),s("neutrals"),s("blacks"),s("whites")};for(int i=0;i<keys.size();++i)combo->addItem(labels[i],keys[i]);combo->setCurrentIndex(std::max(0,combo->findData(state->value(s("range")).toString(s("neutrals")))));form->addRow(QStringLiteral("颜色范围"),combo);QObject::connect(combo,&QComboBox::currentIndexChanged,form,[state,change,combo]{(*state)[s("range")]=combo->currentData().toString();change(*state);});}
+    if(kind==s("hslMixer")){
+        auto *bandCombo=new QComboBox;
+        bandCombo->setObjectName(s("parameter-hslMixer-band"));
+        const std::vector<std::tuple<QString,QString,QColor>> bandsMeta{
+            {s("red"),QStringLiteral("红色 (Red)"),QColor(225,55,55)},
+            {s("orange"),QStringLiteral("橙色 (Orange)"),QColor(235,140,45)},
+            {s("yellow"),QStringLiteral("黄色 (Yellow)"),QColor(230,210,50)},
+            {s("green"),QStringLiteral("绿色 (Green)"),QColor(65,195,85)},
+            {s("cyan"),QStringLiteral("青色 (Cyan)"),QColor(45,195,215)},
+            {s("blue"),QStringLiteral("蓝色 (Blue)"),QColor(60,125,235)},
+            {s("purple"),QStringLiteral("紫色 (Purple)"),QColor(150,85,225)},
+            {s("magenta"),QStringLiteral("品红 (Magenta)"),QColor(225,70,175)}
+        };
+        for(const auto &[key,label,swatch]:bandsMeta){
+            QPixmap px(12,12);px.fill(swatch);
+            bandCombo->addItem(QIcon(px),label,key);
+        }
+        form->addRow(QStringLiteral("目标色相"),bandCombo);
+        auto *hueBox=new EditorNumber;hueBox->setObjectName(s("parameter-hslMixer-hue"));hueBox->setRange(-180,180);hueBox->setSingleStep(1);hueBox->setDecimals(0);
+        auto *satBox=new EditorNumber;satBox->setObjectName(s("parameter-hslMixer-sat"));satBox->setRange(-100,100);satBox->setSingleStep(1);satBox->setDecimals(0);
+        auto *lumBox=new EditorNumber;lumBox->setObjectName(s("parameter-hslMixer-lum"));lumBox->setRange(-100,100);lumBox->setSingleStep(1);lumBox->setDecimals(0);
+        form->addRow(QStringLiteral("色相"),hueBox);
+        form->addRow(QStringLiteral("饱和度"),satBox);
+        form->addRow(QStringLiteral("明度"),lumBox);
+        auto *resetBand=new QPushButton(QStringLiteral("重置当前色相"));
+        resetBand->setObjectName(s("parameter-hslMixer-reset-band"));
+        form->addRow(QString(),resetBand);
+        const auto syncFromBand=[state,bandCombo,hueBox,satBox,lumBox]{
+            const auto key=bandCombo->currentData().toString();
+            const auto arr=state->value(s("bands")).toObject().value(key).toArray();
+            const QSignalBlocker bh(hueBox),bs(satBox),bl(lumBox);
+            hueBox->setValue(arr.size()==3?arr[0].toDouble():0.);
+            satBox->setValue(arr.size()==3?arr[1].toDouble():0.);
+            lumBox->setValue(arr.size()==3?arr[2].toDouble():0.);
+        };
+        const auto commitBand=[state,change,bandCombo,hueBox,satBox,lumBox]{
+            const auto key=bandCombo->currentData().toString();
+            QJsonObject bands=state->value(s("bands")).toObject();
+            bands[key]=QJsonArray{hueBox->value(),satBox->value(),lumBox->value()};
+            (*state)[s("bands")]=bands;
+            change(*state);
+        };
+        syncFromBand();
+        QObject::connect(bandCombo,&QComboBox::currentIndexChanged,form,syncFromBand);
+        QObject::connect(hueBox,&QDoubleSpinBox::valueChanged,form,commitBand);
+        QObject::connect(satBox,&QDoubleSpinBox::valueChanged,form,commitBand);
+        QObject::connect(lumBox,&QDoubleSpinBox::valueChanged,form,commitBand);
+        QObject::connect(resetBand,&QPushButton::clicked,form,[syncFromBand,commitBand,hueBox,satBox,lumBox]{
+            {const QSignalBlocker bh(hueBox),bs(satBox),bl(lumBox);hueBox->setValue(0);satBox->setValue(0);lumBox->setValue(0);}
+            commitBand();
+            syncFromBand();
+        });
+    }
     if(kind==s("lookup")||kind==s("lut")||definition.value(s("name")).toString().contains(QStringLiteral("LUT"))||state->contains(s("lut"))){auto *button=new QPushButton(state->value(s("lut")).toObject().value(s("name")).toString(QStringLiteral("导入 .cube LUT…")));button->setObjectName(s("parameter-lut"));form->addRow(button);auto *error=new QLabel;error->setObjectName(s("parameter-lut-error"));error->setWordWrap(true);form->addRow(error);QPointer<QPushButton> safeButton(button);QPointer<QLabel> safeError(error);QObject::connect(button,&QPushButton::clicked,form,[state,change,safeButton,safeError]{if(!safeButton)return;const auto path=QFileDialog::getOpenFileName(safeButton,QStringLiteral("导入 LUT"),{},s("3D LUT (*.cube)"));if(path.isEmpty()||!safeButton)return;try{QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>32*1024*1024)throw std::runtime_error("Cannot read LUT (maximum 32 MiB)");const auto lut=parseCube(QString::fromUtf8(file.readAll()),QFileInfo(path).fileName());(*state)[s("lut")]=lut;if(safeButton)safeButton->setText(lut.value(s("name")).toString());if(safeError)safeError->clear();change(*state);}catch(const std::exception &exception){if(safeError)safeError->setText(QStringLiteral("LUT 导入失败：")+QString::fromUtf8(exception.what()));}});}
 
 }

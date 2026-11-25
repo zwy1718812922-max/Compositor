@@ -1666,6 +1666,31 @@ Start-Sleep -Seconds 120
         QCOMPARE(out.pixelColor(10,10),QColor(80,150,210,255));
         QCOMPARE(out.pixelColor(53,64),QColor(80,150,210,255));
     }
+    void hslMixerEightColorBandsAndPersistence() {
+        QImage swatches(3,1,QImage::Format_RGBA8888);
+        swatches.setPixelColor(0,0,QColor(220,40,40,255));   // Pure Red (0 deg)
+        swatches.setPixelColor(1,0,QColor(40,80,220,255));   // Pure Blue (~226 deg)
+        swatches.setPixelColor(2,0,QColor(128,128,128,255)); // Neutral gray
+        QJsonObject bands;
+        bands[QStringLiteral("red")]=QJsonArray{60,-20,25};  // Shift red toward yellow & brighten
+        const QImage out=adjustImage(swatches,QStringLiteral("hslMixer"),QJsonObject{{QStringLiteral("bands"),bands}});
+        // Red pixel shifted toward yellow (green increases strongly).
+        QVERIFY(out.pixelColor(0,0).green()>140);
+        // Blue pixel and neutral gray stay untouched!
+        QCOMPARE(out.pixelColor(1,0),QColor(40,80,220,255));
+        QCOMPARE(out.pixelColor(2,0),QColor(128,128,128,255));
+        // Roundtrip persistence as an adjustment layer in .ccompx.
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({64,64},pool);
+        Layer adj{baseLayer(QStringLiteral("adjustment"),QStringLiteral("8色 HSL 混色器")),{},{}};
+        adj.properties[QStringLiteral("adjustment")]=QJsonObject{{QStringLiteral("kind"),QStringLiteral("hslMixer")},{QStringLiteral("values"),QJsonObject{{QStringLiteral("bands"),bands}}}};
+        scene.layers.push_back(adj);
+        QTemporaryDir dir;const auto path=dir.filePath(QStringLiteral("hsl-mixer.ccompx"));
+        ProjectStore::save(path,scene);
+        const auto loaded=ProjectStore::load(path,pool);
+        QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("kind")).toString(),QStringLiteral("hslMixer"));
+        QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("values")).toObject().value(QStringLiteral("bands")).toObject().value(QStringLiteral("red")).toArray()[0].toDouble(),60.);
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

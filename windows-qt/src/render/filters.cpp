@@ -52,6 +52,19 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
         }
     }
     const double lutAmount=parameter(p,"amount",hasLut?100:50)/100;
+    std::array<std::array<double,3>,8> hslBands{};
+    bool hslMixerActive=false;
+    if(kind==s("hslMixer")){
+        static const std::array<const char *,8> bandKeys{"red","orange","yellow","green","cyan","blue","purple","magenta"};
+        const auto bandsObj=p.value(s("bands")).toObject();
+        for(size_t i=0;i<8;++i){
+            const auto arr=bandsObj.value(s(bandKeys[i])).toArray();
+            if(arr.size()==3){
+                hslBands[i]={std::clamp(arr[0].toDouble(),-180.,180.),std::clamp(arr[1].toDouble(),-100.,100.),std::clamp(arr[2].toDouble(),-100.,100.)};
+                if(std::abs(hslBands[i][0])>1e-6||std::abs(hslBands[i][1])>1e-6||std::abs(hslBands[i][2])>1e-6)hslMixerActive=true;
+            }
+        }
+    }
 
     for (int y=0;renderingContinues(y,image.height());++y) {for (int x=0;x<image.width();++x) {
         auto *pixel = image.scanLine(y)+x*4; const double r=pixel[0],g=pixel[1],b=pixel[2],l=r*.2126+g*.7152+b*.0722; std::array<double,3> rgb{r,g,b};
@@ -68,6 +81,46 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
         else if (kind == s("hue")) {
             rgb={(.213+.787*hueCo-.213*hueSi)*r+(.715-.715*hueCo-.715*hueSi)*g+(.072-.072*hueCo+.928*hueSi)*b,(.213-.213*hueCo+.143*hueSi)*r+(.715+.285*hueCo+.140*hueSi)*g+(.072-.072*hueCo-.283*hueSi)*b,(.213-.213*hueCo-.787*hueSi)*r+(.715-.715*hueCo+.715*hueSi)*g+(.072+.928*hueCo+.072*hueSi)*b};
             map([&](double v) { return (l+(v-l)*hueSat)*(1-std::abs(hueLight))+(hueLight>0?255*hueLight:0); });
+        }
+        else if (kind == s("hslMixer")) {
+            if(hslMixerActive){
+                const double rn=r/255.,gn=g/255.,bn=b/255.;
+                const double cmax=std::max({rn,gn,bn}),cmin=std::min({rn,gn,bn}),delta=cmax-cmin;
+                const double lum=0.5*(cmax+cmin);
+                const double sat=delta>1e-6?delta/(1.-std::abs(2.*lum-1.)):0.;
+                if(sat>1e-4){
+                    double hue=0.;
+                    if(cmax==rn)hue=60.*std::fmod((gn-bn)/delta+6.,6.);
+                    else if(cmax==gn)hue=60.*((bn-rn)/delta+2.);
+                    else hue=60.*((rn-gn)/delta+4.);
+                    static constexpr std::array<double,8> centers{0.,30.,60.,120.,180.,240.,275.,315.};
+                    int i0=7,i1=0;
+                    double t=0.;
+                    for(int k=0;k<8;++k){
+                        const double a=centers[size_t(k)];
+                        const double bDeg=k<7?centers[size_t(k+1)]:360.;
+                        if(hue>=a&&hue<=bDeg){i0=k;i1=(k+1)%8;t=(hue-a)/(bDeg-a);break;}
+                    }
+                    const double sw=std::min(1.,sat/0.12);
+                    const double dH=((1.-t)*hslBands[size_t(i0)][0]+t*hslBands[size_t(i1)][0])*sw;
+                    const double dS=((1.-t)*hslBands[size_t(i0)][1]+t*hslBands[size_t(i1)][1])*sw;
+                    const double dL=((1.-t)*hslBands[size_t(i0)][2]+t*hslBands[size_t(i1)][2])*sw;
+                    double nH=std::fmod(hue+dH+720.,360.);
+                    double nS=std::clamp(sat+(dS/100.)*(dS>0.?(1.-sat):sat),0.,1.);
+                    double nL=std::clamp(lum+(dL/200.)*(1.-std::abs(2.*lum-1.))*1.4,0.,1.);
+                    const double C=(1.-std::abs(2.*nL-1.))*nS;
+                    const double X=C*(1.-std::abs(std::fmod(nH/60.,2.)-1.));
+                    const double m=nL-C*0.5;
+                    double or1=0.,og1=0.,ob1=0.;
+                    if(nH<60.){or1=C;og1=X;}
+                    else if(nH<120.){or1=X;og1=C;}
+                    else if(nH<180.){og1=C;ob1=X;}
+                    else if(nH<240.){og1=X;ob1=C;}
+                    else if(nH<300.){or1=X;ob1=C;}
+                    else{or1=C;ob1=X;}
+                    rgb={(or1+m)*255.,(og1+m)*255.,(ob1+m)*255.};
+                }
+            }
         }
         else if (kind == s("balance")) rgb={r+redParam,g+greenParam,b+blueParam};
         else if (kind == s("bw")) rgb.fill((r*bwRed+g*bwGreen+b*bwBlue)/100);
