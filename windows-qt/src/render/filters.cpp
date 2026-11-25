@@ -62,6 +62,31 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
         const double norm=1./(0.2126*wbRGain+0.7152*wbGGain+0.0722*wbBGain);
         wbRGain*=norm;wbGGain*=norm;wbBGain*=norm;
     }
+    std::array<std::array<double,3>,3> cgTint{};
+    std::array<double,3> cgLum{};
+    double cgBlend=0.5,cgBalance=0.;
+    bool cgActive=false;
+    if(kind==s("colorGrading")){
+        cgBlend=std::clamp(parameter(p,"blending",50),0.,100.)/100.;
+        cgBalance=std::clamp(parameter(p,"balance",0),-100.,100.)/100.;
+        static const std::array<const char *,3> zoneKeys{"shadows","midtones","highlights"};
+        const auto wheelsObj=p.value(s("wheels")).toObject();
+        for(size_t i=0;i<3;++i){
+            const auto arr=wheelsObj.value(s(zoneKeys[i])).toArray();
+            if(arr.size()==3){
+                const double h=std::fmod(std::clamp(arr[0].toDouble(),0.,360.),360.);
+                const double sat=std::clamp(arr[1].toDouble(),0.,100.)/100.;
+                const double lumShift=std::clamp(arr[2].toDouble(),-100.,100.)/100.;
+                if(sat>1e-6||std::abs(lumShift)>1e-6)cgActive=true;
+                const QColor c=QColor::fromHsvF(float(h/360.),1.f,1.f);
+                const double cr=c.red()/255.,cg=c.green()/255.,cb=c.blue()/255.;
+                const double cl=0.2126*cr+0.7152*cg+0.0722*cb;
+                const double scale=sat*0.50*255.;
+                cgTint[i]={(cr-cl)*scale,(cg-cl)*scale,(cb-cl)*scale};
+                cgLum[i]=lumShift*55.;
+            }
+        }
+    }
     std::array<std::array<double,3>,8> hslBands{};
     bool hslMixerActive=false;
     if(kind==s("hslMixer")){
@@ -94,6 +119,28 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
         }
         else if (kind == s("whiteBalance")) {
             rgb={r*wbRGain,g*wbGGain,b*wbBGain};
+        }
+        else if (kind == s("colorGrading")) {
+            if(cgActive){
+                const double ln=l/255.;
+                const double mid=std::clamp(0.5-cgBalance*0.25,0.15,0.85);
+                const double bw=0.20+cgBlend*0.35;
+                auto sstep=[](double e0,double e1,double x){
+                    if(std::abs(e1-e0)<1e-9)return x>=e1?1.:0.;
+                    const double t=std::clamp((x-e0)/(e1-e0),0.,1.);
+                    return t*t*(3.-2.*t);
+                };
+                const double wSh=1.-sstep(mid-bw,mid+bw,ln);
+                const double wHi=sstep(mid-bw,mid+bw,ln);
+                const double wMid=std::max(0.,1.-std::abs(ln-mid)/std::max(0.15,bw+0.15));
+                const double roll=std::clamp(ln*8.,0.,1.)*std::clamp((1.-ln)*8.,0.,1.);
+                const std::array<double,3> w{wSh*(0.25+0.75*roll),wMid*roll,wHi*(0.25+0.75*roll)};
+                for(int c=0;c<3;++c){
+                    double delta=0.;
+                    for(int z=0;z<3;++z)delta+=w[size_t(z)]*(cgTint[size_t(z)][size_t(c)]+cgLum[size_t(z)]);
+                    rgb[size_t(c)]+=delta;
+                }
+            }
         }
         else if (kind == s("hslMixer")) {
             if(hslMixerActive){

@@ -1607,6 +1607,32 @@ private slots:
         QVERIFY(doc->undo());
         QCOMPARE(int(doc->snapshot().layers.size()),1);
     }
+    void colorGradingAdjustmentLayerTintsShadowsAndHighlights(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({80,80},pool);
+        QImage img(80,80,QImage::Format_RGBA8888);
+        for(int y=0;y<80;++y)for(int x=0;x<80;++x)img.setPixelColor(x,y,x<40?QColor(45,45,45,255):QColor(215,215,215,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto doc=window.canvas()->document();
+        bool ran=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("adjustment-dialog"));
+            QVERIFY(dialog);
+            auto *zone=dialog->findChild<QComboBox *>(QStringLiteral("parameter-colorGrading-zone"));
+            auto *hue=dialog->findChild<QDoubleSpinBox *>(QStringLiteral("parameter-colorGrading-hue"));
+            auto *sat=dialog->findChild<QDoubleSpinBox *>(QStringLiteral("parameter-colorGrading-sat"));
+            QVERIFY(zone&&hue&&sat&&dialog->findChild<QWidget *>(QStringLiteral("parameter-colorGrading-wheel")));
+            zone->setCurrentIndex(zone->findData(QStringLiteral("shadows")));
+            hue->setValue(210);sat->setValue(85);
+            ran=true;
+            dialog->accept();
+        });
+        window.findChild<QAction *>(QStringLiteral("adjustment:colorGrading"))->trigger();
+        QVERIFY(ran);
+        QCOMPARE(int(doc->snapshot().layers.size()),2);
+        const QImage rendered=compositor::render(doc->snapshot(),QRect(0,0,80,80));
+        QVERIFY(rendered.pixelColor(20,40).blue()>rendered.pixelColor(20,40).red()+10);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

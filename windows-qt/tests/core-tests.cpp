@@ -1753,6 +1753,31 @@ Start-Sleep -Seconds 120
         const QColor before=img.pixelColor(32,32),after=balanced.pixelColor(32,32);
         QVERIFY(std::abs(after.red()-after.blue())<std::abs(before.red()-before.blue()));
     }
+    void colorGradingThreeWayWheelsAndPersistence() {
+        QImage ramp(3,1,QImage::Format_RGBA8888);
+        ramp.setPixelColor(0,0,QColor(45,45,45,255));    // Shadow
+        ramp.setPixelColor(1,0,QColor(128,128,128,255)); // Midtone
+        ramp.setPixelColor(2,0,QColor(215,215,215,255)); // Highlight
+        // Classic teal shadows (200 deg, sat 80) + warm orange highlights (35 deg, sat 80).
+        QJsonObject wheels;
+        wheels[QStringLiteral("shadows")]=QJsonArray{200,80,0};
+        wheels[QStringLiteral("midtones")]=QJsonArray{0,0,0};
+        wheels[QStringLiteral("highlights")]=QJsonArray{35,80,0};
+        const QJsonObject vals{{QStringLiteral("blending"),30},{QStringLiteral("balance"),0},{QStringLiteral("wheels"),wheels}};
+        const QImage out=adjustImage(ramp,QStringLiteral("colorGrading"),vals);
+        QVERIFY(out.pixelColor(0,0).blue()>out.pixelColor(0,0).red()+15);
+        QVERIFY(out.pixelColor(2,0).red()>out.pixelColor(2,0).blue()+15);
+        // Persistence roundtrip in .ccompx.
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({32,32},pool);
+        Layer adj{baseLayer(QStringLiteral("adjustment"),QStringLiteral("色彩分级")),{},{}};
+        adj.properties[QStringLiteral("adjustment")]=QJsonObject{{QStringLiteral("kind"),QStringLiteral("colorGrading")},{QStringLiteral("values"),vals}};
+        scene.layers.push_back(adj);
+        QTemporaryDir dir;const auto path=dir.filePath(QStringLiteral("grading.ccompx"));
+        ProjectStore::save(path,scene);
+        const auto loaded=ProjectStore::load(path,pool);
+        QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("kind")).toString(),QStringLiteral("colorGrading"));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

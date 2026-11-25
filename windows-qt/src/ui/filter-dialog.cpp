@@ -76,6 +76,76 @@ private:
     QPointF coordinate(QPointF point)const{return {std::clamp((point.x()-12)/std::max(1,width()-24)*255,0.,255.),std::clamp((height()-12-point.y())/std::max(1,height()-24)*255,0.,255.)};}
     void emitChange(){smooth=true;update();if(selectionChanged)selectionChanged();if(changed)changed();}
 };
+class ColorWheelWidget final : public QWidget {
+public:
+    double hue=0.,sat=0.;
+    std::function<void(double,double)> changed;
+    explicit ColorWheelWidget(QWidget *parent=nullptr):QWidget(parent){
+        setObjectName(s("parameter-colorGrading-wheel"));
+        setFixedSize(164,164);
+    }
+    void setHueSat(double h,double sVal){hue=std::fmod(std::max(0.,h),360.);sat=std::clamp(sVal,0.,100.);update();}
+protected:
+    void paintEvent(QPaintEvent *)override{
+        if(wheel_.isNull()){
+            const int d=152;
+            wheel_=QImage(d,d,QImage::Format_ARGB32_Premultiplied);
+            wheel_.fill(Qt::transparent);
+            const double r=d*0.5;
+            for(int y=0;y<d;++y){
+                auto *row=reinterpret_cast<QRgb *>(wheel_.scanLine(y));
+                const double dy=(y+0.5-r)/r;
+                for(int x=0;x<d;++x){
+                    const double dx=(x+0.5-r)/r;
+                    const double dist=std::hypot(dx,dy);
+                    if(dist>1.)continue;
+                    double ang=std::atan2(dy,dx)*180./3.14159265358979323846;
+                    if(ang<0.)ang+=360.;
+                    const QColor c=QColor::fromHsvF(float(ang/360.),float(dist),0.92f);
+                    const double edgeAlpha=dist>0.97?std::clamp((1.-dist)/0.03,0.,1.):1.;
+                    row[x]=qPremultiply(qRgba(c.red(),c.green(),c.blue(),qRound(edgeAlpha*255.)));
+                }
+            }
+        }
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing,true);
+        const QPointF center(width()*0.5,height()*0.5);
+        const double radius=wheel_.width()*0.5;
+        p.drawImage(QPointF(center.x()-radius,center.y()-radius),wheel_);
+        p.setPen(QPen(QColor(255,255,255,90),1));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(center,radius,radius);
+        p.drawLine(QPointF(center.x()-6,center.y()),QPointF(center.x()+6,center.y()));
+        p.drawLine(QPointF(center.x(),center.y()-6),QPointF(center.x(),center.y()+6));
+        const double rad=hue*3.14159265358979323846/180.;
+        const double dist=(sat/100.)*radius;
+        const QPointF pt(center.x()+std::cos(rad)*dist,center.y()+std::sin(rad)*dist);
+        p.setPen(QPen(Qt::black,2.5));
+        p.drawEllipse(pt,6,6);
+        p.setPen(QPen(Qt::white,1.5));
+        p.setBrush(QColor::fromHsvF(float(hue/360.),float(sat/100.),1.f));
+        p.drawEllipse(pt,5,5);
+    }
+    void mousePressEvent(QMouseEvent *e)override{if(e->button()==Qt::LeftButton){dragging_=true;pick(e->position());}}
+    void mouseMoveEvent(QMouseEvent *e)override{if(dragging_)pick(e->position());}
+    void mouseReleaseEvent(QMouseEvent *e)override{if(e->button()==Qt::LeftButton)dragging_=false;}
+    void mouseDoubleClickEvent(QMouseEvent *)override{hue=0.;sat=0.;update();if(changed)changed(hue,sat);}
+private:
+    QImage wheel_;
+    bool dragging_=false;
+    void pick(QPointF pos){
+        const QPointF center(width()*0.5,height()*0.5);
+        const double radius=std::max(1.,wheel_.width()*0.5);
+        const double dx=pos.x()-center.x(),dy=pos.y()-center.y();
+        double ang=std::atan2(dy,dx)*180./3.14159265358979323846;
+        if(ang<0.)ang+=360.;
+        hue=std::round(ang);
+        if(hue>=360.)hue=0.;
+        sat=std::clamp(std::round(std::hypot(dx,dy)/radius*100.),0.,100.);
+        update();
+        if(changed)changed(hue,sat);
+    }
+};
 static QJsonObject parseCube(const QString &text,const QString &name){QJsonObject lut{{s("name"),name.left(200)},{s("size"),0},{s("min"),QJsonArray{0,0,0}},{s("max"),QJsonArray{1,1,1}}};QJsonArray data;bool seen=false;
     for(auto line:text.split(QLatin1Char('\n'))){line=line.section(QLatin1Char('#'),0,0).trimmed();if(line.isEmpty())continue;const auto parts=line.simplified().split(QLatin1Char(' '));const auto key=parts[0];
         if(key==s("TITLE")){const int first=line.indexOf(QLatin1Char('"')),last=line.lastIndexOf(QLatin1Char('"'));if(first<0||last<=first)throw std::runtime_error("Invalid LUT title");lut[s("name")]=line.mid(first+1,last-first-1).left(200);}
@@ -94,6 +164,13 @@ QJsonObject editableAdjustmentValues(const QString &kind,QJsonObject values){
             if(!bands.contains(s(k))||bands.value(s(k)).toArray().size()!=3)bands[s(k)]=QJsonArray{0,0,0};
         }
         values[s("bands")]=bands;
+    }
+    if(kind==s("colorGrading")){
+        QJsonObject wheels=values.value(s("wheels")).toObject();
+        for(const char *k:{"shadows","midtones","highlights"}){
+            if(!wheels.contains(s(k))||wheels.value(s(k)).toArray().size()!=3)wheels[s(k)]=QJsonArray{0,0,0};
+        }
+        values[s("wheels")]=wheels;
     }
     return values;
 }
@@ -223,6 +300,56 @@ void adjustmentFields(QFormLayout *form,const QJsonObject &definition,QJsonObjec
             {const QSignalBlocker bh(hueBox),bs(satBox),bl(lumBox);hueBox->setValue(0);satBox->setValue(0);lumBox->setValue(0);}
             commitBand();
             syncFromBand();
+        });
+    }
+    if(kind==s("colorGrading")){
+        auto *zoneCombo=new QComboBox;
+        zoneCombo->setObjectName(s("parameter-colorGrading-zone"));
+        zoneCombo->addItem(QStringLiteral("阴影 (Shadows)"),s("shadows"));
+        zoneCombo->addItem(QStringLiteral("中间调 (Midtones)"),s("midtones"));
+        zoneCombo->addItem(QStringLiteral("高光 (Highlights)"),s("highlights"));
+        form->insertRow(0,QStringLiteral("色轮区域"),zoneCombo);
+        auto *wheel=new ColorWheelWidget;
+        form->insertRow(1,QString(),wheel);
+        auto *hueBox=new EditorNumber;hueBox->setObjectName(s("parameter-colorGrading-hue"));hueBox->setRange(0,360);hueBox->setSingleStep(1);hueBox->setDecimals(0);
+        auto *satBox=new EditorNumber;satBox->setObjectName(s("parameter-colorGrading-sat"));satBox->setRange(0,100);satBox->setSingleStep(1);satBox->setDecimals(0);
+        auto *lumBox=new EditorNumber;lumBox->setObjectName(s("parameter-colorGrading-lum"));lumBox->setRange(-100,100);lumBox->setSingleStep(1);lumBox->setDecimals(0);
+        form->insertRow(2,QStringLiteral("色相 °"),hueBox);
+        form->insertRow(3,QStringLiteral("饱和度 %"),satBox);
+        form->insertRow(4,QStringLiteral("明度"),lumBox);
+        auto *resetZone=new QPushButton(QStringLiteral("重置当前色轮"));
+        resetZone->setObjectName(s("parameter-colorGrading-reset-zone"));
+        form->insertRow(5,QString(),resetZone);
+        const auto syncZone=[state,zoneCombo,wheel,hueBox,satBox,lumBox]{
+            const auto key=zoneCombo->currentData().toString();
+            const auto arr=state->value(s("wheels")).toObject().value(key).toArray();
+            const double h=arr.size()==3?arr[0].toDouble():0.;
+            const double sVal=arr.size()==3?arr[1].toDouble():0.;
+            const double lVal=arr.size()==3?arr[2].toDouble():0.;
+            const QSignalBlocker bh(hueBox),bs(satBox),bl(lumBox);
+            hueBox->setValue(h);satBox->setValue(sVal);lumBox->setValue(lVal);
+            wheel->setHueSat(h,sVal);
+        };
+        const auto commitZone=[state,change,zoneCombo,wheel,hueBox,satBox,lumBox]{
+            const auto key=zoneCombo->currentData().toString();
+            QJsonObject wheels=state->value(s("wheels")).toObject();
+            wheels[key]=QJsonArray{hueBox->value(),satBox->value(),lumBox->value()};
+            (*state)[s("wheels")]=wheels;
+            wheel->setHueSat(hueBox->value(),satBox->value());
+            change(*state);
+        };
+        wheel->changed=[hueBox,satBox,commitZone](double h,double sVal){
+            {const QSignalBlocker bh(hueBox),bs(satBox);hueBox->setValue(h);satBox->setValue(sVal);}
+            commitZone();
+        };
+        syncZone();
+        QObject::connect(zoneCombo,&QComboBox::currentIndexChanged,form,syncZone);
+        QObject::connect(hueBox,&QDoubleSpinBox::valueChanged,form,commitZone);
+        QObject::connect(satBox,&QDoubleSpinBox::valueChanged,form,commitZone);
+        QObject::connect(lumBox,&QDoubleSpinBox::valueChanged,form,commitZone);
+        QObject::connect(resetZone,&QPushButton::clicked,form,[hueBox,satBox,lumBox,commitZone]{
+            {const QSignalBlocker bh(hueBox),bs(satBox),bl(lumBox);hueBox->setValue(0);satBox->setValue(0);lumBox->setValue(0);}
+            commitZone();
         });
     }
     if(kind==s("lookup")||kind==s("lut")||definition.value(s("name")).toString().contains(QStringLiteral("LUT"))||state->contains(s("lut"))){auto *button=new QPushButton(state->value(s("lut")).toObject().value(s("name")).toString(QStringLiteral("导入 .cube LUT…")));button->setObjectName(s("parameter-lut"));form->addRow(button);auto *error=new QLabel;error->setObjectName(s("parameter-lut-error"));error->setWordWrap(true);form->addRow(error);QPointer<QPushButton> safeButton(button);QPointer<QLabel> safeError(error);QObject::connect(button,&QPushButton::clicked,form,[state,change,safeButton,safeError]{if(!safeButton)return;const auto path=QFileDialog::getOpenFileName(safeButton,QStringLiteral("导入 LUT"),{},s("3D LUT (*.cube)"));if(path.isEmpty()||!safeButton)return;try{QFile file(path);if(!file.open(QIODevice::ReadOnly)||file.size()>32*1024*1024)throw std::runtime_error("Cannot read LUT (maximum 32 MiB)");const auto lut=parseCube(QString::fromUtf8(file.readAll()),QFileInfo(path).fileName());(*state)[s("lut")]=lut;if(safeButton)safeButton->setText(lut.value(s("name")).toString());if(safeError)safeError->clear();change(*state);}catch(const std::exception &exception){if(safeError)safeError->setText(QStringLiteral("LUT 导入失败：")+QString::fromUtf8(exception.what()));}});}
