@@ -1633,6 +1633,30 @@ private slots:
         const QImage rendered=compositor::render(doc->snapshot(),QRect(0,0,80,80));
         QVERIFY(rendered.pixelColor(20,40).blue()>rendered.pixelColor(20,40).red()+10);
     }
+    void textWarpInspectorControlsDeformTextEditable(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({300,180},pool);
+        Layer txt{baseLayer(QStringLiteral("text"),QStringLiteral("文字")),{},{}};
+        txt.properties[QStringLiteral("text")]=QStringLiteral("HELLO");
+        txt.properties[QStringLiteral("font")]=QStringLiteral("Microsoft YaHei");
+        txt.properties[QStringLiteral("bold")]=false;
+        txt.properties[QStringLiteral("fontSize")]=44;
+        txt.properties[QStringLiteral("color")]=QStringLiteral("#ffffff");
+        txt.properties[QStringLiteral("x")]=30;txt.properties[QStringLiteral("y")]=60;
+        const QString tid=txt.id();
+        scene.layers.push_back(txt);scene.properties[QStringLiteral("activeId")]=tid;scene.selectedLayers={tid};
+        window.addDocument(scene,false);auto doc=window.canvas()->document();
+        const QImage flat=compositor::render(doc->snapshot(),QRect(0,0,300,180));
+        auto *styleCombo=window.findChild<QComboBox *>(QStringLiteral("property-textWarp.style"));
+        QVERIFY(styleCombo);
+        styleCombo->setCurrentIndex(styleCombo->findData(QStringLiteral("flag")));
+        QCOMPARE(doc->snapshot().find(tid)->properties.value(QStringLiteral("textWarp")).toObject().value(QStringLiteral("style")).toString(),QStringLiteral("flag"));
+        QCOMPARE(doc->snapshot().find(tid)->properties.value(QStringLiteral("text")).toString(),QStringLiteral("HELLO"));
+        const QImage warped=compositor::render(doc->snapshot(),QRect(0,0,300,180));
+        QVERIFY(warped!=flat);
+        QVERIFY(doc->undo());
+        QVERIFY(!doc->snapshot().find(tid)->properties.contains(QStringLiteral("textWarp")));
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

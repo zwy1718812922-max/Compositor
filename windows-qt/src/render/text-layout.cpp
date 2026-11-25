@@ -34,7 +34,7 @@ QFont textFont(const QJsonObject &p){const double pixels=sanitizedFontSize(p);QF
 
 double textBaseline(const QJsonObject &p){return QFontMetricsF(textFont(p)).ascent()*textFontScale(p);}
 
-bool textAppearanceKey(const QString &key){return QStringList{s("text"),s("font"),s("fontSize"),s("fontWeight"),s("color"),s("bold"),s("italic"),s("underline"),s("strike"),s("align"),s("letterSpacing"),s("lineHeight"),s("textMode"),s("boxWidth"),s("boxHeight"),s("paragraph"),s("textOptions"),s("textBlendGamma")}.contains(key)||key.startsWith(s("paragraph."))||key.startsWith(s("textOptions."));}
+bool textAppearanceKey(const QString &key){return QStringList{s("text"),s("font"),s("fontSize"),s("fontWeight"),s("color"),s("bold"),s("italic"),s("underline"),s("strike"),s("align"),s("letterSpacing"),s("lineHeight"),s("textMode"),s("boxWidth"),s("boxHeight"),s("paragraph"),s("textOptions"),s("textWarp"),s("textBlendGamma")}.contains(key)||key.startsWith(s("paragraph."))||key.startsWith(s("textOptions."))||key.startsWith(s("textWarp."));}
 void clearTextCache(Layer &layer){auto &p=layer.properties;if(layer.type()!=s("text")||!p.value(s("textRasterCache")).toBool())return;const auto source=p.value(s("textGeometry")).toObject().value(s("matrix")).toArray();if(source.size()==6){const auto a=layerTransform(p);const double m0=a.m11()*source[0].toDouble()+a.m21()*source[1].toDouble(),m1=a.m12()*source[0].toDouble()+a.m22()*source[1].toDouble(),m2=a.m11()*source[2].toDouble()+a.m21()*source[3].toDouble(),m3=a.m12()*source[2].toDouble()+a.m22()*source[3].toDouble();const double scale=std::hypot(m0,m1),sy=(m0*m3-m1*m2)/scale,skew=(m0*m2+m1*m3)/(scale*sy);if(!std::isfinite(skew)||std::min(scale,std::abs(sy))<.01-1e-8||std::max(scale,std::abs(sy))>100+1e-8||std::abs(skew)>100)throw std::runtime_error("PSD text transform is outside the editable range");const auto origin=p.value(s("textCacheOrigin")).toObject();const double dx=source[4].toDouble()-origin.value(s("x")).toDouble(p.value(s("x")).toDouble()),dy=source[5].toDouble()-origin.value(s("y")).toDouble(p.value(s("y")).toDouble()),baseline=textBaseline(p);p[s("x")]=p.value(s("x")).toDouble()+a.m11()*dx+a.m21()*dy-m2*baseline;p[s("y")]=p.value(s("y")).toDouble()+a.m12()*dx+a.m22()*dy-m3*baseline;p[s("scale")]=std::clamp(scale,.01,100.);p[s("scaleY")]=std::clamp(std::abs(sy),.01,100.);p[s("skew")]=skew;p[s("rotation")]=std::atan2(m1,m0)*180/std::numbers::pi;p[s("flipX")]=false;p[s("flipY")]=sy<0;}
     layer.pixels={};p.remove(s("textRasterCache"));p.remove(s("textGeometry"));p.remove(s("psdTextSource"));p.remove(s("textCacheOrigin"));
 }
@@ -63,10 +63,89 @@ QList<QRectF> textCursorGeometry(const QJsonObject &p){
 int textPositionAt(const QList<QRectF> &cursors,QPointF point){
     double best=std::numeric_limits<double>::infinity();int result=0;for(int i=0;i<cursors.size();++i){const auto &rect=cursors[i];if(rect.isEmpty())continue;const double vertical=point.y()<rect.top()?rect.top()-point.y():point.y()>rect.bottom()?point.y()-rect.bottom():0;const double distance=vertical*1000000+std::abs(point.x()-rect.x());if(distance<best){best=distance;result=i;}}return result;
 }
-void paintText(QPainter &painter,const QJsonObject &p){const auto layout=layoutText(p);const QFontMetricsF measure(layout.font);const auto align=p.value(s("align")).toString(s("left"));const bool paragraph=p.value(s("textMode"))==s("paragraph");const auto direction=p.value(s("paragraph")).toObject().value(s("direction")).toString(s("ltr"));painter.save();painter.setPen(QColor(p.value(s("color")).toString(s("#ffffff"))));if(paragraph)painter.setClipRect(QRectF({},layout.size),Qt::IntersectClip);
+static void paintTextRaw(QPainter &painter,const QJsonObject &p,const TextLayout &layout){
+    const QFontMetricsF measure(layout.font);const bool paragraph=p.value(s("textMode"))==s("paragraph");const auto direction=p.value(s("paragraph")).toObject().value(s("direction")).toString(s("ltr"));painter.save();painter.setPen(QColor(p.value(s("color")).toString(s("#ffffff"))));if(paragraph)painter.setClipRect(QRectF({},layout.size),Qt::IntersectClip);
     for(const auto &line:layout.lines){const auto placed=placeTextLine(line,layout,p);const auto &fragments=placed.fragments;const double origin=placed.origin,offset=0,paintedWidth=placed.width;
         for(const auto &[text,x]:fragments){QTextLayout run(text,layout.font);QTextOption option;option.setWrapMode(QTextOption::NoWrap);option.setTextDirection(direction==s("rtl")?Qt::RightToLeft:Qt::LeftToRight);run.setTextOption(option);run.beginLayout();auto item=run.createLine();if(item.isValid())item.setLineWidth(std::max(1.,measure.horizontalAdvance(text)));run.endLayout();painter.save();painter.translate(origin+offset+x,line.y);painter.scale(layout.fontScale,layout.fontScale);run.draw(&painter,{0,0});painter.restore();}
         const auto size=sanitizedFontSize(p);if(p.value(s("underline")).toBool())painter.fillRect(QRectF(origin+offset,line.y+size,paintedWidth,std::max(1.,size/18)),painter.pen().color());if(p.value(s("strike")).toBool())painter.fillRect(QRectF(origin+offset,line.y+size*.55,paintedWidth,std::max(1.,size/18)),painter.pen().color());
     }painter.restore();
+}
+void paintText(QPainter &painter,const QJsonObject &p){
+    const auto layout=layoutText(p);
+    const auto warp=p.value(s("textWarp")).toObject();
+    const QString style=warp.value(s("style")).toString(s("none"));
+    const double bend=std::clamp(warp.value(s("bend")).toDouble(0.),-100.,100.)/100.;
+    const double hDist=std::clamp(warp.value(s("horizontal")).toDouble(0.),-100.,100.)/100.*0.45;
+    const double vDist=std::clamp(warp.value(s("vertical")).toDouble(0.),-100.,100.)/100.*0.45;
+    if(style==s("none")||(std::abs(bend)<1e-4&&std::abs(hDist)<1e-4&&std::abs(vDist)<1e-4)||layout.size.width()<1||layout.size.height()<1){
+        paintTextRaw(painter,p,layout);
+        return;
+    }
+    const double w=layout.size.width(),h=layout.size.height();
+    const double ss=std::min(2.,std::min(4096./std::max(1.,w),4096./std::max(1.,h)));
+    const int sw=std::max(1,qCeil(w*ss)),sh=std::max(1,qCeil(h*ss));
+    QImage src(sw,sh,QImage::Format_ARGB32_Premultiplied);
+    src.fill(Qt::transparent);
+    {QPainter sp(&src);sp.setRenderHints(QPainter::Antialiasing|QPainter::TextAntialiasing);sp.scale(ss,ss);paintTextRaw(sp,p,layout);}
+    const double padX=std::min(256.,std::max(16.,w*0.20));
+    const double padY=std::min(512.,std::max(24.,h*0.85));
+    const int dw=std::max(1,qCeil((w+padX*2.)*ss)),dh=std::max(1,qCeil((h+padY*2.)*ss));
+    if(qint64(dw)*dh>16LL*1024*1024){paintTextRaw(painter,p,layout);return;}
+    QImage dst(dw,dh,QImage::Format_ARGB32_Premultiplied);
+    dst.fill(Qt::transparent);
+    const double halfW=w*0.5,halfH=h*0.5;
+    auto samplePremul=[&](double fx,double fy)->QRgb{
+        const int x0=int(std::floor(fx)),y0=int(std::floor(fy));
+        if(x0<-1||y0<-1||x0>=sw||y0>=sh)return 0;
+        const double tx=fx-x0,ty=fy-y0;
+        auto at=[&](int ix,int iy)->QRgb{return (ix>=0&&iy>=0&&ix<sw&&iy<sh)?reinterpret_cast<const QRgb *>(src.constScanLine(iy))[ix]:0;};
+        const QRgb p00=at(x0,y0),p10=at(x0+1,y0),p01=at(x0,y0+1),p11=at(x0+1,y0+1);
+        const double w00=(1.-tx)*(1.-ty),w10=tx*(1.-ty),w01=(1.-tx)*ty,w11=tx*ty;
+        const int r=std::clamp(qRound(w00*qRed(p00)+w10*qRed(p10)+w01*qRed(p01)+w11*qRed(p11)),0,255);
+        const int g=std::clamp(qRound(w00*qGreen(p00)+w10*qGreen(p10)+w01*qGreen(p01)+w11*qGreen(p11)),0,255);
+        const int b=std::clamp(qRound(w00*qBlue(p00)+w10*qBlue(p10)+w01*qBlue(p01)+w11*qBlue(p11)),0,255);
+        const int a=std::clamp(qRound(w00*qAlpha(p00)+w10*qAlpha(p10)+w01*qAlpha(p01)+w11*qAlpha(p11)),0,255);
+        return qRgba(r,g,b,a);
+    };
+    for(int dy=0;dy<dh;++dy){
+        auto *row=reinterpret_cast<QRgb *>(dst.scanLine(dy));
+        const double ly=(dy+0.5)/ss-padY;
+        const double v=(ly-halfH)/std::max(1.,halfH);
+        for(int dx=0;dx<dw;++dx){
+            const double lx=(dx+0.5)/ss-padX;
+            const double u=(lx-halfW)/std::max(1.,halfW);
+            const double denomY=1.+hDist*u,denomX=1.+vDist*v;
+            if(std::abs(denomY)<0.15||std::abs(denomX)<0.15)continue;
+            double sx=u/denomX,sy=v/denomY;
+            if(style==s("arch")){
+                sy+=bend*(1.-sx*sx)*0.65;
+            }else if(style==s("arc")){
+                if(std::abs(bend)>1e-3){
+                    const double R=1.6/std::abs(bend);
+                    const double cy=(bend>0?R:-R);
+                    const double px=sx,py=sy-cy;
+                    const double rad=std::hypot(px,py);
+                    const double ang=std::atan2(px,bend>0?-py:py);
+                    sx=ang*R;
+                    sy=(bend>0?(R-rad):(rad-R));
+                }
+            }else if(style==s("flag")){
+                sy+=bend*std::sin(sx*std::numbers::pi)*0.55;
+            }else if(style==s("wave")){
+                sy+=bend*std::sin(sx*std::numbers::pi*1.5)*0.48;
+            }else if(style==s("bulge")){
+                const double scaleY=std::max(0.25,1.+bend*(1.-sx*sx)*0.60);
+                sy/=scaleY;
+            }
+            if(sx<-1.05||sx>1.05||sy<-1.05||sy>1.05)continue;
+            const double srcX=((sx+1.)*halfW)*ss-0.5;
+            const double srcY=((sy+1.)*halfH)*ss-0.5;
+            row[dx]=samplePremul(srcX,srcY);
+        }
+    }
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform,true);
+    painter.drawImage(QRectF(-padX,-padY,w+padX*2.,h+padY*2.),dst);
+    painter.restore();
 }
 }

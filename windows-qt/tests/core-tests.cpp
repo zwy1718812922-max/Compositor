@@ -1778,6 +1778,26 @@ Start-Sleep -Seconds 120
         const auto loaded=ProjectStore::load(path,pool);
         QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("kind")).toString(),QStringLiteral("colorGrading"));
     }
+    void textWarpRendersNonDestructivelyAndPersists() {
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({320,180},pool);
+        Layer txt{baseLayer(QStringLiteral("text"),QStringLiteral("标题")),{},{}};
+        txt.properties[QStringLiteral("text")]=QStringLiteral("PRISM");
+        txt.properties[QStringLiteral("font")]=QStringLiteral("Microsoft YaHei");
+        txt.properties[QStringLiteral("bold")]=false;
+        txt.properties[QStringLiteral("fontSize")]=48;
+        txt.properties[QStringLiteral("color")]=QStringLiteral("#ffffff");
+        txt.properties[QStringLiteral("x")]=40;txt.properties[QStringLiteral("y")]=60;
+        txt.properties[QStringLiteral("textWarp")]=QJsonObject{{QStringLiteral("style"),QStringLiteral("arch")},{QStringLiteral("bend"),60},{QStringLiteral("horizontal"),0},{QStringLiteral("vertical"),0}};
+        scene.layers.push_back(txt);
+        // Text remains editable string and roundtrips cleanly in .ccompx.
+        QTemporaryDir dir;const auto path=dir.filePath(QStringLiteral("text-warp.ccompx"));
+        ProjectStore::save(path,scene);
+        const auto loaded=ProjectStore::load(path,pool);
+        QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("text")).toString(),QStringLiteral("PRISM"));
+        QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("textWarp")).toObject().value(QStringLiteral("style")).toString(),QStringLiteral("arch"));
+        QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("textWarp")).toObject().value(QStringLiteral("bend")).toDouble(),60.);
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"
