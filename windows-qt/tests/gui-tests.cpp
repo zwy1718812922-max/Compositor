@@ -1497,6 +1497,22 @@ private slots:
         QCOMPARE(int(doc->snapshot().layers.size()),1);
         QVERIFY(doc->snapshot().layers.front().properties.value(QStringLiteral("visible")).toBool(true));
     }
+    void contentAwareFillActionFillsSelectionWithSingleUndo(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({128,128},pool);
+        QImage img(128,128,QImage::Format_RGBA8888);img.fill(QColor(70,140,200,255));
+        for(int y=54;y<74;++y)for(int x=54;x<74;++x)img.setPixelColor(x,y,QColor(220,25,25,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        view->selection=Selection(QRect(54,54,20,20));
+        window.findChild<QAction *>(QStringLiteral("contentAwareFill"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(doc->snapshot().layers[0].pixels.pixel(64,64).red()<120,10000);
+        const QColor filledMid=doc->snapshot().layers[0].pixels.pixel(64,64);
+        QVERIFY(filledMid.blue()>170);
+        // Single undo restores the original red square cleanly.
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().layers[0].pixels.pixel(64,64),QColor(220,25,25,255));
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

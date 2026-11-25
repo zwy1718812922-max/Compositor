@@ -27,6 +27,7 @@
 #include "domain/layer-commands.h"
 #include "domain/layer-flatten.h"
 #include "domain/pixel-commands.h"
+#include "raster/spot-heal.h"
 #include "domain/document-geometry.h"
 #include "domain/image-resize.h"
 #include "domain/guides.h"
@@ -144,6 +145,37 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     edit->addAction(action(s("deselect"),QStringLiteral("取消选区"),QKeySequence(s("Ctrl+D")),[this] { if (canvas()) canvas()->setSelection({}); }));
     edit->addAction(action(s("selectAll"),QStringLiteral("全选画布"),QKeySequence::SelectAll,[this]{if(canvas())canvas()->setSelection(Selection(QRect({},canvas()->document()->snapshot().size())));}));
     edit->addAction(action(s("fillSelection"),QStringLiteral("填充前景色"),QKeySequence(s("Shift+F5")),[this]{editPixels(s("fillSelection"));}));
+    edit->addAction(action(s("contentAwareFill"),QStringLiteral("内容识别填充…"),QKeySequence(s("Shift+Backspace")),[this]{
+        if(!canvas())return;
+        QPointer<CanvasView> view=canvas();
+        view->finishText(true);view->cancelGesture();
+        if(view->selection.isEmpty()){statusBar()->showMessage(QStringLiteral("请先创建选区，再执行内容识别填充"),5000);return;}
+        if(view->maskTarget){statusBar()->showMessage(QStringLiteral("请选择像素图层（而非蒙版）再执行内容识别填充"),5000);return;}
+        const auto doc=view->document();
+        const auto snapshot=doc->snapshot();
+        const auto *layer=snapshot.find(snapshot.activeId());
+        if(!layer||layerLocked(snapshot,*layer)||!layerVisible(snapshot,*layer)){statusBar()->showMessage(QStringLiteral("请选择可见且未锁定的像素图层"),5000);return;}
+        if(layer->type()!=s("raster")||layer->properties.contains(s("smartObject"))||layer->pixels.isNull()){statusBar()->showMessage(QStringLiteral("请先栅格化图层再执行内容识别填充"),5000);return;}
+        const auto rev=doc->revision();
+        const QString targetId=layer->id();
+        const auto sourcePixels=layer->pixels;
+        const auto sel=view->selection;
+        const auto transform=layerTransform(layer->properties);
+        const qint64 reservation=std::clamp(qint64(sourcePixels.size().width())*sourcePixels.size().height()*8,16LL*1024*1024,256LL*1024*1024);
+        auto outPixels=std::make_shared<TiledImage>();
+        jobs_.submit(doc->id(),QStringLiteral("内容识别填充"),reservation,[sourcePixels,sel,transform,outPixels](const Scheduler::Cancellation &cancel)->QVariant{
+            *outPixels=contentAwareFill(sourcePixels,sel,transform,[cancel]{return cancel->load();});
+            return true;
+        },[this,view,doc,rev,targetId,outPixels](const Scheduler::Result &res){
+            if(res.cancelled||!view||closingDocuments_.contains(doc->id()))return;
+            if(!res.error.isEmpty()){statusBar()->showMessage(res.error,10000);return;}
+            if(doc->revision()!=rev||doc->inTransaction()){statusBar()->showMessage(QStringLiteral("填充期间文档已更改，请重试。"),8000);return;}
+            doc->edit(QStringLiteral("内容识别填充"),[&](Snapshot &state){if(auto *l=state.find(targetId))l->pixels=*outPixels;});
+            view->refreshPreview();
+            refresh();
+            statusBar()->showMessage(QStringLiteral("已完成本地内容识别填充，可单步撤销。"),6000);
+        });
+    }));
     edit->addAction(action(s("clearSelection"),QStringLiteral("清除所选像素"),QKeySequence(s("Backspace")),[this]{if(canvas()&&(canvas()->tool==s("penControl")||canvas()->tool==s("penInterpolate")))canvas()->deleteCurvePoints();else editPixels(s("clearSelection"));}));
     edit->addAction(action(s("cancelPixelOperation"),QStringLiteral("停止当前像素操作"),{},[this]{if(canvas()){const auto id=pixelJobs_.value(canvas()->document()->id());if(id)jobs_.cancel(id);}}));
     edit->addAction(action(s("copyMerged"),QStringLiteral("拷贝合并画面"),QKeySequence(s("Ctrl+Shift+C")),[this]{copyMerged();}));

@@ -23,6 +23,7 @@
 #include "raster/brush-stroke.h"
 #include "raster/tone-brush.h"
 #include "raster/liquify.h"
+#include "raster/spot-heal.h"
 #include "raster/pixel-read-scope.h"
 #include "domain/layer-commands.h"
 #include "domain/layer-flatten.h"
@@ -1647,6 +1648,23 @@ Start-Sleep -Seconds 120
         QVERIFY(fringe.red()>140&&fringe.green()<110);
         // Solid interior pixel stays untouched.
         QCOMPARE(cleaned.pixelColor(30,30),QColor(225,25,25,255));
+    }
+    void contentAwareFillReconstructsHoleAndPreservesOutside() {
+        auto pool=std::make_shared<PagePool>();
+        QImage img(128,128,QImage::Format_RGBA8888);
+        img.fill(QColor(80,150,210,255));
+        // Put a contrasting red blemish in the center (54..74, 54..74).
+        for(int y=54;y<74;++y)for(int x=54;x<74;++x)img.setPixelColor(x,y,QColor(230,30,30,255));
+        const TiledImage src=TiledImage::fromImage(img,pool);
+        const Selection hole(QRect(54,54,20,20));
+        const TiledImage filled=contentAwareFill(src,hole,QTransform());
+        const QImage out=filled.region(QRect(0,0,128,128));
+        // Center of hole should now match surrounding blue-sky color closely.
+        const QColor mid=out.pixelColor(64,64);
+        QVERIFY(std::abs(mid.red()-80)<25&&std::abs(mid.green()-150)<25&&std::abs(mid.blue()-210)<25);
+        // Pixels outside selection remain 100% byte-identical.
+        QCOMPARE(out.pixelColor(10,10),QColor(80,150,210,255));
+        QCOMPARE(out.pixelColor(53,64),QColor(80,150,210,255));
     }
 };
 QTEST_GUILESS_MAIN(CoreTests)

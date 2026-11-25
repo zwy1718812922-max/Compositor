@@ -533,10 +533,100 @@ SpotHealStroke::Result SpotHealStroke::render(const std::function<QImage(QRect)>
             const int wx=chx+x;
             const auto color=qRgba(std::clamp(qRound(valR[pRow+x]),0,255),std::clamp(qRound(valG[pRow+x]),0,255),std::clamp(qRound(valB[pRow+x]),0,255),255);
             restored[wx-bx]=color;
-            const int a=int(maskRow[wx-bx])*qAlpha(srcRow[wx-sx])/255;
+            const int a=fillTransparent_?int(maskRow[wx-bx]):int(maskRow[wx-bx])*qAlpha(srcRow[wx-sx])/255;
             row[x]=qPremultiply((color&0x00ffffffu)|(quint32(a)<<24));
         }
     }
     dirty_={};return result;
+}
+
+void SpotHealStroke::setMask(const QImage &alphaMask,QPoint origin,QRect canvas){
+    matches_.clear();
+    bounds_={};dirty_={};coverage_={};repaired_={};diameter_=16;fillTransparent_=true;
+    if(alphaMask.isNull()||canvas.isEmpty())return;
+    const QRect srcRect(origin,alphaMask.size());
+    const QRect clipped=srcRect.intersected(canvas);
+    if(clipped.isEmpty())return;
+    int minX=clipped.right()+1,minY=clipped.bottom()+1,maxX=clipped.left()-1,maxY=clipped.top()-1;
+    const bool isGray=alphaMask.format()==QImage::Format_Grayscale8||alphaMask.format()==QImage::Format_Alpha8;
+    const QImage rgba=isGray?QImage():(alphaMask.format()==QImage::Format_RGBA8888?alphaMask:alphaMask.convertToFormat(QImage::Format_RGBA8888));
+    for(int wy=clipped.top();wy<=clipped.bottom();++wy){
+        const int sy=wy-origin.y();
+        const uchar *row=isGray?alphaMask.constScanLine(sy):rgba.constScanLine(sy);
+        for(int wx=clipped.left();wx<=clipped.right();++wx){
+            const int sx=wx-origin.x();
+            const uchar a=isGray?row[sx]:row[sx*4+3];
+            if(a>0){
+                if(wx<minX)minX=wx;
+                if(wx>maxX)maxX=wx;
+                if(wy<minY)minY=wy;
+                if(wy>maxY)maxY=wy;
+            }
+        }
+    }
+    if(minX>maxX||minY>maxY)return;
+    const QRect tight(QPoint(minX,minY),QPoint(maxX,maxY));
+    const QRect aligned=QRect(QPoint((tight.left()/64)*64,(tight.top()/64)*64),QPoint(((tight.right()/64)+1)*64-1,((tight.bottom()/64)+1)*64-1)).intersected(canvas);
+    if(qint64(aligned.width())*aligned.height()>32LL*1024*1024)throw std::runtime_error("Content-aware fill area exceeds workspace budget");
+    coverage_=QImage(aligned.size(),QImage::Format_Grayscale8);
+    repaired_=QImage(aligned.size(),QImage::Format_ARGB32);
+    if(coverage_.isNull()||repaired_.isNull())throw std::runtime_error("Cannot allocate content-aware fill workspace");
+    coverage_.fill(0);repaired_.fill(Qt::transparent);
+    for(int wy=tight.top();wy<=tight.bottom();++wy){
+        const int sy=wy-origin.y();
+        const uchar *srcRow=isGray?alphaMask.constScanLine(sy):rgba.constScanLine(sy);
+        uchar *dstRow=coverage_.scanLine(wy-aligned.top());
+        for(int wx=tight.left();wx<=tight.right();++wx){
+            const int sx=wx-origin.x();
+            dstRow[wx-aligned.left()]=isGray?srcRow[sx]:srcRow[sx*4+3];
+        }
+    }
+    bounds_=aligned;
+    dirty_=tight;
+    diameter_=std::clamp(double(std::max(tight.width(),tight.height())),16.,256.);
+}
+
+TiledImage contentAwareFill(const TiledImage &source,const Selection &selection,const QTransform &localToDocument,const std::function<bool()> &cancelled){
+    if(source.isNull()||selection.isEmpty())return source;
+    const QRect canvas({},source.size());
+    bool invOk=false;
+    const QTransform docToLocal=localToDocument.inverted(&invOk);
+    if(!invOk)return source;
+    const QRect localBounds=docToLocal.mapRect(QRectF(selection.bounds())).toAlignedRect().intersected(canvas);
+    if(localBounds.isEmpty())return source;
+    const QImage localMask=selection.localRegion(localBounds,localToDocument);
+    if(localMask.isNull())return source;
+    RenderCancellationScope guard(cancelled);
+    SpotHealStroke stroke;
+    stroke.setMask(localMask,localBounds.topLeft(),canvas);
+    const auto res=stroke.render([&source](QRect r){return source.region(r);},canvas);
+    if(res.bounds.isEmpty()||res.pixels.isNull())return source;
+    QImage dst=source.region(res.bounds).convertToFormat(QImage::Format_RGBA8888);
+    const QImage src=res.pixels.convertToFormat(QImage::Format_RGBA8888);
+    for(int y=0;y<dst.height();++y){
+        uchar *dRow=dst.scanLine(y);
+        const uchar *sRow=src.constScanLine(y);
+        for(int x=0;x<dst.width();++x){
+            const uchar *sp=sRow+x*4;
+            const uchar sa=sp[3];
+            if(sa==0)continue;
+            uchar *dp=dRow+x*4;
+            if(sa==255){
+                dp[0]=sp[0];dp[1]=sp[1];dp[2]=sp[2];dp[3]=255;
+            }else{
+                const double a=sa/255.,da=dp[3]/255.;
+                const double outA=a+da*(1.-a);
+                if(outA>1e-6){
+                    dp[0]=uchar(std::clamp(qRound((sp[0]*a+dp[0]*da*(1.-a))/outA),0,255));
+                    dp[1]=uchar(std::clamp(qRound((sp[1]*a+dp[1]*da*(1.-a))/outA),0,255));
+                    dp[2]=uchar(std::clamp(qRound((sp[2]*a+dp[2]*da*(1.-a))/outA),0,255));
+                    dp[3]=uchar(std::clamp(qRound(outA*255.),0,255));
+                }
+            }
+        }
+    }
+    TiledImage out=source;
+    out.replaceRegion(res.bounds.topLeft(),dst);
+    return out;
 }
 }
