@@ -1691,6 +1691,32 @@ Start-Sleep -Seconds 120
         QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("kind")).toString(),QStringLiteral("hslMixer"));
         QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("values")).toObject().value(QStringLiteral("bands")).toObject().value(QStringLiteral("red")).toArray()[0].toDouble(),60.);
     }
+    void straightenAndPerspectiveCropTransformAccurately() {
+        // Horizontal tilt +5 deg -> correction -5 deg; near-vertical 94 deg -> correction -4 deg.
+        const double angleFiveRad=5.0*3.14159265358979323846/180.0;
+        const double corr5=computeStraightenAngle(QPointF(0,0),QPointF(100.0*std::cos(angleFiveRad),100.0*std::sin(angleFiveRad)));
+        QVERIFY(std::abs(corr5-(-5.0))<1e-3);
+        const double angleNinetyFourRad=94.0*3.14159265358979323846/180.0;
+        const double corr94=computeStraightenAngle(QPointF(0,0),QPointF(100.0*std::cos(angleNinetyFourRad),100.0*std::sin(angleNinetyFourRad)));
+        QVERIFY(std::abs(corr94-(-4.0))<1e-3);
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({200,100},pool);
+        QImage img(200,100,QImage::Format_RGBA8888);img.fill(QColor(60,130,210,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        const auto straightened=straightenAndCropCanvas(scene,-5.,pool);
+        const QSize expSz=inscribedRotatedSize({200,100},-5.);
+        QCOMPARE(straightened.size(),expSz);
+        // Zero transparent corners after inscribed crop.
+        const QImage stImg=straightened.layers[0].pixels.region(QRect({},expSz));
+        QCOMPARE(stImg.pixelColor(0,0).alpha(),255);
+        QCOMPARE(stImg.pixelColor(expSz.width()-1,expSz.height()-1).alpha(),255);
+        // Perspective crop warps an inner trapezoid cleanly into a rectangle.
+        const std::array<QPointF,4> quad{QPointF(20,15),QPointF(180,25),QPointF(170,85),QPointF(30,90)};
+        const auto persp=perspectiveCropCanvas(scene,quad,pool);
+        QVERIFY(persp.size().width()>130&&persp.size().width()<170);
+        QVERIFY(persp.size().height()>55&&persp.size().height()<80);
+        QCOMPARE(persp.layers[0].pixels.pixel(persp.size().width()/2,persp.size().height()/2),QColor(60,130,210,255));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

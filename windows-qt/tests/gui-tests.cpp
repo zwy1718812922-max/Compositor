@@ -1541,6 +1541,31 @@ private slots:
         QVERIFY(std::abs(leftC.red()-leftC.green())<=3&&std::abs(leftC.green()-leftC.blue())<=3);
         QVERIFY(rightC.blue()>200&&rightC.red()<60);
     }
+    void cropStraightenAndPerspectiveToolSingleUndo(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({200,120},pool);
+        QImage img(200,120,QImage::Format_RGBA8888);img.fill(QColor(80,140,200,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        window.findChild<QAction *>(QStringLiteral("tool-crop"))->trigger();
+        auto *cropBar=window.findChild<QToolBar *>(QStringLiteral("crop-options"));
+        auto *modeCombo=window.findChild<QComboBox *>(QStringLiteral("crop-mode"));
+        QVERIFY(cropBar&&cropBar->isVisible()&&modeCombo);
+        // Straighten mode + single undo.
+        modeCombo->setCurrentIndex(modeCombo->findData(QStringLiteral("straighten")));
+        QCOMPARE(view->cropMode,QStringLiteral("straighten"));
+        view->straightenRequested(-5.0);
+        QVERIFY(doc->snapshot().size()!=QSize(200,120));
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().size(),QSize(200,120));
+        // Perspective crop mode + apply button + single undo.
+        modeCombo->setCurrentIndex(modeCombo->findData(QStringLiteral("perspective")));
+        QVERIFY(view->perspectiveActive);
+        window.findChild<QPushButton *>(QStringLiteral("crop-apply"))->click();
+        QVERIFY(doc->snapshot().size()!=QSize(200,120));
+        QVERIFY(doc->undo());
+        QCOMPARE(doc->snapshot().size(),QSize(200,120));
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

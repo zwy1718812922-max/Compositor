@@ -12,6 +12,7 @@
 #include "raster/pixel-read-scope.h"
 #include "domain/layer-commands.h"
 #include "domain/guides.h"
+#include "domain/document-geometry.h"
 #include "domain/artboards.h"
 #include "domain/shapes.h"
 #include <QInputDialog>
@@ -477,6 +478,29 @@ QImage CanvasView::contentPreview(QRect rectangle,double scale){
 
 void CanvasView::cancelSelection(){selectionCommitPending_=false;++selectionSerial_;if(selectionJob_&&scheduler)scheduler->cancel(selectionJob_);selectionJob_=0;selectionSeeds_.clear();}
 void CanvasView::setSelection(Selection next){cancelSelection();cropRectangle={};document_->selectPixels(std::move(next));notify();}
+void CanvasView::setCropMode(const QString &mode){
+    cropMode=mode;
+    straightenDragging_=false;
+    perspectiveHandle_=-1;
+    if(cropMode==s("perspective")){
+        const QSize sz=document_->snapshot().size();
+        const double mx=sz.width()*0.1,my=sz.height()*0.1;
+        perspectiveQuad={QPointF(mx,my),QPointF(sz.width()-mx,my),QPointF(sz.width()-mx,sz.height()-my),QPointF(mx,sz.height()-my)};
+        perspectiveActive=true;
+    }else{
+        perspectiveActive=false;
+    }
+    update();
+}
+void CanvasView::commitCropTool(){
+    if(cropMode==s("perspective")&&perspectiveActive){
+        if(perspectiveCropRequested)perspectiveCropRequested(perspectiveQuad);
+        perspectiveActive=false;
+        update();
+        return;
+    }
+    if(cropRequested)cropRequested(cropRectangle.isEmpty()?selection.bounds():cropRectangle);
+}
 void CanvasView::finishColorSelection(){
     if(!scheduler)throw std::runtime_error("Selection scheduler is unavailable");
     const auto snapshot=document_->snapshot();const auto revision=document_->revision();const auto serial=++selectionSerial_;const auto mode=selectionGestureMode_;auto seeds=std::move(selectionSeeds_);const bool all=selectionAllLayers,quick=tool==s("quickSelect"),contiguous=quick||selectionContiguous;const int tolerance=selectionTolerance,selectionWidth=selectionDiameter;
@@ -698,6 +722,41 @@ void CanvasView::paintOverlays(QPainter &painter){
     painter.save(); painter.translate(pan_); painter.scale(zoom_,zoom_);
     if(textCreating_){painter.setPen(QPen(QColor(s("#73a5ff")),1/zoom_,Qt::DashLine));painter.setBrush(Qt::NoBrush);painter.drawRect(QRectF(start_,last_).normalized());}
     if(!cropRectangle.isEmpty()){painter.setPen(QPen(QColor(s("#73a5ff")),1/zoom_,Qt::DashLine));painter.setBrush(Qt::NoBrush);painter.drawRect(cropRectangle);}
+    if(tool==s("crop")&&cropMode==s("straighten")&&straightenDragging_){
+        painter.setPen(QPen(QColor(0,0,0,180),3./zoom_));painter.drawLine(straightenStart_,straightenEnd_);
+        painter.setPen(QPen(QColor(s("#4de8ff")),1.5/zoom_,Qt::DashLine));painter.drawLine(straightenStart_,straightenEnd_);
+        painter.setBrush(QColor(s("#4de8ff")));painter.setPen(QPen(Qt::black,1./zoom_));
+        const double r=4./zoom_;
+        painter.drawEllipse(straightenStart_,r,r);painter.drawEllipse(straightenEnd_,r,r);
+        const double deg=computeStraightenAngle(straightenStart_,straightenEnd_);
+        painter.save();
+        const QPointF mid=(straightenStart_+straightenEnd_)*0.5;
+        painter.translate(mid);painter.scale(1./zoom_,1./zoom_);
+        const QString badge=QStringLiteral("拉直 %1°").arg(deg,0,'f',1);
+        const QRectF bg(8,-22,86,20);
+        painter.fillRect(bg,QColor(20,24,30,210));
+        painter.setPen(QColor(s("#4de8ff")));
+        painter.drawText(bg,Qt::AlignCenter,badge);
+        painter.restore();
+    }
+    if(tool==s("crop")&&cropMode==s("perspective")&&perspectiveActive){
+        const QPolygonF poly{perspectiveQuad[0],perspectiveQuad[1],perspectiveQuad[2],perspectiveQuad[3]};
+        painter.setPen(QPen(QColor(0,0,0,170),2.5/zoom_));painter.setBrush(Qt::NoBrush);painter.drawPolygon(poly);
+        painter.setPen(QPen(QColor(s("#73a5ff")),1.4/zoom_));painter.drawPolygon(poly);
+        // 3x3 internal perspective grid
+        painter.setPen(QPen(QColor(255,255,255,150),1./zoom_,Qt::DashLine));
+        for(int k=1;k<=2;++k){
+            const double t=k/3.;
+            const QPointF top=perspectiveQuad[0]*(1.-t)+perspectiveQuad[1]*t;
+            const QPointF bot=perspectiveQuad[3]*(1.-t)+perspectiveQuad[2]*t;
+            const QPointF left=perspectiveQuad[0]*(1.-t)+perspectiveQuad[3]*t;
+            const QPointF right=perspectiveQuad[1]*(1.-t)+perspectiveQuad[2]*t;
+            painter.drawLine(top,bot);painter.drawLine(left,right);
+        }
+        const double hr=5.5/zoom_;
+        painter.setBrush(QColor(s("#73a5ff")));painter.setPen(QPen(Qt::white,1.2/zoom_));
+        for(const auto &pt:perspectiveQuad)painter.drawRect(QRectF(pt.x()-hr,pt.y()-hr,hr*2.,hr*2.));
+    }
     paintSelectionOverlay(painter);
     if(dragging_&&tool==s("quickSelect")&&!selectionSeeds_.empty()){QPainterPath path;path.moveTo(selectionSeeds_.front());for(const auto &point:selectionSeeds_)path.lineTo(point);painter.setPen(QPen(QColor(70,140,255,90),selectionDiameter,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));painter.drawPath(path);}
     painter.restore();
@@ -927,7 +986,21 @@ void CanvasView::mousePressEvent(QMouseEvent *event) {
         if(retouchPress(point,event->modifiers()))return;
         if(selectionPress(point,event->modifiers()))return;
         if (tool == s("select")||tool==s("objectSelect")) { dragging_ = true;selectionBaseline_=selection;selectionGestureMode_=event->modifiers().testFlag(Qt::AltModifier)&&event->modifiers().testFlag(Qt::ShiftModifier)?s("intersect"):event->modifiers().testFlag(Qt::AltModifier)?s("subtract"):event->modifiers().testFlag(Qt::ShiftModifier)?s("add"):selectionMode;return; }
-        if(tool==s("crop")){dragging_=true;cropBaseline_=cropRectangle;return;}
+        if(tool==s("crop")){
+            if(cropMode==s("straighten")){straightenDragging_=true;straightenStart_=straightenEnd_=point;dragging_=true;update();return;}
+            if(cropMode==s("perspective")){
+                if(!perspectiveActive)setCropMode(s("perspective"));
+                perspectiveHandle_=-1;
+                double bestD=16./std::max(0.05,zoom_);
+                for(int i=0;i<4;++i){
+                    const double d=QLineF(point,perspectiveQuad[size_t(i)]).length();
+                    if(d<bestD){bestD=d;perspectiveHandle_=i;}
+                }
+                if(perspectiveHandle_>=0){dragging_=true;return;}
+                return;
+            }
+            dragging_=true;cropBaseline_=cropRectangle;return;
+        }
         if(tool==s("wand")||tool==s("quickSelect")){selectionGestureMode_=event->modifiers().testFlag(Qt::AltModifier)&&event->modifiers().testFlag(Qt::ShiftModifier)?s("intersect"):event->modifiers().testFlag(Qt::AltModifier)?s("subtract"):event->modifiers().testFlag(Qt::ShiftModifier)?s("add"):selectionMode;selectionSeeds_={point};if(tool==s("wand"))finishColorSelection();else dragging_=true;return;}
         if (tool == s("move")) {
             if(autoSelect&&QRectF({},document_->snapshot().size()).contains(point)){const auto original=document_->snapshot();QString found=layerAt(point);if(!found.isEmpty()&&autoSelectMode==s("group")){const auto *candidate=original.find(found);for(int depth=0;candidate&&depth<64;++depth){const auto parent=candidate->properties.value(s("parentId")).toString();if(parent.isEmpty())break;candidate=original.find(parent);if(candidate&&isArtboard(*candidate))break;if(candidate)found=parent;}}if(!found.isEmpty()){bool selected=original.selectedLayers.contains(found);const auto *candidate=original.find(found);for(int depth=0;candidate&&depth<64;++depth){const auto parent=candidate->properties.value(s("parentId")).toString();if(parent.isEmpty())break;selected|=original.selectedLayers.contains(parent);candidate=original.find(parent);}if(!selected){document_->selectLayer(found);setMaskTarget(false,false);notify();}}}
@@ -987,7 +1060,11 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event) {
         else if (toneBrushTool()) toneBrushTo(point);
         else if (smudgeTool()) smudgeTo(point);
         else if (tool == s("select")||tool==s("objectSelect")) { const auto &snap=document_->snapshot();auto pool=!snap.layers.empty()&&!snap.layers.front().pixels.isNull()?snap.layers.front().pixels.pool():std::make_shared<PagePool>();selection = selectionBaseline_.combined(Selection(QRectF(start_,selectionRatio>0?QPointF(point.x(),start_.y()+(point.y()<start_.y()?-1:1)*std::abs(point.x()-start_.x())/selectionRatio):point).normalized().toAlignedRect()),selectionGestureMode_,snap.size(),pool);update(); }
-        else if(tool==s("crop")){cropRectangle=QRectF(start_,point).normalized().toAlignedRect();update();}
+        else if(tool==s("crop")){
+            if(cropMode==s("straighten")&&straightenDragging_){straightenEnd_=point;update();}
+            else if(cropMode==s("perspective")&&perspectiveHandle_>=0){perspectiveQuad[size_t(perspectiveHandle_)]=point;update();}
+            else{cropRectangle=QRectF(start_,point).normalized().toAlignedRect();update();}
+        }
         else if (tool == s("move")||boardDragKey_==s("move")) {
             if(boardDragKey_.isEmpty()&&!document_->inTransaction()){if(QLineF(start_,point).length()*zoom_<QApplication::startDragDistance())return;document_->begin(QStringLiteral("移动图层"));if(!moveScene_&&!moveSceneJob_)prepareMoveScene();}
             QPointF delta(std::floor(point.x()-start_.x()+.5),std::floor(point.y()-start_.y()+.5));if(moveCopy_&&!moveCopied_&&!delta.isNull()){Document copy(*moveBaseline_);applyLayerCommand(copy,s("duplicate"));*moveBaseline_=copy.snapshot();moveCopied_=true;moveTranslation_=std::make_unique<TranslationPlan>(*moveBaseline_,moveMaskOnly_);}
@@ -1009,6 +1086,15 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event) {
     if(stroke_)try{document_->preview([&](Snapshot &snapshot){if(auto *layer=snapshot.find(strokeLayer_))stroke_->finish(strokeMask_?layer->mask:layer->pixels,finishPoint,brushPressure_,brushInputPen_);});}catch(const std::exception &e){cancelGesture();if(error)error(QString::fromUtf8(e.what()));return;}
     dragging_ = false;brushSprayTimer_.stop();
     if(symmetryDragging_){symmetryDragging_=false;dragging_=false;unsetCursor();notify();return;}
+    if(straightenDragging_){
+        straightenDragging_=false;
+        const double len=QLineF(straightenStart_,straightenEnd_).length();
+        const double deg=computeStraightenAngle(straightenStart_,straightenEnd_);
+        update();
+        if(len>=8.&&std::abs(deg)>=0.05&&straightenRequested)straightenRequested(deg);
+        return;
+    }
+    if(perspectiveHandle_>=0){perspectiveHandle_=-1;update();return;}
     if(deformationDragging_||pivotDragging_){deformationDragging_=pivotDragging_=false;notify();return;}
     if(retouchTool()){finishRetouch();notify();return;}
     if(manualSelectionTool()){if(!polygonSelecting_)finishManualSelection();return;}
@@ -1059,7 +1145,7 @@ void CanvasView::setZoom(double scale,QPointF anchor){
     cancelSharpCamera();zoom_=scale;pan_=pan;syncTextEditor();refreshPreview();if(viewportChanged)viewportChanged();
 }
 
-void CanvasView::cancelGesture() { transformSession_=false;transformSelectionOnly_=false;deformationDragging_=pivotDragging_=false;deformationControls_.clear();deformationSource_.reset();deformationFrame_.reset();transformPivot_.reset();transformMode=s("free"); cancelRetouch(); if(selectionCommitPending_||(dragging_&&manualSelectionTool())||polygonSelecting_)selection=selectionBaseline_;polygonSelecting_=false;selectionVertices_.clear();selectionPaint_=QPainterPath(); brushSprayTimer_.stop();brushPenDown_=false; propertyInteraction_=false;cancelMoveScene();cancelSharpCamera();cancelColorSample(); gradientDragging_=false;gradientBaseline_.reset(); curveBoxSelecting_=false;curveNodeHover_=-1;curveInsert=false;curveHover_.reset();curveHoverClosing_=false;curveDraft_.reset();curveExisting_.clear();curveNodeDragging_=false;curveBaseline_.reset();shapeCreating_=false;radiusCorner_=-1;radiusBaseline_.reset();transformGesture_.reset();transformBaseline_.reset();transformKey_.clear();boardCreating_=false;boardDragId_.clear();boardDragKey_.clear();guideDragId_.clear();guideDragAxis_.clear();originDragging_=false;cancelSelection();if(dragging_&&(tool==s("select")||tool==s("objectSelect")))selection=selectionBaseline_;if(dragging_&&tool==s("crop"))cropRectangle=cropBaseline_;dragging_ = panning_ = textCreating_ = symmetryDragging_ = false;stroke_.reset();toneStroke_.reset();smudgeStroke_.reset();strokeLayer_.clear();moveBaseline_.reset();moveTranslation_.reset();smartSnap_.reset(); document_->cancel(); finishText(false); completeToolShortcut();notify(); }
+void CanvasView::cancelGesture() { transformSession_=false;transformSelectionOnly_=false;deformationDragging_=pivotDragging_=false;deformationControls_.clear();deformationSource_.reset();deformationFrame_.reset();transformPivot_.reset();transformMode=s("free"); cancelRetouch(); if(selectionCommitPending_||(dragging_&&manualSelectionTool())||polygonSelecting_)selection=selectionBaseline_;polygonSelecting_=false;selectionVertices_.clear();selectionPaint_=QPainterPath(); brushSprayTimer_.stop();brushPenDown_=false; propertyInteraction_=false;cancelMoveScene();cancelSharpCamera();cancelColorSample(); gradientDragging_=false;gradientBaseline_.reset(); curveBoxSelecting_=false;curveNodeHover_=-1;curveInsert=false;curveHover_.reset();curveHoverClosing_=false;curveDraft_.reset();curveExisting_.clear();curveNodeDragging_=false;curveBaseline_.reset();shapeCreating_=false;radiusCorner_=-1;radiusBaseline_.reset();transformGesture_.reset();transformBaseline_.reset();transformKey_.clear();boardCreating_=false;boardDragId_.clear();boardDragKey_.clear();guideDragId_.clear();guideDragAxis_.clear();originDragging_=false;cancelSelection();if(dragging_&&(tool==s("select")||tool==s("objectSelect")))selection=selectionBaseline_;if(dragging_&&tool==s("crop"))cropRectangle=cropBaseline_;straightenDragging_=false;perspectiveHandle_=-1;perspectiveActive=false;dragging_ = panning_ = textCreating_ = symmetryDragging_ = false;stroke_.reset();toneStroke_.reset();smudgeStroke_.reset();strokeLayer_.clear();moveBaseline_.reset();moveTranslation_.reset();smartSnap_.reset(); document_->cancel(); finishText(false); completeToolShortcut();notify(); }
 static QString shortcutTool(const QKeyEvent *event){
     if(event->modifiers()==Qt::ShiftModifier){if(event->key()==Qt::Key_P)return s("penInterpolate");if(event->key()==Qt::Key_V)return s("move");if(event->key()==Qt::Key_U)return s("rect");if(event->key()==Qt::Key_M)return s("select");if(event->key()==Qt::Key_L)return s("lasso");if(event->key()==Qt::Key_W)return s("objectSelect");if(event->key()==Qt::Key_J)return s("spotHeal");if(event->key()==Qt::Key_K)return s("dodge");return {};}
     if(event->modifiers()!=Qt::NoModifier)return {};
@@ -1102,7 +1188,7 @@ void CanvasView::keyPressEvent(QKeyEvent *event) {
         if(!event->isAutoRepeat()){releaseToolShortcut();if(target!=tool){ToolShortcutPress press{event->key(),tool,target,{}};changeTool(target);press.elapsed.start();toolShortcut_=std::move(press);}}event->accept();return;
     }
     if(event->modifiers().testFlag(Qt::ControlModifier)||event->modifiers().testFlag(Qt::AltModifier)||event->modifiers().testFlag(Qt::MetaModifier)){QWidget::keyPressEvent(event);return;}
-    if(tool==s("crop")&&(event->key()==Qt::Key_Return||event->key()==Qt::Key_Enter)){if(cropRequested)cropRequested(cropRectangle.isEmpty()?selection.bounds():cropRectangle);return;}
+    if(tool==s("crop")&&(event->key()==Qt::Key_Return||event->key()==Qt::Key_Enter)){commitCropTool();return;}
     if((QStringList{s("brush"),s("eraser")}.contains(tool)||retouchTool()||toneBrushTool()||smudgeTool())&&(event->key()==Qt::Key_BracketLeft||event->key()==Qt::Key_BracketRight||event->text()==QStringLiteral("【")||event->text()==QStringLiteral("】"))){const double step=diameter<10?1:diameter<100?5:diameter<200?10:25;const bool decrease=event->key()==Qt::Key_BracketLeft||event->text()==QStringLiteral("【");diameter=std::clamp(diameter+(decrease?-step:step),1.,tool==s("spotHeal")?512.:1000.);notify();update();event->accept();return;}
     if((tool==s("penControl")||tool==s("penInterpolate"))&&!curveSelected_.isEmpty()&&(event->key()==Qt::Key_Left||event->key()==Qt::Key_Right||event->key()==Qt::Key_Up||event->key()==Qt::Key_Down)){const double step=event->modifiers().testFlag(Qt::ShiftModifier)?10:1;try{moveSelectedCurvePoints({event->key()==Qt::Key_Left?-step:event->key()==Qt::Key_Right?step:0,event->key()==Qt::Key_Up?-step:event->key()==Qt::Key_Down?step:0});}catch(const std::exception &e){if(error)error(QString::fromUtf8(e.what()));}event->accept();return;}
     if(event->key()==Qt::Key_Left||event->key()==Qt::Key_Right||event->key()==Qt::Key_Up||event->key()==Qt::Key_Down){const double step=event->modifiers().testFlag(Qt::ShiftModifier)?10:1;const QPointF delta(event->key()==Qt::Key_Left?-step:event->key()==Qt::Key_Right?step:0,event->key()==Qt::Key_Up?-step:event->key()==Qt::Key_Down?step:0);try{const auto *layer=document_->snapshot().find(document_->snapshot().activeId());const bool maskOnly=maskTarget&&layer&&!layer->mask.isNull()&&!layer->properties.value(s("mask")).toObject().value(s("linked")).toBool(true);document_->edit(QStringLiteral("微调图层位置"),[&](Snapshot &state){translateSelection(state,delta,maskOnly);});notify();}catch(const std::exception &e){if(error)error(QString::fromUtf8(e.what()));}event->accept();return;}

@@ -165,8 +165,15 @@ public:
     void finishPixelSelection();
 
     QString selectionMode=QStringLiteral("replace");
+    QString cropMode=QStringLiteral("normal");
     QRect cropRectangle;
+    std::array<QPointF,4> perspectiveQuad{};
+    bool perspectiveActive=false;
     std::function<void(QRect)> cropRequested;
+    std::function<void(double)> straightenRequested;
+    std::function<void(std::array<QPointF,4>)> perspectiveCropRequested;
+    void setCropMode(const QString &mode);
+    void commitCropTool();
     std::function<void(QRect,QString)> objectSelectionRequested;
     int selectionTolerance=32,selectionDiameter=30;
     bool selectionContiguous=true,selectionAllLayers=false;
@@ -237,6 +244,9 @@ private:
     quint64 hiddenTransformSelection_=0;
     QString hiddenTransformId_;
     bool transformDismissed_=false;
+    bool straightenDragging_=false;
+    QPointF straightenStart_,straightenEnd_;
+    int perspectiveHandle_=-1;
     void paintCanvas(QPainter &painter,bool content=true,bool overlays=true);
     std::unique_ptr<TranslationPlan> moveTranslation_;
     struct MoveScene;
