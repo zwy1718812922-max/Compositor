@@ -19,6 +19,7 @@
 #include <QTreeWidgetItemIterator>
 #include "persistence/project-store.h"
 #include "render/compositor.h"
+#include "render/filters.h"
 #include "interop/png-stream.h"
 #include "interop/image-export.h"
 #include "interop/psd-store.h"
@@ -184,6 +185,59 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     auto *imageMenu=menuBar()->addMenu(QStringLiteral("图像"));imageMenu->addAction(action(s("imageSize"),QStringLiteral("图像大小…"),QKeySequence(s("Ctrl+Alt+I")),[this]{resizeCanvasDialog(true);}));imageMenu->addAction(action(s("canvasSize"),QStringLiteral("画布大小…"),QKeySequence(s("Ctrl+Alt+C")),[this]{resizeCanvasDialog();}));imageMenu->addAction(action(s("cropSelection"),QStringLiteral("裁剪到选区"),{},[this]{if(canvas())applyCrop(canvas(),canvas()->cropRectangle.isEmpty()?canvas()->selection.bounds():canvas()->cropRectangle);}));
     file->addSeparator();file->addAction(action(s("close"),QStringLiteral("退出"),QKeySequence(s("Ctrl+Q")),[this]{close();}));
     imageMenu->addAction(action(s("adjust"),QStringLiteral("图像调整…"),{},[this]{if(!canvas())return;if(canvas()->maskTarget){statusBar()->showMessage(QStringLiteral("蒙版请使用反相、浓度和羽化控件。"),12000);return;}canvas()->finishText(true);canvas()->cancelGesture();editQuickAdjustment(this,canvas()->document(),canvas()->selection,jobs_,[this]{refresh();});}));
+    auto runAutoAdjustment=[this](const QString &mode,const QString &title){
+        if(!canvas())return;
+        QPointer<CanvasView> view=canvas();
+        view->finishText(true);view->cancelGesture();
+        const auto doc=view->document();
+        const auto snapshot=doc->snapshot();
+        const QSize sz=snapshot.size();
+        const double scale=std::min(1.,1024./std::max(1,std::max(sz.width(),sz.height())));
+        const QImage sampled=compositor::render(snapshot,QRect({},sz),scale,false,false,false);
+        const auto analysis=analyzeAutoColor(sampled);
+        QString kind;QJsonObject values;QString layerName;
+        if(mode==s("contrast")){
+            kind=s("levels");
+            values=QJsonObject{{s("black"),std::clamp(analysis.black,0,254)},{s("white"),std::clamp(std::max(analysis.white,analysis.black+1),1,255)},{s("gamma"),1.}};
+            layerName=QStringLiteral("自动对比度（色阶）");
+        }else if(mode==s("levels")){
+            kind=s("curves");
+            auto channelCurve=[](int lo,int hi){
+                QJsonArray pts;
+                pts.append(QJsonArray{0,0});
+                if(lo>0&&lo<255)pts.append(QJsonArray{lo,0});
+                if(hi>lo&&hi<255)pts.append(QJsonArray{hi,255});
+                pts.append(QJsonArray{255,255});
+                return pts;
+            };
+            QJsonObject pts{{s("rgb"),QJsonArray{QJsonArray{0,0},QJsonArray{255,255}}},{s("red"),channelCurve(analysis.rBlack,analysis.rWhite)},{s("green"),channelCurve(analysis.gBlack,analysis.gWhite)},{s("blue"),channelCurve(analysis.bBlack,analysis.bWhite)}};
+            values=QJsonObject{{s("amount"),0},{s("interpolation"),s("linear")},{s("points"),pts}};
+            layerName=QStringLiteral("自动色调（分通道曲线）");
+        }else{
+            kind=s("whiteBalance");
+            values=QJsonObject{{s("temperature"),analysis.temperature},{s("tint"),analysis.tint}};
+            layerName=QStringLiteral("自动白平衡");
+        }
+        doc->edit(title,[&](Snapshot &state){
+            Layer layer{baseLayer(s("adjustment"),layerName),{},{}};
+            layer.properties[s("adjustment")]=QJsonObject{{s("kind"),kind},{s("values"),values}};
+            const QString activeId=state.activeId();
+            if(const auto *active=state.find(activeId);active&&active->properties.contains(s("parentId")))layer.properties[s("parentId")]=active->properties.value(s("parentId"));
+            const QString newId=layer.id();
+            auto where=std::find_if(state.layers.begin(),state.layers.end(),[&](const Layer &l){return l.id()==activeId;});
+            if(where!=state.layers.end())state.layers.insert(where+1,std::move(layer));
+            else state.layers.push_back(std::move(layer));
+            state.properties[s("activeId")]=newId;
+            state.selectedLayers={newId};
+            canonicalizeLayers(state);
+            validateMetadata(ProjectStore::metadata(state));
+        });
+        view->refreshPreview();refresh();
+        statusBar()->showMessage(QStringLiteral("已创建非破坏性「%1」调整图层，可继续微调或单步撤销。").arg(layerName),6000);
+    };
+    imageMenu->addAction(action(s("autoLevels"),QStringLiteral("自动色调 / 自动色阶"),QKeySequence(s("Ctrl+Shift+L")),[runAutoAdjustment]{runAutoAdjustment(s("levels"),QStringLiteral("自动色调"));}));
+    imageMenu->addAction(action(s("autoContrast"),QStringLiteral("自动对比度"),QKeySequence(s("Ctrl+Alt+Shift+L")),[runAutoAdjustment]{runAutoAdjustment(s("contrast"),QStringLiteral("自动对比度"));}));
+    imageMenu->addAction(action(s("autoWhiteBalance"),QStringLiteral("自动白平衡"),QKeySequence(s("Ctrl+Shift+B")),[runAutoAdjustment]{runAutoAdjustment(s("whiteBalance"),QStringLiteral("自动白平衡"));}));
     auto *layerMenu = menuBar()->addMenu(QStringLiteral("图层"));
     for(const auto &[command,label,key]:std::vector<std::tuple<QString,QString,QString>>{{s("rasterize"),QStringLiteral("栅格化图层"),{}},{s("mergeDown"),QStringLiteral("向下合并"),s("Ctrl+E")},{s("mergeVisible"),QStringLiteral("合并可见图层"),s("Ctrl+Shift+M")},{s("stampVisible"),QStringLiteral("盖印可见图层"),s("Ctrl+Alt+Shift+E")}})layerMenu->addAction(action(command,label,QKeySequence(key),[this,command]{editPixels(command);}));
     auto *smartMenu=layerMenu->addMenu(QStringLiteral("智能对象"));smartMenu->addAction(action(s("editSmartObject"),QStringLiteral("编辑内容…"),{},[this]{editSmartObject();}));smartMenu->addAction(action(s("replaceSmartObject"),QStringLiteral("替换内容…"),{},[this]{replaceSmartObjectFile();}));

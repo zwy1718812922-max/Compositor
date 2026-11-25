@@ -1738,6 +1738,21 @@ Start-Sleep -Seconds 120
         }
         QVERIFY2(maxDiff<=3,qPrintable(QStringLiteral("Frequency separation reconstruction diff too large: %1").arg(maxDiff)));
     }
+    void autoColorAndWhiteBalanceNeutralizeCast() {
+        // Low-contrast cool-tinted image (range 60..190, blue cast)
+        QImage img(64,64,QImage::Format_RGBA8888);
+        for(int y=0;y<64;++y)for(int x=0;x<64;++x){
+            const int v=60+(x*120)/63;
+            img.setPixelColor(x,y,QColor(std::max(0,v-18),v,std::min(255,v+28),255));
+        }
+        const auto a=analyzeAutoColor(img);
+        QVERIFY(a.black>=50&&a.black<=70);
+        QVERIFY(a.white>=170&&a.white<=200);
+        QVERIFY(a.temperature>20.);
+        const QImage balanced=adjustImage(img,QStringLiteral("whiteBalance"),QJsonObject{{QStringLiteral("temperature"),a.temperature},{QStringLiteral("tint"),a.tint}});
+        const QColor before=img.pixelColor(32,32),after=balanced.pixelColor(32,32);
+        QVERIFY(std::abs(after.red()-after.blue())<std::abs(before.red()-before.blue()));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

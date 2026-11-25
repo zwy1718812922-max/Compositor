@@ -1588,6 +1588,25 @@ private slots:
         QCOMPARE(int(doc->snapshot().layers.size()),1);
         QVERIFY(doc->snapshot().layers[0].properties.value(QStringLiteral("visible")).toBool(true));
     }
+    void autoToneContrastAndWhiteBalanceCreateAdjustmentLayers(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({80,80},pool);
+        QImage img(80,80,QImage::Format_RGBA8888);
+        for(int y=0;y<80;++y)for(int x=0;x<80;++x){const int v=70+x;img.setPixelColor(x,y,QColor(v-15,v,v+25,255));}
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto doc=window.canvas()->document();
+        window.findChild<QAction *>(QStringLiteral("autoContrast"))->trigger();
+        QCOMPARE(int(doc->snapshot().layers.size()),2);
+        QCOMPARE(doc->snapshot().layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("kind")).toString(),QStringLiteral("levels"));
+        QVERIFY(doc->undo());
+        window.findChild<QAction *>(QStringLiteral("autoLevels"))->trigger();
+        QCOMPARE(doc->snapshot().layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("kind")).toString(),QStringLiteral("curves"));
+        QVERIFY(doc->undo());
+        window.findChild<QAction *>(QStringLiteral("autoWhiteBalance"))->trigger();
+        QCOMPARE(doc->snapshot().layers.back().properties.value(QStringLiteral("adjustment")).toObject().value(QStringLiteral("kind")).toString(),QStringLiteral("whiteBalance"));
+        QVERIFY(doc->undo());
+        QCOMPARE(int(doc->snapshot().layers.size()),1);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

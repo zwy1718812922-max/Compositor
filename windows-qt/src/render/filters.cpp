@@ -52,6 +52,16 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
         }
     }
     const double lutAmount=parameter(p,"amount",hasLut?100:50)/100;
+    double wbRGain=1.,wbGGain=1.,wbBGain=1.;
+    if(kind==s("whiteBalance")){
+        const double temp=std::clamp(parameter(p,"temperature",0),-100.,100.)/100.;
+        const double tnt=std::clamp(parameter(p,"tint",0),-100.,100.)/100.;
+        wbRGain=std::max(0.2,1.+temp*0.28+tnt*0.08);
+        wbGGain=std::max(0.2,1.-tnt*0.22);
+        wbBGain=std::max(0.2,1.-temp*0.28+tnt*0.08);
+        const double norm=1./(0.2126*wbRGain+0.7152*wbGGain+0.0722*wbBGain);
+        wbRGain*=norm;wbGGain*=norm;wbBGain*=norm;
+    }
     std::array<std::array<double,3>,8> hslBands{};
     bool hslMixerActive=false;
     if(kind==s("hslMixer")){
@@ -81,6 +91,9 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
         else if (kind == s("hue")) {
             rgb={(.213+.787*hueCo-.213*hueSi)*r+(.715-.715*hueCo-.715*hueSi)*g+(.072-.072*hueCo+.928*hueSi)*b,(.213-.213*hueCo+.143*hueSi)*r+(.715+.285*hueCo+.140*hueSi)*g+(.072-.072*hueCo-.283*hueSi)*b,(.213-.213*hueCo-.787*hueSi)*r+(.715-.715*hueCo+.715*hueSi)*g+(.072+.928*hueCo+.072*hueSi)*b};
             map([&](double v) { return (l+(v-l)*hueSat)*(1-std::abs(hueLight))+(hueLight>0?255*hueLight:0); });
+        }
+        else if (kind == s("whiteBalance")) {
+            rgb={r*wbRGain,g*wbGGain,b*wbBGain};
         }
         else if (kind == s("hslMixer")) {
             if(hslMixerActive){
@@ -151,6 +164,56 @@ QImage adjustImage(const QImage &input, const QString &kind, const QJsonObject &
         else throw std::runtime_error("Unknown adjustment");
         for(int c=0;c<3;++c)pixel[c]=uchar(byte(rgb[c]));
     }} return image;
+}
+
+std::pair<double,double> whiteBalanceFromNeutralSample(QColor sample){
+    if(!sample.isValid())return {0.,0.};
+    const double r=sample.red(),g=sample.green(),b=sample.blue();
+    const double lum=0.2126*r+0.7152*g+0.0722*b;
+    if(lum<4.)return {0.,0.};
+    const double dr=lum/std::max(1.,r);
+    const double dg=lum/std::max(1.,g);
+    const double db=lum/std::max(1.,b);
+    const double tint=std::clamp(std::round((1.-dg)/0.22*100.),-100.,100.);
+    const double temp=std::clamp(std::round((dr-db)/0.56*100.),-100.,100.);
+    return {temp,tint};
+}
+
+AutoColorAnalysis analyzeAutoColor(const QImage &image,double clipFraction){
+    AutoColorAnalysis out;
+    if(image.isNull()||image.width()<=0||image.height()<=0)return out;
+    const QImage rgba=image.format()==QImage::Format_RGBA8888?image:image.convertToFormat(QImage::Format_RGBA8888);
+    std::array<qint64,256> histL{},histR{},histG{},histB{};
+    qint64 count=0;
+    double sumR=0.,sumG=0.,sumB=0.;
+    for(int y=0;y<rgba.height();++y){
+        const uchar *row=rgba.constScanLine(y);
+        for(int x=0;x<rgba.width();++x){
+            const uchar *p=row+x*4;
+            if(p[3]<16)continue;
+            const int r=p[0],g=p[1],b=p[2];
+            const int l=std::clamp(qRound(0.2126*r+0.7152*g+0.0722*b),0,255);
+            ++histL[size_t(l)];++histR[size_t(r)];++histG[size_t(g)];++histB[size_t(b)];
+            sumR+=r;sumG+=g;sumB+=b;++count;
+        }
+    }
+    if(count<=0)return out;
+    const qint64 clip=std::max<qint64>(0,qint64(std::floor(count*std::clamp(clipFraction,0.,0.1))));
+    auto findBounds=[&](const std::array<qint64,256> &h,int &lo,int &hi){
+        qint64 acc=0;lo=0;
+        for(int i=0;i<256;++i){acc+=h[size_t(i)];if(acc>clip){lo=i;break;}}
+        acc=0;hi=255;
+        for(int i=255;i>=0;--i){acc+=h[size_t(i)];if(acc>clip){hi=i;break;}}
+        if(hi<=lo){lo=0;hi=255;}
+    };
+    findBounds(histL,out.black,out.white);
+    findBounds(histR,out.rBlack,out.rWhite);
+    findBounds(histG,out.gBlack,out.gWhite);
+    findBounds(histB,out.bBlack,out.bWhite);
+    const QColor avg(std::clamp(qRound(sumR/count),0,255),std::clamp(qRound(sumG/count),0,255),std::clamp(qRound(sumB/count),0,255));
+    const auto [temp,tint]=whiteBalanceFromNeutralSample(avg);
+    out.temperature=temp;out.tint=tint;
+    return out;
 }
 int filterHalo(const QJsonObject &filter) {
     const auto kind=filter.value(s("kind")).toString(); const auto p=filter.value(s("values")).toObject(); const double r=parameter(p,"radius");

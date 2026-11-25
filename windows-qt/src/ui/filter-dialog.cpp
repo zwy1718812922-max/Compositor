@@ -153,6 +153,25 @@ void adjustmentFields(QFormLayout *form,const QJsonObject &definition,QJsonObjec
         }
     }
     if(kind==s("selective")){auto *combo=new QComboBox;combo->setObjectName(s("parameter-range"));const QStringList labels{QStringLiteral("红色"),QStringLiteral("中性色"),QStringLiteral("黑色"),QStringLiteral("白色")},keys{s("reds"),s("neutrals"),s("blacks"),s("whites")};for(int i=0;i<keys.size();++i)combo->addItem(labels[i],keys[i]);combo->setCurrentIndex(std::max(0,combo->findData(state->value(s("range")).toString(s("neutrals")))));form->addRow(QStringLiteral("颜色范围"),combo);QObject::connect(combo,&QComboBox::currentIndexChanged,form,[state,change,combo]{(*state)[s("range")]=combo->currentData().toString();change(*state);});}
+    if(kind==s("whiteBalance")){
+        auto *pickGray=new QPushButton(QStringLiteral("中性灰吸管校正…"));
+        pickGray->setObjectName(s("parameter-whiteBalance-pickGray"));
+        form->addRow(QStringLiteral("白平衡取样"),pickGray);
+        QPointer<QPushButton> safePick(pickGray);
+        QObject::connect(pickGray,&QPushButton::clicked,form,[state,change,form,safePick]{
+            if(!safePick)return;
+            const QColor chosen=chooseNativeColor(QColor(128,128,128),safePick,QStringLiteral("选择画面中的中性灰 / 白色区域"));
+            if(!chosen.isValid())return;
+            const auto [temp,tint]=whiteBalanceFromNeutralSample(chosen);
+            (*state)[s("temperature")]=temp;
+            (*state)[s("tint")]=tint;
+            if(auto *parentWidget=safePick->parentWidget()){
+                if(auto *tb=parentWidget->findChild<QDoubleSpinBox *>(s("parameter-temperature"))){QSignalBlocker b(tb);tb->setValue(temp);}
+                if(auto *tn=parentWidget->findChild<QDoubleSpinBox *>(s("parameter-tint"))){QSignalBlocker b(tn);tn->setValue(tint);}
+            }
+            change(*state);
+        });
+    }
     if(kind==s("hslMixer")){
         auto *bandCombo=new QComboBox;
         bandCombo->setObjectName(s("parameter-hslMixer-band"));
