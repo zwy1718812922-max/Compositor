@@ -1,7 +1,7 @@
 # Prism Photo Studio 开发交接
 更新：2026-11-22，Asia/Singapore。用于新对话接续；下列历史验证不是本次重新执行的测试。
 
-## 最新接续：0.18.32 审查加固与阶段一～九功能扩展及本机覆盖安装（2026-11-23）
+## 最新接续：0.18.32 审查加固与阶段一～十功能扩展及本机覆盖安装（2026-11-25）
 
 本节覆盖下方历史记录中的当前版本与代码状态。工作区仍为 `E:/Compositor-qt`，分支 `codex/qt-native-migration`，工程格式仍 `v19`（未改 macOS `ProjectManifest.current`）。
 - **版本与本地安装**：Windows 原生版当前为 **v0.18.32**，本地 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native` 已通过 NSIS 静默安装覆盖并完成 SHA-256 与 `--diagnostics`（RC=0）校验；未触碰 `CompositorZH-Lite`、用户工程或用户设置。
@@ -42,7 +42,15 @@
   - `7df3db3`（Step 9.4）：新增画笔/橡皮对称绘制（垂直、水平、双轴、径向 3–12 瓣），在共享笔划缓冲上同步镜像/旋转笔尖（含 MyPaint/自定义笔尖角度镜像，跨轴不叠黑不互相覆盖），画布渲染青色对称轴与可拖动中心锚点，支持单步撤销（`brush_tests` 35/35 全绿）。
   - `9d7a9ce`（Step 9.5）：新增「添加噪点 / 胶片颗粒（`noise`）」与「镜头暗角（`vignette`）」可编辑滤镜（分块无缝决定性渲染、支持 `.ccompx` 往返持久化），并将「渐变映射（`gradientMap`）」升级为支持 3 色阶（暗部/中间调/高光）、反向渐变及 5 套内置质感预设（`adjustment_panel_tests` 6/6 与滤镜/调整回归全绿）。
   - Step 9.6：通过 `windows-qt/scripts/package.py` 生成最新不含私密源码的原生候选安装包（`dist/candidate-20261123-055642/PrismPhotoStudio-0.18.32-x64-Native-Setup.exe`，85.69 MB，含 `imageformats/qwebp.dll`），静默覆盖安装至 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native`；校验安装版与构建版 `PrismPhotoStudio.exe` SHA-256 完全一致（`370841289FB8978FFE3DD5C78E9D071DCD2CF2F69AF5AA1147E8664693E0F4E5`），并在隔离系统 `PATH` 下运行 `--diagnostics` 通过（`RC=0`，`chineseQtTranslations=true`），未触碰 `CompositorZH-Lite`、用户工程或用户设置。
-- **下一步**：可在本地原生版中直接体验阶段一～九全部新功能；后续按需再补齐导航器面板 / 参考线布局生成器与网格，或推进阶段五（`release-check.py` 一键发布与隐私审计流水线）。
+- **阶段十（导航器/参考线/网格、选择并遮住、本地内容识别填充、8色 HSL、裁剪拉直/透视、高低频磨皮与本机覆盖安装）已完成（7 个独立提交）**：
+  - `8f9c75e`（Step 10.1）：新增可停靠「导航器」面板 `NavigatorPanel`（`navigator-dock`，后台防抖缩略图 + 红框视口拖拽定位 + 缩放滑块/适配/100%）、`视图 → 新建参考线布局…`（多列/多行/间距/边距一键生成与去重，单步撤销）及画布网格叠加（`Ctrl+'` 开关 + `网格设置…`，支持主网格与细分网格）。
+  - `50ec776`（Step 10.2）：新增「选择 → 选择并遮住 / 调整边缘…」（`selectRefineEdge`），支持平滑/羽化/对比度/移动边缘、杂边颜色净化（`decontaminateEdgePixels`）、红膜/黑底/白底/透明棋盘格 4 种实时预览，以及输出为选区、当前图层蒙版或新建带蒙版图层（单步撤销）。
+  - `8ee9723`（Step 10.3）：新增本地离线「编辑 → 内容识别填充…」（`Shift+Backspace`，`contentAwareFill`），复用多尺度 PatchMatch + Poisson/SOR 引擎对任意选区（含透明孔洞）智能修补，选区外逐像素 100% 不变，后台可取消执行并支持单步撤销。
+  - `74218b8`（Step 10.4）：新增 8 色独立 HSL 混色器（`hslMixer`，红/橙/黄/绿/青/蓝/紫/品红独立色相/饱和度/明度调节，饱和度渐进权重保持中性灰不变），完整接入调整面板、非破坏性调整图层、直接图像调整与 `.ccompx` 往返持久化（`adjustment_panel_tests` 6/6 全绿）。
+  - `bea5fda`（Step 10.5）：裁剪工具升级——新增裁剪选项栏 `crop-options`，支持「普通裁剪」「一键拉直（拖参考线自动旋正并内接裁切零黑边）」「透视裁剪（4 角拖拽 + 3×3 透视网格单应性矫正）」，均支持单步撤销。
+  - `8432924`（Step 10.6）：新增「滤镜 → 高低频磨皮（一键搭建）…」（`frequencySeparation`），同时补齐 `linear-light`（线性光）混合模式与 PSD `lLit` 双向支持；一键生成「高低频磨皮」图层组（「低频 · 光影与色彩」+「高频 · 纹理与细节」`linear-light` 无损重建 ≤ 3/255），隐藏原图非破坏性保留并支持单步撤销。
+  - Step 10.7：通过 `windows-qt/scripts/package.py` 生成最新不含私密源码的原生候选安装包（`dist/candidate-20261125-161721/PrismPhotoStudio-0.18.32-x64-Native-Setup.exe`，含 `imageformats/qwebp.dll`），静默覆盖安装至 `C:\Users\17188\AppData\Local\Programs\CompositorZH-Native`；校验安装版与构建版 `PrismPhotoStudio.exe` SHA-256 完全一致（`991D18F7746E6D4D99A06DCE745E2DC50D8FD93390ED8BFB9D302097FF59C46F`），并在隔离系统 `PATH` 下运行 `--diagnostics` 通过（`RC=0`，`chineseQtTranslations=true`），未触碰 `CompositorZH-Lite`、用户工程或用户设置。
+- **下一步**：可在本地原生版中直接体验阶段一～十全部新功能；后续按需推进阶段五（`release-check.py` 一键发布与隐私审计流水线）或开启新一轮功能迭代。
 
 ## 待开发需求 API 图像处理三服务商（2026-11-07）
 
