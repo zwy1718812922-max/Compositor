@@ -592,6 +592,111 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
             refresh();
         });
     }));
+    selectionMenu->addAction(action(s("saveSelection"),QStringLiteral("存储选区…"),{},[this]{
+        if(!canvas())return;
+        QPointer<CanvasView> view=canvas();
+        if(view->selection.isEmpty()){statusBar()->showMessage(QStringLiteral("当前没有选区可存储"),5000);return;}
+        const auto doc=view->document();
+        const auto existing=doc->snapshot().properties.value(s("savedSelections")).toArray();
+        QDialog dialog(this);
+        dialog.setObjectName(s("save-selection-dialog"));
+        dialog.setWindowTitle(QStringLiteral("存储选区"));
+        auto *lay=new QVBoxLayout(&dialog);
+        auto *form=new QFormLayout;
+        auto *nameEdit=new QLineEdit(QStringLiteral("选区 %1").arg(existing.size()+1),&dialog);
+        nameEdit->setObjectName(s("save-selection-name"));
+        form->addRow(QStringLiteral("选区名称"),nameEdit);
+        lay->addLayout(form);
+        auto *btns=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+        btns->button(QDialogButtonBox::Ok)->setText(QStringLiteral("存储"));
+        btns->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+        connect(btns,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(btns,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        lay->addWidget(btns);
+        if(dialog.exec()!=QDialog::Accepted||!view||canvas()!=view)return;
+        const QString name=nameEdit->text().trimmed();
+        if(name.isEmpty())return;
+        run([this,doc,view,name]{
+            const QJsonObject encoded=encodeSavedSelection(name,view->selection);
+            doc->edit(QStringLiteral("存储选区"),[&](Snapshot &state){
+                auto arr=state.properties.value(s("savedSelections")).toArray();
+                bool replaced=false;
+                for(int i=0;i<arr.size();++i){
+                    if(arr[i].toObject().value(s("name")).toString()==name){arr[i]=encoded;replaced=true;break;}
+                }
+                if(!replaced){
+                    if(arr.size()>=64)throw std::runtime_error("At most 64 saved selections per document");
+                    arr.append(encoded);
+                }
+                state.properties[s("savedSelections")]=arr;
+                validateMetadata(ProjectStore::metadata(state));
+            });
+            statusBar()->showMessage(QStringLiteral("已存储选区「%1」（随 .ccompx 工程保存）。").arg(name),5000);
+        });
+    }));
+    selectionMenu->addAction(action(s("loadSelection"),QStringLiteral("载入选区…"),{},[this]{
+        if(!canvas())return;
+        QPointer<CanvasView> view=canvas();
+        const auto doc=view->document();
+        const auto saved=doc->snapshot().properties.value(s("savedSelections")).toArray();
+        if(saved.isEmpty()){statusBar()->showMessage(QStringLiteral("当前文档尚未存储任何命名选区"),5000);return;}
+        QDialog dialog(this);
+        dialog.setObjectName(s("load-selection-dialog"));
+        dialog.setWindowTitle(QStringLiteral("载入选区"));
+        auto *lay=new QVBoxLayout(&dialog);
+        auto *form=new QFormLayout;
+        auto *nameCombo=new QComboBox(&dialog);
+        nameCombo->setObjectName(s("load-selection-name"));
+        for(const auto &v:saved)nameCombo->addItem(v.toObject().value(s("name")).toString());
+        auto *modeCombo=new QComboBox(&dialog);
+        modeCombo->setObjectName(s("load-selection-mode"));
+        modeCombo->addItem(QStringLiteral("替换当前选区"),s("replace"));
+        modeCombo->addItem(QStringLiteral("添加到选区（加选）"),s("add"));
+        modeCombo->addItem(QStringLiteral("从选区减去（减选）"),s("subtract"));
+        modeCombo->addItem(QStringLiteral("与选区交叉"),s("intersect"));
+        form->addRow(QStringLiteral("已存选区"),nameCombo);
+        form->addRow(QStringLiteral("组合方式"),modeCombo);
+        auto *delBtn=new QPushButton(QStringLiteral("删除此选区"),&dialog);
+        delBtn->setObjectName(s("load-selection-delete"));
+        form->addRow(QString(),delBtn);
+        lay->addLayout(form);
+        auto *btns=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+        btns->button(QDialogButtonBox::Ok)->setText(QStringLiteral("载入"));
+        btns->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+        connect(btns,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(btns,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        lay->addWidget(btns);
+        connect(delBtn,&QPushButton::clicked,&dialog,[this,doc,nameCombo,&dialog]{
+            const QString target=nameCombo->currentText();
+            if(target.isEmpty())return;
+            doc->edit(QStringLiteral("删除已存选区"),[&](Snapshot &state){
+                const auto arr=state.properties.value(s("savedSelections")).toArray();
+                QJsonArray next;
+                for(const auto &v:arr)if(v.toObject().value(s("name")).toString()!=target)next.append(v);
+                if(next.isEmpty())state.properties.remove(s("savedSelections"));
+                else state.properties[s("savedSelections")]=next;
+                validateMetadata(ProjectStore::metadata(state));
+            });
+            nameCombo->removeItem(nameCombo->currentIndex());
+            if(nameCombo->count()==0)dialog.reject();
+        });
+        if(dialog.exec()!=QDialog::Accepted||!view||canvas()!=view)return;
+        const QString target=nameCombo->currentText();
+        const QString mode=modeCombo->currentData().toString();
+        run([this,doc,view,target,mode]{
+            const auto arr=doc->snapshot().properties.value(s("savedSelections")).toArray();
+            for(const auto &v:arr){
+                const auto o=v.toObject();
+                if(o.value(s("name")).toString()==target){
+                    const Selection loaded=decodeSavedSelection(o,pool_);
+                    const Selection combined=mode==s("replace")?loaded:view->selection.combined(loaded,mode,doc->snapshot().size(),pool_);
+                    view->setSelection(combined);
+                    statusBar()->showMessage(QStringLiteral("已载入选区「%1」。").arg(target),5000);
+                    return;
+                }
+            }
+        });
+    }));
     for(const auto &[id,actionName,label,shortcut,maxRadius]:std::vector<std::tuple<QString,QString,QString,QString,int>>{
         {s("invert"),s("selectInvert"),QStringLiteral("反选"),s("Ctrl+Shift+I"),1},
         {s("feather"),s("selectFeather"),QStringLiteral("羽化…"),s("Shift+F6"),250},

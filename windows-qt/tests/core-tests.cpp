@@ -1798,6 +1798,23 @@ Start-Sleep -Seconds 120
         QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("textWarp")).toObject().value(QStringLiteral("style")).toString(),QStringLiteral("arch"));
         QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("textWarp")).toObject().value(QStringLiteral("bend")).toDouble(),60.);
     }
+    void saveAndLoadNamedSelectionRoundtripsInProject() {
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({120,120},pool);
+        const Selection orig(QRect(25,30,45,50));
+        const QJsonObject encoded=encodeSavedSelection(QStringLiteral("主体选区"),orig);
+        scene.properties[QStringLiteral("savedSelections")]=QJsonArray{encoded};
+        QTemporaryDir dir;const auto path=dir.filePath(QStringLiteral("saved-sel.ccompx"));
+        ProjectStore::save(path,scene);
+        const auto loaded=ProjectStore::load(path,pool);
+        const auto arr=loaded.properties.value(QStringLiteral("savedSelections")).toArray();
+        QCOMPARE(arr.size(),1);
+        const Selection decoded=decodeSavedSelection(arr[0].toObject(),pool);
+        QCOMPARE(decoded.bounds(),QRect(25,30,45,50));
+        const QImage reg=decoded.region(QRect(0,0,120,120));
+        QCOMPARE(qAlpha(reg.pixel(40,50)),255);
+        QCOMPARE(qAlpha(reg.pixel(5,5)),0);
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

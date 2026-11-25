@@ -1657,6 +1657,49 @@ private slots:
         QVERIFY(doc->undo());
         QVERIFY(!doc->snapshot().find(tid)->properties.contains(QStringLiteral("textWarp")));
     }
+    void saveLoadAndDeleteNamedSelectionDialog(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({160,160},pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        view->setSelection(Selection(QRect(20,20,40,40)));
+        bool savedOk=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("save-selection-dialog"));
+            QVERIFY(dialog);
+            dialog->findChild<QLineEdit *>(QStringLiteral("save-selection-name"))->setText(QStringLiteral("头部"));
+            savedOk=true;
+            dialog->accept();
+        });
+        window.findChild<QAction *>(QStringLiteral("saveSelection"))->trigger();
+        QVERIFY(savedOk);
+        QCOMPARE(doc->snapshot().properties.value(QStringLiteral("savedSelections")).toArray().size(),1);
+        // Clear selection, then load it back in "add" mode combined with another rect.
+        view->setSelection(Selection(QRect(80,80,30,30)));
+        bool loadedOk=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("load-selection-dialog"));
+            QVERIFY(dialog);
+            auto *mode=dialog->findChild<QComboBox *>(QStringLiteral("load-selection-mode"));
+            mode->setCurrentIndex(mode->findData(QStringLiteral("add")));
+            loadedOk=true;
+            dialog->accept();
+        });
+        window.findChild<QAction *>(QStringLiteral("loadSelection"))->trigger();
+        QVERIFY(loadedOk);
+        QVERIFY(view->selection.bounds().contains(QPoint(35,35)));
+        QVERIFY(view->selection.bounds().contains(QPoint(95,95)));
+        // Delete saved selection cleanly.
+        bool deletedOk=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("load-selection-dialog"));
+            QVERIFY(dialog);
+            deletedOk=true;
+            dialog->findChild<QPushButton *>(QStringLiteral("load-selection-delete"))->click();
+        });
+        window.findChild<QAction *>(QStringLiteral("loadSelection"))->trigger();
+        QVERIFY(deletedOk);
+        QCOMPARE(doc->snapshot().properties.value(QStringLiteral("savedSelections")).toArray().size(),0);
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

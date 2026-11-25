@@ -2,6 +2,7 @@
 #include "render/canvas-blur.h"
 #include "render/cancellation.h"
 #include <QPainter>
+#include <QBuffer>
 #include <QCache>
 #include <algorithm>
 #include <cmath>
@@ -453,5 +454,35 @@ QImage decontaminateEdgePixels(const QImage &source,const QImage &maskInput,int 
         }
     }
     return out;
+}
+
+QJsonObject encodeSavedSelection(const QString &name,const Selection &selection){
+    const QString trimmed=name.trimmed().left(120);
+    if(trimmed.isEmpty()||selection.isEmpty())throw std::runtime_error("Cannot save an empty or unnamed selection");
+    const QRect b=selection.bounds();
+    const QImage reg=selection.region(b);
+    const QImage gray=toMaskGray(reg);
+    QByteArray png;
+    QBuffer buf(&png);
+    buf.open(QIODevice::WriteOnly);
+    if(!gray.save(&buf,"PNG"))throw std::runtime_error("Failed to encode saved selection PNG");
+    return QJsonObject{{s("name"),trimmed},{s("x"),b.x()},{s("y"),b.y()},{s("width"),b.width()},{s("height"),b.height()},{s("png"),QString::fromLatin1(png.toBase64())}};
+}
+
+Selection decodeSavedSelection(const QJsonObject &entry,std::shared_ptr<PagePool> pool){
+    const QByteArray png=QByteArray::fromBase64(entry.value(s("png")).toString().toLatin1());
+    QImage gray;
+    if(!gray.loadFromData(png,"PNG")||gray.isNull())throw std::runtime_error("Failed to decode saved selection PNG");
+    gray=toMaskGray(gray);
+    QImage rgba(gray.size(),QImage::Format_RGBA8888);
+    for(int y=0;y<gray.height();++y){
+        const uchar *src=gray.constScanLine(y);
+        uchar *dst=rgba.scanLine(y);
+        for(int x=0;x<gray.width();++x){
+            const uchar a=src[x];
+            uchar *p=dst+x*4;p[0]=p[1]=p[2]=a?255:0;p[3]=a;
+        }
+    }
+    return Selection::fromAlpha(TiledImage::fromImage(rgba,std::move(pool)),QPoint(entry.value(s("x")).toInt(),entry.value(s("y")).toInt()));
 }
 }

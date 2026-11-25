@@ -1,6 +1,7 @@
 #pragma once
 #include "tiled-image.h"
 #include <QPainterPath>
+#include <QJsonObject>
 #include <functional>
 #include <QMetaType>
 
@@ -51,5 +52,7 @@ Selection modifySelectionMask(const Selection &input,QSize documentSize,const QS
 QImage refineMaskAlpha(const QImage &maskInput,const RefineEdgeOptions &options,const std::function<bool()> &cancelled={});
 Selection refineSelectionMask(const Selection &input,QSize documentSize,const RefineEdgeOptions &options,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={});
 QImage decontaminateEdgePixels(const QImage &source,const QImage &maskInput,int amount,const std::function<bool()> &cancelled={});
+QJsonObject encodeSavedSelection(const QString &name,const Selection &selection);
+Selection decodeSavedSelection(const QJsonObject &entry,std::shared_ptr<PagePool> pool);
 }
 Q_DECLARE_METATYPE(compositor::Selection)
