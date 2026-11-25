@@ -1469,6 +1469,34 @@ private slots:
         gridAct->trigger();QVERIFY(view->gridVisible&&gridAct->isChecked());
         gridAct->trigger();QVERIFY(!view->gridVisible&&!gridAct->isChecked());
     }
+    void selectAndMaskDialogRefinesAndOutputsMaskedLayer(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({160,160},pool);
+        QImage img(160,160,QImage::Format_RGBA8888);img.fill(QColor(30,200,40,255));
+        for(int y=40;y<120;++y)for(int x=40;x<120;++x)img.setPixelColor(x,y,QColor(220,40,40,255));
+        scene.layers[0].pixels=TiledImage::fromImage(img,pool);
+        window.addDocument(scene,false);auto *view=window.canvas();auto doc=view->document();
+        view->selection=Selection(QRect(40,40,80,80));
+        bool ranDialog=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("select-mask-dialog"));
+            QVERIFY(dialog);
+            dialog->findChild<QSlider *>(QStringLiteral("select-mask-feather"))->setValue(4);
+            dialog->findChild<QCheckBox *>(QStringLiteral("select-mask-decontaminate"))->setChecked(true);
+            QCOMPARE(dialog->findChild<QComboBox *>(QStringLiteral("select-mask-output"))->currentData().toString(),QStringLiteral("newLayer"));
+            ranDialog=true;
+            dialog->accept();
+        });
+        window.findChild<QAction *>(QStringLiteral("selectRefineEdge"))->trigger();
+        QVERIFY(ranDialog);
+        QTRY_COMPARE_WITH_TIMEOUT(int(doc->snapshot().layers.size()),2,10000);
+        QVERIFY(!doc->snapshot().layers.back().mask.isNull());
+        QVERIFY(!doc->snapshot().layers.front().properties.value(QStringLiteral("visible")).toBool(true));
+        QVERIFY(view->selection.isEmpty());
+        QVERIFY(doc->undo());
+        QCOMPARE(int(doc->snapshot().layers.size()),1);
+        QVERIFY(doc->snapshot().layers.front().properties.value(QStringLiteral("visible")).toBool(true));
+    }
 };
 QTEST_MAIN(GuiTests)
 #include "gui-tests.moc"

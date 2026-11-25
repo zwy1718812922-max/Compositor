@@ -7,6 +7,7 @@
 #include "render/cancellation.h"
 #include "color-picker.h"
 #include "color-range-dialog.h"
+#include "select-mask-dialog.h"
 #include "liquify-dialog.h"
 #include "main-window.h"
 #include "cloud-ai-panel.h"
@@ -352,6 +353,99 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         const auto chosen=editColorRange(this,preview,view->color);
         if(!chosen||!view||canvas()!=view)return;
         view->selectColorRange(*chosen);
+    }));
+    selectionMenu->addAction(action(s("selectRefineEdge"),QStringLiteral("选择并遮住 / 调整边缘…"),{},[this]{
+        if(!canvas())return;
+        QPointer<CanvasView> view=canvas();
+        view->finishText(true);view->cancelGesture();
+        if(view->selection.isEmpty()){statusBar()->showMessage(QStringLiteral("请先创建选区，再使用选择并遮住 / 调整边缘"),5000);return;}
+        const auto doc=view->document();
+        const auto snapshot=doc->snapshot();
+        const QSize docSize=snapshot.size();
+        const double scale=std::min(1.,720./std::max(1,std::max(docSize.width(),docSize.height())));
+        const QImage previewLayer=compositor::render(snapshot,QRect({},docSize),scale,false,false,false);
+        const QImage selFull=view->selection.region(QRect({},docSize));
+        const QImage previewMask=selFull.size()==previewLayer.size()?selFull:selFull.scaled(previewLayer.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+        const auto chosen=editSelectAndMask(this,previewLayer,previewMask);
+        if(!chosen||!view||canvas()!=view)return;
+        const auto opt=*chosen;
+        const auto baseSel=view->selection;
+        const auto rev=doc->revision();
+        const auto pool=pool_;
+        const auto activeId=snapshot.activeId();
+        const qint64 reservation=std::clamp(qint64(docSize.width())*docSize.height()*8,16LL*1024*1024,256LL*1024*1024);
+        auto outResult=std::make_shared<std::pair<Selection,std::optional<Snapshot>>>();
+        jobs_.submit(doc->id(),QStringLiteral("调整边缘"),reservation,[snapshot,docSize,baseSel,opt,pool,activeId,outResult](const Scheduler::Cancellation &cancel)->QVariant{
+            const auto cancelled=[cancel]{return cancel->load();};
+            const Selection refined=refineSelectionMask(baseSel,docSize,opt,pool,cancelled);
+            if(opt.outputMode==s("selection")){*outResult={refined,std::nullopt};return true;}
+            Snapshot next=snapshot;
+            const QImage selImg=refined.region(QRect({},docSize));
+            QImage maskRgba(docSize,QImage::Format_RGBA8888);
+            for(int y=0;y<docSize.height();++y){
+                const uchar *src=selImg.constScanLine(y);
+                uchar *dst=maskRgba.scanLine(y);
+                for(int x=0;x<docSize.width();++x){
+                    const uchar a=src[x*4+3];
+                    uchar *p=dst+x*4;p[0]=p[1]=p[2]=a;p[3]=255;
+                }
+            }
+            TiledImage maskTiles=TiledImage::fromImage(maskRgba,pool);
+            const QJsonObject maskProps{{s("x"),0},{s("y"),0},{s("scale"),1},{s("scaleY"),1},{s("rotation"),0},{s("skew"),0},{s("flipX"),false},{s("flipY"),false},{s("defaultColor"),0},{s("density"),1},{s("feather"),0},{s("enabled"),true},{s("linked"),true}};
+            if(opt.outputMode==s("mask")){
+                auto *target=next.find(activeId);
+                if(!target)throw std::runtime_error("No active layer");
+                if(opt.decontaminate&&target->type()==s("raster")&&!target->pixels.isNull()){
+                    const QImage localMask=refined.localRegion(QRect({},target->pixels.size()),layerTransform(target->properties));
+                    const QImage cleaned=decontaminateEdgePixels(target->pixels.region(QRect({},target->pixels.size())),localMask,opt.decontaminateAmount,cancelled);
+                    target->pixels=TiledImage::fromImage(cleaned,pool);
+                }
+                target->mask=std::move(maskTiles);
+                target->properties[s("mask")]=maskProps;
+                *outResult={Selection(),next};
+                return true;
+            }
+            const auto *orig=next.find(activeId);
+            QImage basePixels;
+            QString newName=QStringLiteral("精细抠图");
+            if(orig&&orig->type()==s("raster")&&!orig->pixels.isNull()&&orig->pixels.size()==docSize&&layerTransform(orig->properties).isIdentity()){
+                basePixels=orig->pixels.region(QRect({},orig->pixels.size()));
+                newName=orig->properties.value(s("name")).toString(QStringLiteral("图层"))+QStringLiteral(" · 精细抠图");
+            }else{
+                basePixels=compositor::render(snapshot,QRect({},docSize),1.,false,false,false);
+                if(orig)newName=orig->properties.value(s("name")).toString(QStringLiteral("图层"))+QStringLiteral(" · 精细抠图");
+            }
+            if(opt.decontaminate)basePixels=decontaminateEdgePixels(basePixels,selImg,opt.decontaminateAmount,cancelled);
+            Layer cutout{baseLayer(s("raster"),newName),TiledImage::fromImage(basePixels,pool),std::move(maskTiles)};
+            cutout.properties[s("mask")]=maskProps;
+            if(orig){
+                if(orig->properties.contains(s("parentId")))cutout.properties[s("parentId")]=orig->properties.value(s("parentId"));
+                if(auto *origMut=next.find(activeId);origMut&&origMut->type()==s("raster"))origMut->properties[s("visible")]=false;
+            }
+            const QString newId=cutout.id();
+            auto where=std::find_if(next.layers.begin(),next.layers.end(),[&](const Layer &l){return l.id()==activeId;});
+            if(where!=next.layers.end())next.layers.insert(where+1,std::move(cutout));
+            else next.layers.push_back(std::move(cutout));
+            next.properties[s("activeId")]=newId;
+            next.selectedLayers={newId};
+            canonicalizeLayers(next);
+            validateMetadata(ProjectStore::metadata(next));
+            *outResult={Selection(),next};
+            return true;
+        },[this,view,doc,rev,opt,outResult](const Scheduler::Result &res){
+            if(res.cancelled||!view||closingDocuments_.contains(doc->id()))return;
+            if(!res.error.isEmpty()){statusBar()->showMessage(res.error,10000);return;}
+            if(doc->revision()!=rev||doc->inTransaction())return;
+            if(outResult->second){
+                Snapshot next=std::move(*outResult->second);
+                doc->edit(opt.outputMode==s("mask")?QStringLiteral("调整边缘 · 图层蒙版"):QStringLiteral("调整边缘 · 新建抠图图层"),[&](Snapshot &state){state=std::move(next);});
+                view->selection={};
+            }else{
+                view->selection=std::move(outResult->first);
+            }
+            view->refreshPreview();
+            refresh();
+        });
     }));
     for(const auto &[id,actionName,label,shortcut,maxRadius]:std::vector<std::tuple<QString,QString,QString,QString,int>>{
         {s("invert"),s("selectInvert"),QStringLiteral("反选"),s("Ctrl+Shift+I"),1},

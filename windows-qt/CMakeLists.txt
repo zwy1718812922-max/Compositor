@@ -144,6 +144,7 @@ add_library(compositor_ui STATIC
     src/ui/curve-properties.cpp
     src/ui/color-picker-layout.cpp
     src/ui/color-range-dialog.cpp
+    src/ui/select-mask-dialog.cpp
     src/ui/liquify-dialog.cpp
     src/ui/fill-dialog.cpp
     src/ui/geometry-dialog.cpp

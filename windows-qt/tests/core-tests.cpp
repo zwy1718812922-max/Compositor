@@ -1620,6 +1620,34 @@ Start-Sleep -Seconds 120
         guideCommand(scene,QStringLiteral("lockGuides"));
         QVERIFY_THROWS_EXCEPTION(std::runtime_error,applyGuideLayout(scene,opts));
     }
+    void refineSelectionEdgeAndDecontaminateColors() {
+        auto pool=std::make_shared<PagePool>();
+        const Selection rectSel(QRect(20,20,40,40));
+        RefineEdgeOptions opt;
+        opt.smooth=2;opt.feather=4.;opt.shiftEdge=25;opt.contrast=20;
+        const Selection refined=refineSelectionMask(rectSel,{100,100},opt,pool);
+        QVERIFY(!refined.isEmpty());
+        const QImage reg=refined.region(QRect(0,0,100,100));
+        // Interior stays solidly selected; expanded & feathered boundary has soft alpha.
+        QCOMPARE(qAlpha(reg.pixel(40,40)),255);
+        QVERIFY(qAlpha(reg.pixel(17,40))>0&&qAlpha(reg.pixel(17,40))<255);
+        QCOMPARE(qAlpha(reg.pixel(2,2)),0);
+        // Decontaminate removes green fringe on semi-transparent boundary pixels next to red interior.
+        QImage src(60,60,QImage::Format_RGBA8888);
+        src.fill(QColor(30,220,30,255));
+        QImage mask(60,60,QImage::Format_Grayscale8);
+        mask.fill(0);
+        for(int y=15;y<45;++y)for(int x=15;x<45;++x){
+            const bool border=(x==15||x==44||y==15||y==44);
+            mask.scanLine(y)[x]=border?110:255;
+            src.setPixelColor(x,y,border?QColor(40,210,40,255):QColor(225,25,25,255));
+        }
+        const QImage cleaned=decontaminateEdgePixels(src,mask,100);
+        const QColor fringe=cleaned.pixelColor(15,30);
+        QVERIFY(fringe.red()>140&&fringe.green()<110);
+        // Solid interior pixel stays untouched.
+        QCOMPARE(cleaned.pixelColor(30,30),QColor(225,25,25,255));
+    }
 };
 QTEST_GUILESS_MAIN(CoreTests)
 #include "core-tests.moc"

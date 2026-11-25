@@ -259,4 +259,199 @@ QByteArray colorRangeMask(const QImage &source,const ColorRangeOptions &options,
     }
     return out;
 }
+
+namespace {
+QImage toMaskGray(const QImage &input){
+    if(input.isNull())return {};
+    if(input.format()==QImage::Format_Grayscale8)return input.copy();
+    if(input.format()==QImage::Format_Alpha8){
+        QImage out(input.size(),QImage::Format_Grayscale8);
+        for(int y=0;y<input.height();++y)std::memcpy(out.scanLine(y),input.constScanLine(y),size_t(input.width()));
+        return out;
+    }
+    const QImage rgba=input.format()==QImage::Format_RGBA8888?input:input.convertToFormat(QImage::Format_RGBA8888);
+    QImage out(rgba.size(),QImage::Format_Grayscale8);
+    for(int y=0;y<rgba.height();++y){
+        const uchar *src=rgba.constScanLine(y);
+        uchar *dst=out.scanLine(y);
+        for(int x=0;x<rgba.width();++x)dst[x]=src[x*4+3];
+    }
+    return out;
+}
+void boxBlurGray(std::vector<float> &buf,std::vector<float> &tmp,int w,int h,int radius,const std::function<bool()> &cancelled){
+    if(radius<=0||w<=0||h<=0)return;
+    const double inv=1./double(radius*2+1);
+    for(int y=0;y<h;++y){
+        if(cancelled&&(y&31)==0&&cancelled())throw std::runtime_error("Cancelled");
+        const float *row=buf.data()+size_t(y)*w;
+        float *out=tmp.data()+size_t(y)*w;
+        double sum=0.;
+        for(int k=-radius;k<=radius;++k)sum+=row[std::clamp(k,0,w-1)];
+        for(int x=0;x<w;++x){
+            out[x]=float(sum*inv);
+            const int rm=std::clamp(x-radius,0,w-1);
+            const int ad=std::clamp(x+radius+1,0,w-1);
+            sum+=row[ad]-row[rm];
+        }
+    }
+    for(int x=0;x<w;++x){
+        if(cancelled&&(x&63)==0&&cancelled())throw std::runtime_error("Cancelled");
+        double sum=0.;
+        for(int k=-radius;k<=radius;++k)sum+=tmp[size_t(std::clamp(k,0,h-1))*w+x];
+        for(int y=0;y<h;++y){
+            buf[size_t(y)*w+x]=float(sum*inv);
+            const int rm=std::clamp(y-radius,0,h-1);
+            const int ad=std::clamp(y+radius+1,0,h-1);
+            sum+=tmp[size_t(ad)*w+x]-tmp[size_t(rm)*w+x];
+        }
+    }
+}
+void morphGray(std::vector<float> &buf,std::vector<float> &tmp,int w,int h,int radius,bool dilate,const std::function<bool()> &cancelled){
+    if(radius<=0||w<=0||h<=0)return;
+    for(int y=0;y<h;++y){
+        if(cancelled&&(y&31)==0&&cancelled())throw std::runtime_error("Cancelled");
+        const float *row=buf.data()+size_t(y)*w;
+        float *out=tmp.data()+size_t(y)*w;
+        for(int x=0;x<w;++x){
+            float best=dilate?0.f:255.f;
+            const int x0=std::max(0,x-radius),x1=std::min(w-1,x+radius);
+            for(int xx=x0;xx<=x1;++xx)best=dilate?std::max(best,row[xx]):std::min(best,row[xx]);
+            out[x]=best;
+        }
+    }
+    for(int y=0;y<h;++y){
+        if(cancelled&&(y&31)==0&&cancelled())throw std::runtime_error("Cancelled");
+        const int y0=std::max(0,y-radius),y1=std::min(h-1,y+radius);
+        float *out=buf.data()+size_t(y)*w;
+        for(int x=0;x<w;++x){
+            float best=dilate?0.f:255.f;
+            for(int yy=y0;yy<=y1;++yy){
+                const float v=tmp[size_t(yy)*w+x];
+                best=dilate?std::max(best,v):std::min(best,v);
+            }
+            out[x]=best;
+        }
+    }
+}
+}
+
+QImage refineMaskAlpha(const QImage &maskInput,const RefineEdgeOptions &options,const std::function<bool()> &cancelled){
+    const QImage gray=toMaskGray(maskInput);
+    if(gray.isNull())return {};
+    const int w=gray.width(),h=gray.height();
+    std::vector<float> buf(size_t(w)*h),tmp(size_t(w)*h);
+    for(int y=0;y<h;++y){
+        const uchar *src=gray.constScanLine(y);
+        float *dst=buf.data()+size_t(y)*w;
+        for(int x=0;x<w;++x)dst[x]=float(src[x]);
+    }
+    const int smoothR=std::clamp(options.smooth,0,32);
+    if(smoothR>0){
+        boxBlurGray(buf,tmp,w,h,smoothR,cancelled);
+        boxBlurGray(buf,tmp,w,h,std::max(1,smoothR/2),cancelled);
+        for(float &v:buf)v=std::clamp((v-127.5f)*2.2f+127.5f,0.f,255.f);
+    }
+    const int shiftPct=std::clamp(options.shiftEdge,-100,100);
+    if(shiftPct!=0){
+        const int shiftR=std::clamp(qRound(std::abs(shiftPct)*0.16),1,16);
+        morphGray(buf,tmp,w,h,shiftR,shiftPct>0,cancelled);
+    }
+    const int featherR=std::clamp(qRound(options.feather),0,64);
+    if(featherR>0){
+        const int r1=std::max(1,featherR);
+        const int r2=std::max(1,qRound(featherR*0.7));
+        boxBlurGray(buf,tmp,w,h,r1,cancelled);
+        boxBlurGray(buf,tmp,w,h,r2,cancelled);
+        boxBlurGray(buf,tmp,w,h,r2,cancelled);
+    }
+    const int contrastPct=std::clamp(options.contrast,0,100);
+    if(contrastPct>0){
+        const float k=1.f+(contrastPct/100.f)*9.f;
+        for(float &v:buf)v=std::clamp((v-127.5f)*k+127.5f,0.f,255.f);
+    }
+    QImage out(w,h,QImage::Format_Grayscale8);
+    for(int y=0;y<h;++y){
+        const float *src=buf.data()+size_t(y)*w;
+        uchar *dst=out.scanLine(y);
+        for(int x=0;x<w;++x)dst[x]=uchar(std::clamp(qRound(src[x]),0,255));
+    }
+    return out;
+}
+
+Selection refineSelectionMask(const Selection &input,QSize documentSize,const RefineEdgeOptions &options,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
+    if(input.isEmpty()||documentSize.isEmpty())return {};
+    const int pad=std::clamp(options.smooth,0,32)+std::clamp(qRound(std::abs(options.shiftEdge)*0.16),0,16)+std::clamp(qRound(options.feather),0,64)*3+4;
+    const QRect work=input.bounds().adjusted(-pad,-pad,pad,pad).intersected(QRect({},documentSize));
+    if(work.isEmpty())return {};
+    const QImage region=input.region(work);
+    const QImage refined=refineMaskAlpha(region,options,cancelled);
+    if(refined.isNull())return {};
+    QImage rgba(work.size(),QImage::Format_RGBA8888);
+    bool any=false;
+    for(int y=0;y<work.height();++y){
+        if(cancelled&&(y&31)==0&&cancelled())throw std::runtime_error("Cancelled");
+        const uchar *src=refined.constScanLine(y);
+        uchar *dst=rgba.scanLine(y);
+        for(int x=0;x<work.width();++x){
+            const uchar a=src[x];
+            if(a)any=true;
+            uchar *p=dst+x*4;
+            p[0]=p[1]=p[2]=a?255:0;
+            p[3]=a;
+        }
+    }
+    if(!any)return {};
+    return Selection::fromAlpha(TiledImage::fromImage(rgba,std::move(pool)),work.topLeft());
+}
+
+QImage decontaminateEdgePixels(const QImage &source,const QImage &maskInput,int amount,const std::function<bool()> &cancelled){
+    if(source.isNull())return {};
+    const int amt=std::clamp(amount,0,100);
+    QImage out=source.format()==QImage::Format_RGBA8888?source.copy():source.convertToFormat(QImage::Format_RGBA8888);
+    if(amt<=0)return out;
+    const QImage gray=toMaskGray(maskInput);
+    if(gray.size()!=out.size())return out;
+    const int w=out.width(),h=out.height();
+    const QImage srcCopy=out.copy();
+    const double amtNorm=amt/100.;
+    constexpr int radius=6;
+    for(int y=0;y<h;++y){
+        if(cancelled&&(y&15)==0&&cancelled())throw std::runtime_error("Cancelled");
+        const uchar *mRow=gray.constScanLine(y);
+        const uchar *sRow=srcCopy.constScanLine(y);
+        uchar *dRow=out.scanLine(y);
+        for(int x=0;x<w;++x){
+            const uchar ma=mRow[x];
+            if(ma==0||ma>=250)continue;
+            const uchar *sp=sRow+x*4;
+            if(sp[3]==0)continue;
+            double sumR=0.,sumG=0.,sumB=0.,sumW=0.;
+            const int y0=std::max(0,y-radius),y1=std::min(h-1,y+radius);
+            const int x0=std::max(0,x-radius),x1=std::min(w-1,x+radius);
+            for(int yy=y0;yy<=y1;++yy){
+                const uchar *nm=gray.constScanLine(yy);
+                const uchar *ns=srcCopy.constScanLine(yy);
+                const int dy=yy-y;
+                for(int xx=x0;xx<=x1;++xx){
+                    if(nm[xx]<240)continue;
+                    const uchar *np=ns+xx*4;
+                    if(np[3]<240)continue;
+                    const int dx=xx-x;
+                    const int d2=dx*dx+dy*dy;
+                    if(d2==0||d2>radius*radius)continue;
+                    const double wgt=1./double(d2);
+                    sumR+=np[0]*wgt;sumG+=np[1]*wgt;sumB+=np[2]*wgt;sumW+=wgt;
+                }
+            }
+            if(sumW<=0.)continue;
+            const double avgR=sumR/sumW,avgG=sumG/sumW,avgB=sumB/sumW;
+            const double blend=std::clamp(amtNorm*(1.-ma/255.)*1.25,0.,amtNorm);
+            uchar *dp=dRow+x*4;
+            dp[0]=uchar(std::clamp(qRound(sp[0]*(1.-blend)+avgR*blend),0,255));
+            dp[1]=uchar(std::clamp(qRound(sp[1]*(1.-blend)+avgG*blend),0,255));
+            dp[2]=uchar(std::clamp(qRound(sp[2]*(1.-blend)+avgB*blend),0,255));
+        }
+    }
+    return out;
+}
 }
