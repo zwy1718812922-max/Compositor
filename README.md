@@ -1,10 +1,23 @@
 # Compositor
 
-这是基于 [robbietilton/Compositor](https://github.com/robbietilton/Compositor) 开发的中文 Windows 移植仓库，同时保留原版 macOS 源码。Windows 版使用本地 WebView2 / WinForms / Canvas 2D，并提供 Electron 兼容版；采用 [MIT 许可证](LICENSE)。
+这是基于 [robbietilton/Compositor](https://github.com/robbietilton/Compositor) 开发的中文 Windows 移植仓库，同时保留原版 macOS 源码。项目采用 [MIT 许可证](LICENSE)，第三方依赖的许可见 [第三方声明](windows-qt/licenses/THIRD_PARTY_NOTICES.md)。
 
-## 中文 Windows 版
+## Prism Photo Studio 0.18.33 · Windows 原生版
 
-当前版本为 **0.10.0**，主分支还包含首选项等开发更新。支持分层 PSD、文字、蒙版、FX、多文档、矢量形状、画板、CMYK 和独立安装的本地 AI 抠图组件。功能及兼容范围见 [Windows 使用说明](windows/README.zh-CN.md)。
+本分支的 [windows-qt](windows-qt) 使用 C++20 和 Qt 6 Widgets，支持分层合成、绘画、蒙版、文字、选区、PSD 导入导出和大型图像的分块处理。
+
+```sh
+git clone --branch codex/qt-native-migration https://github.com/zwy1718812922-max/Compositor.git
+cd Compositor
+```
+
+- [Windows 构建与启动](windows-qt/README.md)
+- [编辑器使用说明](windows-qt/docs/native-user-guide.md)
+- 工程默认使用 [.ccompx v19](docs/windows-format-v19.md)，大型命名选区使用 [v20](docs/windows-format-v20.md)。旧版本无法打开 v20。导出 PSD 前请保留原生工程，部分图层需要合并。
+
+## 旧版 Windows 客户端
+
+支持分层 PSD、文字、蒙版、FX、多文档、矢量形状、画板、CMYK 和独立安装的本地 AI 抠图组件。功能及兼容范围见 [Windows 使用说明](windows/README.zh-CN.md)。
 
 安装 Node.js 后，可从源码启动 Electron 兼容版：
 
