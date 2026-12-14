@@ -54,9 +54,10 @@ shutil.copy2(root/'licenses/Compositor-MIT.txt',payload/'LICENSE.txt')
 (payload/'licenses/MSVC/runtime-files.json').write_text(json.dumps([{k:v for k,v in item.items() if k!='source'} for item in crt_records],indent=2),encoding='utf-8')
 shutil.copytree(root/'ai',payload/'ai',ignore=shutil.ignore_patterns('__pycache__','*.pyc','.cache','migration-source.json'))
 (payload/'docs').mkdir()
+shutil.copy2(workspace/'docs/windows-format-v20.md',payload/'docs/windows-format-v20.md')
 (payload/'docs/使用说明.txt').write_text('Prism Photo Studio '+version+'\n关闭程序后可覆盖安装已有原生版。用户工程与配置保存在程序目录之外。\n空格拖动平移画布，Alt+滚轮缩放。可选MCP自动化需Node.js。\n',encoding='utf-8')
 shutil.copytree(root/'automation',payload/'automation',ignore=shutil.ignore_patterns('node_modules','__pycache__'))
-(payload/'docs/compositor-mcp-ai-guide.md').write_text((root/'docs/compositor-mcp-ai-guide.md').read_text(encoding='utf-8').replace('产品0.12.0','产品'+version).replace('v16读写','v19读写'),encoding='utf-8')
+(payload/'docs/compositor-mcp-ai-guide.md').write_text((root/'docs/compositor-mcp-ai-guide.md').read_text(encoding='utf-8').replace('产品0.12.0','产品'+version).replace('v16读写','v19/v20读写'),encoding='utf-8')
 # Copy the existing frozen companion dependencies, never link the package to a
 # development directory or install the old application's dependency tree.
 dependencies=Path(os.environ.get('COMPOSITOR_MCP_DEPENDENCIES',str(workspace.parent/'Compositor/windows/mcp/node_modules')))

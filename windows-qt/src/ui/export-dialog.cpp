@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -46,6 +47,7 @@ static QSize computeScaledSize(QSize base,const QString &mode,double scaleFactor
     if(!base.isValid())return {1,1};
     QSize out=base;
     if(mode==s("scale")){
+        scaleFactor=std::min(scaleFactor,double(maxDim)/std::max(base.width(),base.height()));
         out=QSize(std::clamp(qRound(base.width()*scaleFactor),1,maxDim),std::clamp(qRound(base.height()*scaleFactor),1,maxDim));
     }else if(mode==s("custom")){
         out=QSize(std::clamp(customW,1,maxDim),std::clamp(customH,1,maxDim));
@@ -336,7 +338,7 @@ void MainWindow::exportDialog(){
         const auto ticket=ProjectStore::beginWrite(target);
         const qint64 reservation=kind==s("psd")?128LL*1024*1024:renderReservation(snapshot,(hasLayerEffects(snapshot)||outSize!=snapshot.size()||kind==s("webp"))?QSize(512,512):QSize(snapshot.size().width(),64));
         jobs_.submit(owner,QStringLiteral("导出图片"),reservation,[snapshot,target,ticket,kind,exportOpts](const Scheduler::Cancellation &cancel)->QVariant{
-            if(kind==s("psd"))PsdStore::save(target,snapshot,[cancel]{return cancel->load();},ticket);
+            if(kind==s("psd"))PsdStore::save(target,snapshot,[cancel]{return cancel->load();},ticket,true);
             else{
                 QSaveFile output(target);
                 if(!output.open(QIODevice::WriteOnly))throw std::runtime_error("Cannot open image output");
@@ -590,6 +592,7 @@ void MainWindow::batchExportDialog(){
     poll->start(50);
     progress->show();
 
+    const auto closeOnFailure=qScopeGuard([progress,jobId]{if(!*jobId&&progress)progress->reject();});
     auto resultPtr=std::make_shared<BatchExportResult>();
     const qint64 reservation=std::max<qint64>(32LL*1024*1024,renderReservation(source,QSize(512,512)));
     *jobId=jobs_.submit(owner,QStringLiteral("批量导出"),reservation,[source,plan,progressState,resultPtr](const Scheduler::Cancellation &cancel)->QVariant{

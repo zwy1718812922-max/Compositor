@@ -396,10 +396,7 @@ void CanvasView::paintSharpCamera(QPainter &painter){
 QRect CanvasView::visibleDocumentRegion()const{
     const QRect bounds({},document_->snapshot().size());
     if(!viewTransformed())return QRectF(documentPoint({}),documentPoint({double(width()),double(height())})).toAlignedRect().intersected(bounds);
-    const QPointF corners[4]{{0,0},{double(width()),0},{0,double(height())},{double(width()),double(height())}};
-    QRectF box;
-    for(int i=0;i<4;++i){const auto pt=documentPoint(corners[i]);box=i==0?QRectF(pt,QSizeF(0,0)):box.united(QRectF(pt,QSizeF(0,0)));}
-    return box.toAlignedRect().intersected(bounds);
+    return visibleDocumentRectF().toAlignedRect().intersected(bounds);
 }
 void CanvasView::cancelFramePreviews(){for(auto &state:framePreviews_)if(state){++state->serial;if(state->job&&scheduler)scheduler->cancel(state->job);state.reset();}}
 bool CanvasView::framePreviewReady(int index,QRect rectangle,double scale)const{const auto &state=framePreviews_[size_t(index)];return rectangle.isEmpty()||(state&&state->visual&&*state->visual==document_->visualRevision()&&state->viewRectangle==rectangle&&state->viewScale==scale&&!state->pixels.isNull());}

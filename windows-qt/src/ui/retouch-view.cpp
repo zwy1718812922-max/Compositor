@@ -29,7 +29,7 @@ class RetouchSampler {
 public:
     SpotHealStroke spotStroke;
     std::optional<TiledImage> spotOriginal;
-    QImage legacyRender(QRect bounds){return compositor::render(source_,bounds,1,false);}
+    QImage legacyRender(QRect bounds){return hasLayerEffects(source_)?renderRetouchRegion(source_,bounds):compositor::render(source_,bounds,1,false);}
     int renderedTiles=0;
     explicit RetouchSampler(Snapshot source,TiledImage prepared={}):source_(std::move(source)),preparedPixels_(std::move(prepared)){}
 
@@ -91,6 +91,7 @@ bool CanvasView::retouchPress(QPointF point,Qt::KeyboardModifiers modifiers){
     if(tool!=s("spotHeal")&&!retouchSource_){if(error)error(QStringLiteral("请按住 Alt 单击设置取样点"));return true;}
     const auto *active=document_->snapshot().find(document_->snapshot().activeId());
     if(!active||layerLocked(document_->snapshot(),*active)||maskTarget){if(error)error(QStringLiteral("请选择未锁定的图层进行修复"));return true;}
+    if(!retouchNewLayer&&active->properties.contains(s("smartObject"))){if(error)error(QStringLiteral("请启用新建修复图层，或先栅格化智能对象。"));return true;}
     cancelRetouch();retouchBaseline_=retouchSourceSnapshot(document_->snapshot(),retouchScope);TiledImage prepared;
     if(tool==s("spotHeal")&&hasLayerEffects(*retouchBaseline_)&&retouchBaseline_->properties.value(s("colorMode")).toString(s("RGB"))==s("RGB")&&effectsSnapshot_&&effectsCache_.size()==retouchBaseline_->size()&&effectsRegion_==QRect({},retouchBaseline_->size())&&presentationIdentity(*effectsSnapshot_)==presentationIdentity(*retouchBaseline_))prepared=effectsCache_;
     setProperty("retouchReusedSource",!prepared.isNull());setProperty("retouchPeakQueue",0);setProperty("retouchPeakWorkMs",0.);setProperty("retouchPeakQueueMs",0.);setProperty("retouchPublished",0);retouchSampler_=std::make_shared<RetouchSampler>(*retouchBaseline_,std::move(prepared));setProperty("retouchSourceTiles",0);retouchSampleCache_=QImage();retouchPreview_=QImage();
@@ -104,9 +105,9 @@ QImage CanvasView::sampleRetouch(QRect bounds){if(!retouchBaseline_)return {};if
 void CanvasView::updateRetouchPreview(QPointF point){
     if(!retouchTool()||tool==s("spotHeal")||!retouchSource_||dragging_){retouchPreview_=QImage();return;}if(retouchPreviewClock_.isValid()&&retouchPreviewClock_.elapsed()<60)return;retouchPreviewClock_.restart();const auto state=retouchSourceSnapshot(document_->snapshot(),retouchScope);const auto source=retouchAligned&&retouchOffset_?point+*retouchOffset_:*retouchSource_;const double size=std::clamp(diameter,1.,1000.);const QRect area=QRectF(source-QPointF(size/2,size/2),QSizeF(size,size)).toAlignedRect();const double scale=std::min(1.,256./size);if(!scheduler){retouchPreview_=compositor::render(state,area,scale,false);return;}
     const auto serial=++retouchHoverSerial_;if(retouchHoverJob_)scheduler->cancel(retouchHoverJob_);auto result=std::make_shared<QImage>();QPointer<CanvasView> owner(this);const auto visual=document_->visualRevision();
-    try{retouchHoverJob_=scheduler->submit(document_->id(),QStringLiteral("修复取样预览"),64LL*1024*1024,[state,area,scale,result](const Scheduler::Cancellation &cancel)->QVariant{const RenderCancellationScope scope([cancel]{return cancel->load();});*result=compositor::render(state,area,scale,false);return true;},[owner,result,serial,visual](const Scheduler::Result &outcome){if(!owner||owner->retouchHoverSerial_!=serial)return;owner->retouchHoverJob_=0;if(!outcome.cancelled&&outcome.error.isEmpty()&&owner->document_->visualRevision()==visual&&!owner->dragging_&&owner->retouchTool()){owner->retouchPreview_=*result;owner->update();}},Scheduler::Priority::Background);}catch(const std::exception &){retouchHoverJob_=0;}
+    try{retouchHoverJob_=scheduler->submit(document_->id(),QStringLiteral("修复取样预览"),64LL*1024*1024,[state,area,scale,result](const Scheduler::Cancellation &cancel)->QVariant{const RenderCancellationScope scope([cancel]{return cancel->load();});*result=hasLayerEffects(state)?renderRetouchRegion(state,area).scaled(std::max(1,qRound(area.width()*scale)),std::max(1,qRound(area.height()*scale)),Qt::IgnoreAspectRatio,Qt::SmoothTransformation):compositor::render(state,area,scale,false);return true;},[owner,result,serial,visual](const Scheduler::Result &outcome){if(!owner||owner->retouchHoverSerial_!=serial)return;owner->retouchHoverJob_=0;if(!outcome.cancelled&&outcome.error.isEmpty()&&owner->document_->visualRevision()==visual&&!owner->dragging_&&owner->retouchTool()){owner->retouchPreview_=*result;owner->update();}},Scheduler::Priority::Background);}catch(const std::exception &){retouchHoverJob_=0;}
 }
-void CanvasView::cancelRetouch(){++retouchSerial_;++retouchHoverSerial_;if(scheduler){if(retouchJob_)scheduler->cancel(retouchJob_);if(retouchHoverJob_)scheduler->cancel(retouchHoverJob_);}retouchJob_=retouchHoverJob_=0;retouchQueue_.clear();retouchDeferredEvents_.clear();retouchDeferred_=false;retouchFinish_=false;retouchBaseline_.reset();retouchSampler_.reset();}
+void CanvasView::cancelRetouch(){deferredRetouchTool_.clear();++retouchSerial_;++retouchHoverSerial_;if(scheduler){if(retouchJob_)scheduler->cancel(retouchJob_);if(retouchHoverJob_)scheduler->cancel(retouchHoverJob_);}retouchJob_=retouchHoverJob_=0;retouchQueue_.clear();retouchDeferredEvents_.clear();retouchDeferred_=false;retouchFinish_=false;retouchBaseline_.reset();retouchSampler_.reset();}
 void CanvasView::retouchTo(QPointF point){
     if(!retouchBaseline_)return;update();const double pressure=brushInputPen_?brushPressure_:1.;
     if(retouchDeferred_){retouchDeferredEvents_.append({1,point,pressure,{}});return;}
@@ -121,6 +122,10 @@ void CanvasView::pumpRetouch(){
         const auto pen=brushInputPen_;const auto pressure=brushPressure_;
         for(const auto &event:events){brushInputPen_=true;brushPressure_=event.pressure;if(event.type==0)retouchPress(event.point,event.modifiers);else if(event.type==1)retouchTo(event.point);else finishRetouch();}
         brushInputPen_=pen;brushPressure_=pressure;
+        if(!retouchBaseline_&&!deferredRetouchTool_.isEmpty()){
+            const auto next=std::exchange(deferredRetouchTool_,QString());
+            changeTool(next);
+        }
     }return;}
     QList<QPair<QPointF,double>> points;const int budgetMs=retouchFinish_?32:8;const int count=tool==s("spotHeal")?int(retouchQueue_.size()):scheduler?std::min(retouchFinish_?64:16,int(retouchQueue_.size())):1;for(int i=0;i<count;++i)points.append(retouchQueue_.takeFirst());
     const auto serial=retouchSerial_,transaction=document_->transactionSerial(),revision=document_->revision();

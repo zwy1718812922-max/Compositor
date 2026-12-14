@@ -7,7 +7,7 @@
 namespace compositor {
 class RecoveryStore {
 public:
-    struct Candidate { QString session,document,path,name; bool previousGeneration = false; };
+    struct Candidate { QString session,document,path,name; bool previousGeneration = false; int unrankedSlot = -1; };
     explicit RecoveryStore(const QString &profile,qint64 quota = 2LL*1024*1024*1024);
     ~RecoveryStore();
     quint64 epoch(const QString &document);

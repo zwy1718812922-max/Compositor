@@ -1,6 +1,6 @@
 # Compositor project format, versions 1–11
 
-The independent Chinese C++/Qt Windows port writes .ccompx v19 with explicit smooth tone-curve interpolation, preserved warp meshes, pattern resources, and multiple layer effects. It reads v16/v17/v18 containers and v1–v15 JSON. See [Windows v19](windows-format-v19.md) and [Windows project format](../windows/FORMAT.md). This does not change the macOS .comp schema or ProjectManifest.current.
+The C++/Qt Windows editor writes .ccompx v19 for ordinary projects and v20 for large saved selections. It reads v16–v20 containers and v1–v15 JSON. See [Windows v20](windows-format-v20.md), [Windows v19](windows-format-v19.md) and the [Windows format history](../windows/FORMAT.md). The macOS .comp schema and ProjectManifest.current are unchanged.
 
 A `.comp` file is a macOS document package containing `manifest.json` and an `images/` directory of `<layer UUID>.png` assets.
 

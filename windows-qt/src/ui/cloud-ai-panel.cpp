@@ -137,7 +137,7 @@ void CloudAiPanel::refreshReferenceLayers(){
         refHint_->setText(QStringLiteral("当前服务商（腾讯混元）暂不支持多参考图融合，切换至火山方舟或 OpenAI 后可用。"));
     }else if(!checkedRefIds_.isEmpty()){
         refHint_->setVisible(true);
-        refHint_->setText(QStringLiteral("已选 %1/2 个参考图层，仅上传勾选的可见图层。").arg(checkedRefIds_.size()));
+        refHint_->setText(QStringLiteral("已选 %1/2 个参考图层，仅发送所选图层在画布内的内容，应用蒙版和不透明度。").arg(checkedRefIds_.size()));
     }else{
         refHint_->setVisible(false);
         refHint_->clear();

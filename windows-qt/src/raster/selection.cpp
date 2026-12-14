@@ -381,28 +381,32 @@ QImage refineMaskAlpha(const QImage &maskInput,const RefineEdgeOptions &options,
 
 Selection refineSelectionMask(const Selection &input,QSize documentSize,const RefineEdgeOptions &options,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
     if(input.isEmpty()||documentSize.isEmpty())return {};
-    const int pad=std::clamp(options.smooth,0,32)+std::clamp(qRound(std::abs(options.shiftEdge)*0.16),0,16)+std::clamp(qRound(options.feather),0,64)*3+4;
+    const int smooth=std::clamp(options.smooth,0,32);
+    const int pad=smooth+(smooth?std::max(1,smooth/2):0)+std::clamp(qRound(std::abs(options.shiftEdge)*0.16),0,16)+std::clamp(qRound(options.feather),0,64)*3+4;
     const QRect work=input.bounds().adjusted(-pad,-pad,pad,pad).intersected(QRect({},documentSize));
     if(work.isEmpty())return {};
-    const QImage region=input.region(work);
-    const QImage refined=refineMaskAlpha(region,options,cancelled);
-    if(refined.isNull())return {};
-    QImage rgba(work.size(),QImage::Format_RGBA8888);
+    TiledImage tiles(work.width(),work.height(),pool);
     bool any=false;
-    for(int y=0;y<work.height();++y){
-        if(cancelled&&(y&31)==0&&cancelled())throw std::runtime_error("Cancelled");
-        const uchar *src=refined.constScanLine(y);
-        uchar *dst=rgba.scanLine(y);
-        for(int x=0;x<work.width();++x){
-            const uchar a=src[x];
-            if(a)any=true;
-            uchar *p=dst+x*4;
-            p[0]=p[1]=p[2]=a?255:0;
-            p[3]=a;
+    for(int y=work.y();y<=work.bottom();y+=512)for(int x=work.x();x<=work.right();x+=512){
+        if(cancelled&&cancelled())throw std::runtime_error("Cancelled");
+        const auto tile=QRect(x,y,512,512).intersected(work);
+        const auto expanded=tile.adjusted(-pad,-pad,pad,pad).intersected(work);
+        const QImage refined=refineMaskAlpha(input.region(expanded),options,cancelled);
+        const auto offset=tile.topLeft()-expanded.topLeft();
+        QImage rgba(tile.size(),QImage::Format_RGBA8888);
+        if(refined.isNull()||rgba.isNull())throw std::runtime_error("Cannot allocate edge tile");
+        for(int row=0;row<tile.height();++row){
+            const auto *src=refined.constScanLine(row+offset.y())+offset.x();
+            auto *dst=rgba.scanLine(row);
+            for(int col=0;col<tile.width();++col){
+                const uchar a=src[col];any|=a!=0;
+                dst[0]=dst[1]=dst[2]=a?255:0;dst[3]=a;dst+=4;
+            }
         }
+        tiles.replaceRegion(tile.topLeft()-work.topLeft(),rgba);
     }
     if(!any)return {};
-    return Selection::fromAlpha(TiledImage::fromImage(rgba,std::move(pool)),work.topLeft());
+    return Selection::fromAlpha(std::move(tiles),work.topLeft());
 }
 
 QImage decontaminateEdgePixels(const QImage &source,const QImage &maskInput,int amount,const std::function<bool()> &cancelled){
@@ -460,8 +464,14 @@ QJsonObject encodeSavedSelection(const QString &name,const Selection &selection)
     const QString trimmed=name.trimmed().left(120);
     if(trimmed.isEmpty()||selection.isEmpty())throw std::runtime_error("Cannot save an empty or unnamed selection");
     const QRect b=selection.bounds();
-    const QImage reg=selection.region(b);
-    const QImage gray=toMaskGray(reg);
+    if(b.width()>16384||b.height()>16384)throw std::runtime_error("选区超出文档尺寸限制。");
+    QImage gray(b.size(),QImage::Format_Grayscale8);
+    if(gray.isNull())throw std::runtime_error("Cannot allocate saved selection mask");
+    for(int y=0;y<b.height();y+=512)for(int x=0;x<b.width();x+=512){
+        const auto tile=QRect(x,y,512,512).intersected(QRect({},b.size()));
+        const auto part=toMaskGray(selection.region(tile.translated(b.topLeft())));
+        for(int row=0;row<tile.height();++row)std::memcpy(gray.scanLine(y+row)+x,part.constScanLine(row),tile.width());
+    }
     QByteArray png;
     QBuffer buf(&png);
     buf.open(QIODevice::WriteOnly);
@@ -473,16 +483,21 @@ Selection decodeSavedSelection(const QJsonObject &entry,std::shared_ptr<PagePool
     const QByteArray png=QByteArray::fromBase64(entry.value(s("png")).toString().toLatin1());
     QImage gray;
     if(!gray.loadFromData(png,"PNG")||gray.isNull())throw std::runtime_error("Failed to decode saved selection PNG");
-    gray=toMaskGray(gray);
-    QImage rgba(gray.size(),QImage::Format_RGBA8888);
-    for(int y=0;y<gray.height();++y){
-        const uchar *src=gray.constScanLine(y);
-        uchar *dst=rgba.scanLine(y);
-        for(int x=0;x<gray.width();++x){
-            const uchar a=src[x];
-            uchar *p=dst+x*4;p[0]=p[1]=p[2]=a?255:0;p[3]=a;
+    if(gray.size()!=QSize(entry.value(s("width")).toInt(),entry.value(s("height")).toInt()))throw std::runtime_error("Saved selection dimensions changed");
+    if(gray.format()!=QImage::Format_Grayscale8)gray=toMaskGray(gray);
+    TiledImage rgba(gray.width(),gray.height(),std::move(pool));
+    for(int y=0;y<gray.height();y+=512)for(int x=0;x<gray.width();x+=512){
+        const QRect part=QRect(x,y,512,512).intersected(gray.rect());
+        QImage tile(part.size(),QImage::Format_RGBA8888);
+        if(tile.isNull())throw std::runtime_error("Cannot allocate selection tile");
+        for(int row=0;row<tile.height();++row){
+            const auto *src=gray.constScanLine(y+row)+x;auto *dst=tile.scanLine(row);
+            for(int col=0;col<tile.width();++col,dst+=4){
+                dst[0]=dst[1]=dst[2]=src[col]?255:0;dst[3]=src[col];
+            }
         }
+        rgba.replaceRegion(part.topLeft(),tile);
     }
-    return Selection::fromAlpha(TiledImage::fromImage(rgba,std::move(pool)),QPoint(entry.value(s("x")).toInt(),entry.value(s("y")).toInt()));
+    return Selection::fromAlpha(std::move(rgba),QPoint(entry.value(s("x")).toInt(),entry.value(s("y")).toInt()));
 }
 }

@@ -124,6 +124,8 @@ public:
     void cancelRetouch();
     quint64 retouchJob_=0,retouchSerial_=0,retouchHoverJob_=0,retouchHoverSerial_=0;
     bool retouchFinish_=false;
+    QString deferredRetouchTool_;
+    bool finishingRetouch()const{return retouchBaseline_.has_value()&&retouchFinish_;}
     QList<QPair<QPointF,double>> retouchQueue_;
     bool retouchTool()const;
     bool retouchPress(QPointF point,Qt::KeyboardModifiers modifiers);
@@ -178,6 +180,10 @@ public:
     QPointF measureStart,measureEnd;
     void clearMeasurement();
     QList<QPointF> colorSamplers;
+    QList<QPointF> sampledPins_;
+    quint64 sampledVisual_=0,pinJob_=0,pinSerial_=0;
+    int sampledSize_=0;
+    QList<QColor> sampledColors_;
     bool addColorSampler(QPointF docPoint);
     void clearColorSamplers();
     std::function<void(QRect,QString)> objectSelectionRequested;

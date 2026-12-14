@@ -1,4 +1,5 @@
 #include "image-resize.h"
+#include "document-geometry.h"
 #include "affine.h"
 #include "raster/resample.h"
 #include "persistence/project-store.h"
@@ -30,7 +31,7 @@ Snapshot planImageResize(Snapshot snapshot,QSize target,double resolution){
     snapshot.properties[s("width")]=target.width();snapshot.properties[s("height")]=target.height();snapshot.properties[s("resolution")]=resolution;validateMetadata(ProjectStore::metadata(snapshot));return snapshot;
 }
 Snapshot resizeImage(Snapshot snapshot,QSize target,double resolution,const QString &method,const std::function<bool()> &cancelled){
-    if(cancelled&&cancelled())throw std::runtime_error("Image resizing cancelled");auto result=planImageResize(snapshot,target,resolution);const double factor=std::min(double(target.width())/snapshot.size().width(),double(target.height())/snapshot.size().height());const auto sampling=method==s("auto")||method==s("high")?s("bicubic"):method;if(!QStringList{s("nearest"),s("bilinear"),s("bicubic")}.contains(sampling))throw std::runtime_error("Unknown image resizing method");QHash<QByteArray,TiledImage> cache;
+    if(cancelled&&cancelled())throw std::runtime_error("Image resizing cancelled");auto result=planImageResize(snapshot,target,resolution);transformSavedSelections(result,target,QTransform::fromScale(double(target.width())/snapshot.size().width(),double(target.height())/snapshot.size().height()));const double factor=std::min(double(target.width())/snapshot.size().width(),double(target.height())/snapshot.size().height());const auto sampling=method==s("auto")||method==s("high")?s("bicubic"):method;if(!QStringList{s("nearest"),s("bilinear"),s("bicubic")}.contains(sampling))throw std::runtime_error("Unknown image resizing method");QHash<QByteArray,TiledImage> cache;
     const auto scaled=[&](const TiledImage &source){const QSize size(dimension(source.width()*factor),dimension(source.height()*factor));if(size==source.size())return source;const auto identity=source.contentIdentity();auto it=cache.constFind(identity);if(it!=cache.cend())return it.value();auto pixels=resample(source,size,sampling,cancelled);cache.insert(identity,pixels);return pixels;};
     for(size_t i=0;i<snapshot.layers.size();++i){if(cancelled&&cancelled())throw std::runtime_error("Image resizing cancelled");const auto &source=snapshot.layers[i];auto &layer=result.layers[i];if(!source.pixels.isNull()&&source.type()!=s("text"))layer.pixels=scaled(source.pixels);if(!source.mask.isNull())layer.mask=scaled(source.mask);}validateMetadata(ProjectStore::metadata(result));return result;
 }

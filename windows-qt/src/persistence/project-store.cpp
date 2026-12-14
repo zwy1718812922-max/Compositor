@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
+#include <QDateTime>
 #include <QDir>
 #include <QMutex>
 #include <QMutexLocker>
@@ -21,14 +22,34 @@ namespace compositor {
 static QString s(const char *v) { return QString::fromLatin1(v); }
 static void require(bool v, const char *message) { if (!v) throw std::runtime_error(message); }
 struct WriteTicket::State{QMutex mutex;quint64 serial=0;};
-WriteTicket ProjectStore::beginWrite(const QString &path){static QMutex registryMutex;static QHash<QString,std::weak_ptr<WriteTicket::State>> registry;QMutexLocker guard(&registryMutex);const QFileInfo file(path);auto key=file.canonicalFilePath();if(key.isEmpty()){const auto parent=file.dir().canonicalPath();key=QDir::cleanPath(parent.isEmpty()?file.absoluteFilePath():parent+QLatin1Char('/')+file.fileName());}
+QString ProjectStore::pathKey(const QString &path){const QFileInfo file(path);auto key=file.canonicalFilePath();if(key.isEmpty()){const auto parent=file.dir().canonicalPath();key=QDir::cleanPath(parent.isEmpty()?file.absoluteFilePath():parent+QLatin1Char('/')+file.fileName());}
 #ifdef Q_OS_WIN
     key=key.toCaseFolded();
 #endif
+    return key;
+}
+QByteArray ProjectStore::diskVersion(const QString &path){
+    QFile file(path);
+    if(!QFileInfo::exists(path))return QByteArrayLiteral("missing");
+    if(!file.open(QIODevice::ReadOnly))return {};
+    const QFileInfo info(file);
+    const auto size=file.size();
+    if(!file.seek(std::max<qint64>(0,size-48)))return {};
+    // A container footer includes the digest of the manifest and all asset hashes.
+    return QByteArray::number(size)+'/'+QByteArray::number(info.lastModified().toMSecsSinceEpoch())+'/'+file.read(48);
+}
+void WriteTicket::protectDestination(const QString &path,const QByteArray &version){
+    protectedPath_=path;protectedVersion_=version;
+}
+WriteTicket ProjectStore::beginWrite(const QString &path){
+    static QMutex registryMutex;static QHash<QString,std::weak_ptr<WriteTicket::State>> registry;
+    QMutexLocker guard(&registryMutex);const auto key=pathKey(path);
     auto state=registry.value(key).lock();if(!state){state=std::make_shared<WriteTicket::State>();registry[key]=state;}WriteTicket ticket;ticket.state_=state;{QMutexLocker lock(&state->mutex);ticket.serial_=++state->serial;}for(auto it=registry.begin();it!=registry.end();)if(it.value().expired())it=registry.erase(it);else ++it;return ticket;
 }
 bool WriteTicket::current()const{if(!state_)return false;QMutexLocker guard(&state_->mutex);return state_->serial==serial_;}
-bool WriteTicket::commit(QSaveFile &file)const{require(bool(state_),"Invalid output write ticket");QMutexLocker guard(&state_->mutex);require(state_->serial==serial_,"Save superseded by a newer request");return file.commit();}
+bool WriteTicket::commit(QSaveFile &file)const{require(bool(state_),"Invalid output write ticket");QMutexLocker guard(&state_->mutex);require(state_->serial==serial_,"Save superseded by a newer request");if(!protectedPath_.isEmpty())require(!protectedVersion_.isEmpty()&&protectedVersion_==ProjectStore::diskVersion(protectedPath_),"磁盘上的工程已更改，未覆盖文件。请另存副本或重新打开。");
+    return file.commit();
+}
 static QByteArray digest(QIODevice &file, qint64 offset, qint64 length,const std::function<bool()> &cancelled={}) {
     require(file.seek(offset), "Seek failed"); QCryptographicHash hash(QCryptographicHash::Sha256);
     while (length) {
@@ -48,10 +69,11 @@ static TiledImage decode(QByteArray bytes, QSize size, const std::shared_ptr<Pag
 }
 qint64 ProjectStore::loadReservation(const QString &path){
     QFile file(path);require(file.open(QIODevice::ReadOnly),"Cannot open project");const auto signature=file.read(8);
-    if(signature=="CCOMP16\n"||signature=="CCOMP17\n"||signature=="CCOMP18\n"||signature=="CCOMP19\n"){
+    if(signature=="CCOMP16\n"||signature=="CCOMP17\n"||signature=="CCOMP18\n"||signature=="CCOMP19\n"||signature=="CCOMP20\n"){
         require(file.size()>=56&&file.seek(file.size()-48),"Truncated container");const auto footer=file.read(48);require(footer.size()==48,"Truncated footer");const auto bytes=qFromLittleEndian<quint64>(footer.constData());require(bytes<=32LL*1024*1024,"Manifest exceeds workspace");
         // Up to 32 MiB of decoded rows, bounded PNG/I/O buffers and JSON copies.
-        return 96LL*1024*1024+qint64(bytes)*6;
+        const auto normal=96LL*1024*1024+qint64(bytes)*6;
+        return signature=="CCOMP20\n"?std::min<qint64>(512LL*1024*1024,normal+256LL*1024*1024):normal;
     }
     require(file.size()<=1024LL*1024*1024,"Legacy project exceeds workspace");return 96LL*1024*1024+file.size()*6;
 }
@@ -59,8 +81,8 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool,
     const auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("Project load canceled");};check();
     QFile file(path); require(file.open(QIODevice::ReadOnly), "Cannot open project");
     const auto signature=file.read(8);
-    const bool container = signature == QByteArrayLiteral("CCOMP16\n") || signature == QByteArrayLiteral("CCOMP17\n") || signature == QByteArrayLiteral("CCOMP18\n") || signature == QByteArrayLiteral("CCOMP19\n");
-    const int containerVersion=signature==QByteArrayLiteral("CCOMP19\n")?19:signature==QByteArrayLiteral("CCOMP18\n")?18:signature==QByteArrayLiteral("CCOMP17\n")?17:16;
+    const bool container = signature == QByteArrayLiteral("CCOMP16\n") || signature == QByteArrayLiteral("CCOMP17\n") || signature == QByteArrayLiteral("CCOMP18\n") || signature == QByteArrayLiteral("CCOMP19\n") || signature == QByteArrayLiteral("CCOMP20\n");
+    const int containerVersion=signature==QByteArrayLiteral("CCOMP20\n")?20:signature==QByteArrayLiteral("CCOMP19\n")?19:signature==QByteArrayLiteral("CCOMP18\n")?18:signature==QByteArrayLiteral("CCOMP17\n")?17:16;
     QJsonObject project; QHash<QString, QJsonObject> assets;
     if (container) {
         require(file.size() >= 56 && file.seek(file.size() - 48), "Truncated container");
@@ -98,6 +120,31 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool,
         require(file.size() <= 1024LL * 1024 * 1024 && file.seek(0), "Legacy project exceeds workspace");
         QJsonParseError error; project = QJsonDocument::fromJson(file.readAll(), &error).object();
         require(error.error == QJsonParseError::NoError && project.value(s("version")).toInt() <= 15, "Invalid legacy JSON");
+    }
+    if(container&&containerVersion==20){
+        auto entries=project.value(s("savedSelections")).toArray();
+        require(!entries.isEmpty()&&entries.size()<=64,"Invalid saved selection count");
+        QHash<QString,QString> decoded;
+        qint64 total=0,all=0;
+        for(int i=0;i<entries.size();++i){
+            check();
+            auto entry=entries.at(i).toObject();
+            const auto id=entry.take(s("maskAsset")).toString();
+            const auto asset=assets.value(id);
+            const auto length=asset.value(s("length")).toInteger();
+            require(length>0&&length<=12LL*1024*1024,"Invalid saved selection asset");
+            all+=4*((length+2)/3);
+            require(all<=128LL*1024*1024,"Selection assets exceed workspace");
+            if(!decoded.contains(id)){
+                total+=length;
+                require(total<=96LL*1024*1024&&file.seek(asset.value(s("offset")).toInteger()),"Selection assets exceed workspace");
+                auto bytes=file.read(length);require(bytes.size()==length,"Truncated selection");
+                decoded[id]=QString::fromLatin1(bytes.toBase64());
+            }
+            entry[s("png")]=decoded.value(id);entries[i]=entry;
+        }
+        project[s("savedSelections")]=entries;
+        project[s("version")]=19;
     }
     check();validateMetadata(project);check();
     Snapshot result; result.properties = project; result.properties.remove(s("layers"));QHash<QString,TiledImage> loadedPixels;QHash<QString,QByteArray> loadedAttachments;QMap<QString,std::shared_ptr<QTemporaryFile>> loadedStorage;
@@ -144,6 +191,18 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool,
 void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool legacy, const std::function<bool()> &cancelled,const WriteTicket &requestedTicket) {
     const auto ticket=requestedTicket.valid()?requestedTicket:beginWrite(path);
     const auto stopped=[&]{return (cancelled&&cancelled())||!ticket.current();};
+    if(legacy){
+        const QStringList modes{s("source-over"),s("multiply"),s("screen"),s("overlay"),s("darken"),s("lighten"),s("difference"),s("soft-light"),s("hard-light")};
+        require(snapshot.properties.value(s("savedSelections")).toArray().isEmpty(),"命名选区需要 .ccompx 工程。");
+        for(const auto &layer:snapshot.layers){
+            const auto blend=layer.properties.value(s("blend")).toString();
+            require(modes.contains(blend)||(layer.type()==s("group")&&blend==s("pass-through")),"旧版不支持该混合模式，请保存为 .ccompx。");
+            const auto adjustment=layer.properties.value(s("adjustment")).toObject();
+            const auto values=adjustment.value(s("values")).toObject();
+            require(!layer.properties.contains(s("textWarp"))&&!QStringList{s("whiteBalance"),s("colorGrading"),s("hslMixer")}.contains(adjustment.value(s("kind")).toString())&&
+                !(adjustment.value(s("kind"))==s("gradientMap")&&(values.contains(s("midColor"))||values.value(s("reverse")).toBool())),"高级文字或调色功能需要 .ccompx 工程。");
+        }
+    }
     if(legacy)for(const auto &layer:snapshot.layers)require(layer.attachments.isEmpty()&&!layer.properties.contains(s("smartObject"))&&!layer.properties.contains(s("textBlendGamma"))&&!layer.properties.contains(s("textOptions")),"Smart objects and advanced text require .ccompx; rasterize them before saving legacy .ccomp");
 
     if(legacy)for(const auto &layer:snapshot.layers)for(const auto &value:layer.properties.value(s("styles")).toObject()){const auto effect=value.toObject();require(!effect.contains(s("additional"))&&!effect.contains(s("_psd"))&&!effect.contains(s("fxContour"))&&!effect.contains(s("strokeFill"))&&!effect.contains(s("gradientScale"))&&!effect.contains(s("noise")),"Advanced layer effects require .ccompx; legacy .ccomp cannot retain their appearance");}
@@ -151,7 +210,12 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
     auto project = metadata(snapshot); project[s("version")] = legacy ? 15 : 19; validateMetadata(project);
     QSaveFile output(path); output.setDirectWriteFallback(false); require(output.open(QIODevice::WriteOnly), "Cannot create atomic project output");
     auto write = [&](const QByteArray &bytes) { for(qsizetype at=0;at<bytes.size();){if(stopped())throw std::runtime_error("Save canceled");const auto count=std::min<qsizetype>(1024*1024,bytes.size()-at);require(output.write(bytes.constData()+at,count)==count,"Project write failed");at+=count;} };
-    if (!legacy) write(QByteArrayLiteral("CCOMP19\n"));
+    auto selections=project.value(s("savedSelections")).toArray();
+    qint64 encodedSize=0;
+    for(const auto &item:selections)encodedSize+=item.toObject().value(s("png")).toString().size();
+    // Preserve v19 compatibility for ordinary projects. Large masks live outside the bounded manifest.
+    const bool assetSelections=!legacy&&encodedSize>8LL*1024*1024;
+    if (!legacy) write(assetSelections?QByteArrayLiteral("CCOMP20\n"):QByteArrayLiteral("CCOMP19\n"));
     QJsonArray index, layers; QHash<QByteArray, QJsonObject> stored;
     for (const auto &layer : snapshot.layers) {
         auto props = layer.properties;
@@ -177,13 +241,29 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
         layers.append(props);
     }
     project[s("layers")] = layers; validateMetadata(project);
+    if(assetSelections){
+        qint64 total=0;
+        for(int i=0;i<selections.size();++i){
+            auto entry=selections.at(i).toObject();
+            const auto data=QByteArray::fromBase64(entry.take(s("png")).toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+            require(!data.isEmpty()&&data.size()<=12LL*1024*1024,"Invalid selection data");
+            const auto hash=QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex();
+            if(!stored.contains(hash)){
+                total+=data.size();require(total<=96LL*1024*1024,"Selection assets exceed workspace");
+                QJsonObject asset{{s("id"),QString::fromLatin1(hash)},{s("kind"),s("blob")},{s("offset"),output.pos()},{s("length"),data.size()}};
+                index.append(asset);stored[hash]=asset;write(data);
+            }
+            entry[s("maskAsset")]=QString::fromLatin1(hash);selections[i]=entry;
+        }
+        project[s("savedSelections")]=selections;project[s("version")]=20;
+    }
     if (legacy) write(QJsonDocument(project).toJson(QJsonDocument::Compact));
     else {
         const auto manifest = QJsonDocument(QJsonObject{{s("format"),s("com.compositor.container")},{s("version"),1},{s("project"),project},{s("assets"),index}}).toJson(QJsonDocument::Compact);
         require(manifest.size() <= 32 * 1024 * 1024, "Manifest exceeds workspace"); write(manifest);
         QByteArray footer(48, '\0'); qToLittleEndian(quint64(manifest.size()), footer.data());
         const auto hash = QCryptographicHash::hash(manifest,QCryptographicHash::Sha256); memcpy(footer.data() + 8, hash.constData(),32);
-        memcpy(footer.data() + 40,"CCEND19\n",8); write(footer);
+        memcpy(footer.data() + 40,assetSelections?"CCEND20\n":"CCEND19\n",8); write(footer);
     }
     if (stopped()) throw std::runtime_error("Save cancelled");
     require(ticket.commit(output), "Atomic project replacement failed");

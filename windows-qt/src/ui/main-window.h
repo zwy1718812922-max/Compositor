@@ -126,6 +126,8 @@ private:
     QTimer recoveryTimer_;
     QHash<QString,quint64> checkpointRevision_;
     QSet<QString> checkpointPending_,closingDocuments_;
+    QHash<QString,QByteArray> diskVersions_;
+    QSet<QString> pendingSavePaths_;
     QSet<QString> closeAfterSave_;
     bool quitAfterSave_=false;
     QHash<QString,quint64> pixelJobs_;

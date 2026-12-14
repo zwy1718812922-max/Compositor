@@ -27,7 +27,19 @@ void importAdjustment(Layer &layer,const Blocks &blocks,QStringList &warnings){Q
         else if(key=="nvrt")kind=s("invert");
         else if(key=="post"){kind=s("posterize");p[s("levels")]=r.u16();}
         else if(key=="thrs"){kind=s("threshold");p[s("level")]=r.u16();}
-        else if(key=="grdm"){const auto version=r.u16();require(version==1||version==3,"Invalid PSD gradient-map version");r.skip(2);if(r.io.peek(1)!=QByteArray(1,0))r.skip(4);r.unicode();const auto count=r.u16();if(count!=2)throw Unsupported("PSD gradient map requires two color stops");kind=s("gradientMap");for(int i=0;i<2;++i){r.skip(8);p[i?s("color2"):s("color")]=readColor(r).name();r.skip(2);}}
+        else if(key=="grdm"){
+            const auto version=r.u16();require(version==1||version==3,"Invalid PSD gradient-map version");
+            const bool reverse=r.u8()!=0;r.skip(1);
+            if(r.io.peek(1)!=QByteArray(1,0))r.skip(4);
+            r.unicode();const auto count=r.u16();
+            if(count!=2&&count!=3)throw Unsupported("Unsupported gradient stop count");
+            kind=s("gradientMap");if(reverse)p[s("reverse")]=true;
+            for(int i=0;i<count;++i){
+                const auto pos=r.u32();r.skip(4);
+                if(pos!=quint32(i*4096/(count-1)))throw Unsupported("Uneven gradient stops");
+                p[i==0?s("color"):i==count-1?s("color2"):s("midColor")]=readColor(r).name();r.skip(2);
+            }
+        }
         else if(key=="selc"){require(r.u16()==1,"Invalid PSD selective-color version");r.skip(10);kind=s("selective");const QStringList ranges{s("reds"),s("yellows"),s("greens"),s("cyans"),s("blues"),s("magentas"),s("whites"),s("neutrals"),s("blacks")};QString selected;QJsonObject neutral;for(const auto &range:ranges){QJsonObject values;bool any=false;for(auto name:{"cyan","magenta","yellow","black"}){const int v=r.i16();values[s(name)]=v;any|=v!=0;}if(range==s("neutrals"))neutral=values;if(any&&selected.isEmpty()&&QStringList{s("reds"),s("neutrals"),s("blacks"),s("whites")}.contains(range)){selected=range;p=values;}}if(selected.isEmpty()){selected=s("neutrals");p=neutral;}p[s("range")]=selected;}
     }catch(const Unsupported &){kind.clear();p={};warnings.append(QStringLiteral("「%1」的调整参数暂不能编辑，保留独立占位层，请对照原合成预览。").arg(layer.properties.value(s("name")).toString()));break;}}
     if(!kind.isEmpty()){const auto d=definition(kind);auto values=d.value(s("defaults")).toObject();for(auto it=p.begin();it!=p.end();++it)values[it.key()]=it.value();for(const auto &v:d.value(s("fields")).toArray()){const auto field=v.toArray();const auto name=field[0].toString();values[name]=std::clamp(values.value(name).toDouble(field[2].toDouble()),field[3].toDouble(),field[4].toDouble());}layer.properties[s("type")]=s("adjustment");layer.properties[s("adjustment")]=QJsonObject{{s("kind"),kind},{s("values"),values}};layer.pixels={};warnings.append(QStringLiteral("调整图层已恢复为可编辑参数；部分色彩算法与 Photoshop 存在差异。"));}else if(found)warnings.append(QStringLiteral("包含未支持的调整图层，请对照文件合成预览。"));
@@ -47,7 +59,9 @@ Blocks exportAdjustment(const Layer &layer){Blocks blocks;if(layer.type()!=s("ad
     else if(kind==s("invert"))key="nvrt";
     else if(kind==s("posterize")){key="post";w.u16(quint16(n("levels",4)));w.u16(0);}
     else if(kind==s("threshold")){key="thrs";w.u16(quint16(n("level",128)));w.u16(0);}
-    else if(kind==s("gradientMap")){key="grdm";w.u16(1);w.u16(0);w.unicode(QStringLiteral("Compositor 渐变映射"));w.u16(2);for(int i=0;i<2;++i){w.u32(i?4096:0);w.u32(50);writeColor(w,p.value(i?s("color2"):s("color")).toString());w.u16(0);}w.u16(2);for(int i=0;i<2;++i){w.u32(i?4096:0);w.u32(50);w.u16(255);}w.u16(2);w.u16(4096);w.u16(32);w.u16(0);w.u32(0);w.u16(0);w.u16(0);w.u32(4096);w.u16(3);w.zeros(20);}
+    else if(kind==s("gradientMap")){key="grdm";w.u16(1);w.u8(p.value(s("reverse")).toBool()?1:0);w.u8(0);w.unicode(QStringLiteral("Compositor 渐变映射"));
+        const int count=p.value(s("midColor")).toString().isEmpty()?2:3;
+        w.u16(count);for(int i=0;i<count;++i){w.u32(i*4096/(count-1));w.u32(50);writeColor(w,p.value(i==0?s("color"):i==count-1?s("color2"):s("midColor")).toString());w.u16(0);}w.u16(2);for(int i=0;i<2;++i){w.u32(i?4096:0);w.u32(50);w.u16(255);}w.u16(2);w.u16(4096);w.u16(32);w.u16(0);w.u32(0);w.u16(0);w.u16(0);w.u32(4096);w.u16(3);w.zeros(20);}
     else if(kind==s("selective")){key="selc";w.u16(1);w.u16(1);w.zeros(8);for(auto range:{"reds","yellows","greens","cyans","blues","magentas","whites","neutrals","blacks"})for(auto name:{"cyan","magenta","yellow","black"})w.i16(p.value(s("range"))==s(range)?qint16(n(name)):0);}
     else throw std::runtime_error("PSD export does not support this adjustment");});blocks[key]=bytes;return blocks;
 }

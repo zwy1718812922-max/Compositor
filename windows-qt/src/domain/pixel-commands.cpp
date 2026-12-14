@@ -77,7 +77,7 @@ Snapshot pixelCommand(Snapshot snapshot,const QString &command,const Selection &
         else if(command==s("applyMask")){
             if(layer->type()==s("group")||layer->type()==s("adjustment"))throw std::runtime_error("Merge a group or adjustment layer before applying its mask");const auto input=isolated(snapshot,*layer);bool styled=false;const auto styles=layer->properties.value(s("styles")).toObject();if(layer->properties.value(s("stylesEnabled")).toBool(true))for(auto it=styles.begin();it!=styles.end();++it)styled|=it.value().toObject().value(s("enabled")).toBool();
             TiledImage pixels;if(styled)pixels=renderTiled(input,QRect({},snapshot.size()),pool,false,cancelled);else{pixels=TiledImage(snapshot.size().width(),snapshot.size().height(),pool);const int halo=int(std::ceil(mask.value(s("feather")).toDouble()*3))+2;tiles(snapshot.size(),cancelled,[&](QRect part){const auto image=render(input,part.adjusted(-halo,-halo,halo,halo),1,false).copy(halo,halo,part.width(),part.height());pixels.replaceRegion(part.topLeft(),image);});}
-            layer->pixels=std::move(pixels);layer->mask={};layer->properties[s("type")]=s("raster");layer->properties.remove(s("smartObject"));layer->properties.remove(s("textBlendGamma"));layer->properties.remove(s("textOptions"));layer->attachments.clear();layer->attachmentStorage.clear();for(const auto &key:QStringList{s("shape"),s("fill"),s("width"),s("height"),s("mask"),s("paragraph"),s("text"),s("font"),s("fontSize"),s("fontWeight"),s("psdFont"),s("bold"),s("italic"),s("underline"),s("strike"),s("align"),s("lineHeight"),s("letterSpacing"),s("boxWidth"),s("boxHeight"),s("color"),s("styles"),s("stylesEnabled"),s("stylesModified"),s("psdEffects"),s("textRasterCache"),s("psdTextSource"),s("textMode"),s("textGeometry"),s("textCacheOrigin"),s("fillOpacity"),s("filters"),s("cornerRadii")})layer->properties.remove(key);for(auto key:{"x","y","rotation","skew"})layer->properties[s(key)]=0;for(auto key:{"scale","scaleY"})layer->properties[s(key)]=1;for(auto key:{"flipX","flipY"})layer->properties[s(key)]=false;
+            layer->pixels=std::move(pixels);layer->mask={};layer->properties[s("type")]=s("raster");layer->properties.remove(s("smartObject"));layer->properties.remove(s("textBlendGamma"));layer->properties.remove(s("textOptions"));layer->properties.remove(s("textWarp"));layer->attachments.clear();layer->attachmentStorage.clear();for(const auto &key:QStringList{s("shape"),s("fill"),s("width"),s("height"),s("mask"),s("paragraph"),s("text"),s("font"),s("fontSize"),s("fontWeight"),s("psdFont"),s("bold"),s("italic"),s("underline"),s("strike"),s("align"),s("lineHeight"),s("letterSpacing"),s("boxWidth"),s("boxHeight"),s("color"),s("styles"),s("stylesEnabled"),s("stylesModified"),s("psdEffects"),s("textRasterCache"),s("psdTextSource"),s("textMode"),s("textGeometry"),s("textCacheOrigin"),s("fillOpacity"),s("filters"),s("cornerRadii")})layer->properties.remove(key);for(auto key:{"x","y","rotation","skew"})layer->properties[s(key)]=0;for(auto key:{"scale","scaleY"})layer->properties[s(key)]=1;for(auto key:{"flipX","flipY"})layer->properties[s(key)]=false;
         }else throw std::runtime_error("Unknown pixel command");
     }
     check(cancelled);validateMetadata(ProjectStore::metadata(snapshot));return snapshot;
@@ -192,16 +192,27 @@ Selection colorRangeSelection(const Snapshot &snapshot,const ColorRangeOptions &
     if(!size.isValid()||size.isEmpty())return {};
     const RenderCancellationScope scope(cancelled);
     checkRenderCancellation();
-    const int longEdge=std::max(size.width(),size.height());
-    const double scale=longEdge>2048?2048./longEdge:1.;
-    const QImage rendered=render(snapshot,QRect({},size),scale,false,false,false);
-    checkRenderCancellation();
-    const QByteArray mask=colorRangeMask(rendered,options,cancelled);
-    if(mask.isEmpty())return {};
+    const QRect bounds({},size);
+    const auto scene=renderTiled(snapshot,bounds,pool,false,cancelled);
+    TiledImage tiled(size.width(),size.height(),pool);
     bool any=false;
-    for(char c:mask)if(uchar(c)>0){any=true;break;}
+    for(int y=0;y<size.height();y+=512)for(int x=0;x<size.width();x+=512){
+        checkRenderCancellation();
+        const auto tile=QRect(x,y,512,512).intersected(bounds);
+        const auto mask=colorRangeMask(scene.region(tile),options,cancelled);
+        if(mask.isEmpty())continue;
+        QImage rgba(tile.size(),QImage::Format_RGBA8888);
+        for(int row=0;row<tile.height();++row){
+            auto *dst=rgba.scanLine(row);
+            for(int col=0;col<tile.width();++col){
+                const uchar alpha=uchar(mask[row*tile.width()+col]);
+                any|=alpha!=0;
+                dst[0]=dst[1]=dst[2]=alpha?255:0;dst[3]=alpha;dst+=4;
+            }
+        }
+        tiled.replaceRegion(tile.topLeft(),rgba);
+    }
     if(!any)return {};
-    auto tiled=scaleSelectionAlpha(mask,rendered.size(),size,std::move(pool),cancelled);
     return Selection::fromAlpha(std::move(tiled));
 }
 }

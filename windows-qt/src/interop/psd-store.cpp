@@ -95,7 +95,12 @@ TiledImage decodeImage(QFile &file,const Record &record,bool mask,int mode,std::
     return image;
 }
 void additional(Reader &r,Record &record,int alignment=2,bool large=false,bool global=false){while(r.left()>=12){if(r.io.peek(4)==QByteArray(4,0)){r.skip(1);continue;}const auto signature=r.bytes(4);require(signature=="8BIM"||signature=="8B64","Invalid PSD layer information signature");const auto key=r.bytes(4);const QList<QByteArray> wideKeys{"LMsk","Lr16","Lr32","Layr","Mt16","Mt32","Mtrn","Alph","FMsk","lnk2","FEid","FXid","PxSD"};const auto length=signature=="8B64"||(large&&wideKeys.contains(key))?largeLength(r):r.u32();require(length<=r.left(),"Truncated PSD additional information");if(length<=16*1024*1024||(global&&(key=="lnk2"||key=="lnk3"||key=="lnkD"||key=="Patt"||key=="Pat2"||key=="Pat3"))){const auto bytes=r.bytes(length);require(!record.blocks.contains(key),"Duplicate PSD layer information block");record.blocks[key]=bytes;}else r.skip(length);if(length%alignment){const auto pad=alignment-length%alignment;if(pad<=r.left())r.skip(pad);}}r.skip(r.left());}
-QRect transformedBounds(const Layer &layer){auto local=QRectF({},layerSize(layer));const auto shape=layer.properties.value(s("shape")).toObject();const double stroke=shape.value(s("stroke"))==s("none")?0:shape.value(s("strokeWidth")).toDouble()/2;int padding=int(std::ceil(stroke));for(const auto &filter:layer.properties.value(s("filters")).toArray())padding+=filterHalo(filter.toObject());local.adjust(-padding,-padding,padding,padding);return layerTransform(layer.properties).mapRect(local).toAlignedRect();}
+QRect transformedBounds(const Layer &layer){auto local=QRectF({},layerSize(layer));
+    if(layer.type()==s("text")&&layer.pixels.isNull()&&layer.properties.value(s("textWarp")).toObject().value(s("style")).toString(s("none"))!=s("none")){
+        const auto px=std::clamp(local.width()*.20,16.,256.),py=std::clamp(local.height()*.85,24.,512.);
+        local.adjust(-px,-py,px,py);
+    }
+    const auto shape=layer.properties.value(s("shape")).toObject();const double stroke=shape.value(s("stroke"))==s("none")?0:shape.value(s("strokeWidth")).toDouble()/2;int padding=int(std::ceil(stroke));for(const auto &filter:layer.properties.value(s("filters")).toArray())padding+=filterHalo(filter.toObject());local.adjust(-padding,-padding,padding,padding);return layerTransform(layer.properties).mapRect(local).toAlignedRect();}
 QJsonObject bakedStyles(const Layer &layer){QJsonObject result;if(layer.properties.contains(s("psdEffects")))return result;const auto styles=layer.properties.value(s("styles")).toObject();const auto pattern=styles.value(s("patternOverlay")).toObject(),bevel=styles.value(s("bevel")).toObject();if(pattern.value(s("enabled")).toBool()&&(pattern.value(s("patternId")).toString().isEmpty()||pattern.value(s("pattern"))!=s("image")))result[s("patternOverlay")]=pattern;if(bevel.value(s("enabled")).toBool()&&(bevel.value(s("texture")).toBool()||bevel.value(s("contour")).toString(s("linear"))!=s("linear")))result[s("bevel")]=bevel;return result;}
 Layer exportLayer(const Layer &layer,QStringList &warnings){auto result=layer;const auto baked=bakedStyles(layer);if(!baked.isEmpty()){require(layer.type()!=s("group"),"Merge a group with pattern or textured bevel styles before PSD export; the native project retains editable styles");auto styles=result.properties.value(s("styles")).toObject();for(auto it=baked.begin();it!=baked.end();++it)styles.remove(it.key());result.properties[s("styles")]=styles;result.properties[s("type")]=s("raster");warnings.append(QStringLiteral("「%1」的图案或纹理样式烘焙到此层像素；原生项目保留可编辑参数。").arg(layer.properties.value(s("name")).toString()));}return result;}
 struct OutputRecord {Layer layer;QRect bounds,maskBounds;int section=0;Blocks blocks;std::vector<Channel> channels;Snapshot raster;TiledImage rendered;bool direct=false;};
@@ -133,6 +138,10 @@ PsdImport PsdStore::load(const QString &path,std::shared_ptr<PagePool> pool,cons
     snapshot.properties[s("activeId")]=snapshot.layers.back().id();validateMetadata(ProjectStore::metadata(snapshot));result.warnings.removeDuplicates();report(100);return result;
 }
 
+static bool needsMergedAdjustment(const Layer &layer){
+    const auto kind=layer.properties.value(s("adjustment")).toObject().value(s("kind")).toString();
+    return layer.type()==s("adjustment")&&QStringList{s("whiteBalance"),s("colorGrading"),s("hslMixer")}.contains(kind);
+}
 std::vector<PsdExportIssue> PsdStore::exportIssues(const Snapshot &snapshot){
     validateMetadata(ProjectStore::metadata(snapshot));
     std::vector<PsdExportIssue> issues;
@@ -145,7 +154,12 @@ std::vector<PsdExportIssue> PsdStore::exportIssues(const Snapshot &snapshot){
         const auto &layer=*it;const auto &p=layer.properties;
         const QString id=layer.id(),name=p.value(s("name")).toString(QStringLiteral("未命名图层"));
         const QString blend=p.value(s("blend")).toString(layer.type()==s("group")?s("pass-through"):s("source-over"));
-        bool blendSupported=false;for(auto key:{"norm","pass","mul ","scrn","over","dark","lite","diff","sLit","hLit","div ","idiv","lddg","smud","hue ","sat ","colr","lum "})if(blendName(key)==blend){blendSupported=true;break;}
+        if(needsMergedAdjustment(layer)){
+            issues.push_back({id,name,QStringLiteral("调整图层"),QStringLiteral("该调整无法直接写入 PSD。继续将整个文档的可见内容合并为一个像素层，隐藏层不导出。请保留原生工程。")});
+            continue;
+        }
+        bool blendSupported=true;
+        try{(void)blendKey(blend);}catch(const std::exception &){blendSupported=false;}
         if(!blendSupported)issues.push_back({id,name,QStringLiteral("混合模式"),QStringLiteral("混合模式 “%1” 在当前 PSD 导出中不受支持。").arg(blend)});
         if(layer.type()==s("shape"))issues.push_back({id,name,QStringLiteral("矢量形状"),QStringLiteral("形状与曲线将栅格化为像素图层；原生 .ccompx 保留矢量编辑能力。")});
         if(p.contains(s("cornerRadii")))issues.push_back({id,name,QStringLiteral("圆角裁剪"),QStringLiteral("图层圆角将烘焙到像素边缘。")});
@@ -179,9 +193,18 @@ QStringList PsdStore::exportWarnings(const Snapshot &snapshot){
     warnings.removeDuplicates();return warnings;
 }
 
-QStringList PsdStore::save(const QString &path,const Snapshot &snapshot,const std::function<bool()> &cancelRequest,const WriteTicket &requestedTicket){
+QStringList PsdStore::save(const QString &path,const Snapshot &snapshot,const std::function<bool()> &cancelRequest,const WriteTicket &requestedTicket,bool allowMerged){
     const FilterRenderSession filterSession;
     const auto ticket=requestedTicket.valid()?requestedTicket:ProjectStore::beginWrite(path);const std::function<bool()> cancelled=[&]{return (cancelRequest&&cancelRequest())||!ticket.current();};
+    if(std::any_of(snapshot.layers.begin(),snapshot.layers.end(),needsMergedAdjustment)){
+        require(allowMerged,"此 PSD 需要先确认合并可见图层，请保留原生工程。");
+        Snapshot flat=snapshot;
+        auto pool=std::make_shared<PagePool>();
+        Layer merged{baseLayer(s("raster"),QStringLiteral("合并的可见内容")),renderTiled(snapshot,QRect({},snapshot.size()),pool,false,cancelled),{}};
+        flat.properties[s("activeId")]=merged.id();flat.selectedLayers={merged.id()};flat.layers={std::move(merged)};
+        auto warnings=save(path,flat,cancelRequest,ticket,false);
+        warnings.append(QStringLiteral("不支持的调整已合并到单一像素层。"));return warnings;
+    }
     validateMetadata(ProjectStore::metadata(snapshot));sizeCheck(snapshot.size().width(),snapshot.size().height());QStringList warnings;std::vector<OutputRecord> records;std::function<void(const QString &)> tree=[&](const QString &parent){for(const auto &layer:snapshot.layers)if(layer.properties.value(s("parentId")).toString()==parent){OutputRecord record;record.layer=layer;record.blocks=exportMetadata(exportLayer(layer,warnings),snapshot.properties.value(s("resolution")).toDouble(300),warnings);if(layer.type()==s("group")){OutputRecord marker;marker.layer.properties=baseLayer(s("group"),s("</Layer group>"));marker.section=3;records.push_back(marker);tree(layer.id());record.section=layer.properties.value(s("collapsed")).toBool()?2:1;}
         else{record.bounds=transformedBounds(layer);if(layer.type()==s("fill")||layer.type()==s("adjustment"))record.bounds=QRect({},snapshot.size());sizeCheck(record.bounds.width(),record.bounds.height(),true);record.raster=snapshot;record.raster.layers={layer};record.raster.layers[0].properties[s("parentId")]=QJsonValue();auto &p=record.raster.layers[0].properties;for(auto key:{"mask","styles","psdEffects"})p.remove(s(key));p[s("opacity")]=1;p[s("fillOpacity")]=1;p[s("blend")]=s("source-over");p[s("visible")]=true;p[s("clipping")]=false;const auto baked=bakedStyles(layer);if(!baked.isEmpty()){p[s("styles")]=baked;p[s("stylesEnabled")]=true;record.bounds=QRect({},snapshot.size());}record.direct=baked.isEmpty()&&layer.type()==s("raster")&&layerTransform(layer.properties)==QTransform::fromTranslate(layer.properties.value(s("x")).toDouble(),layer.properties.value(s("y")).toDouble())&&layer.properties.value(s("filters")).toArray().isEmpty()&&record.bounds.size()==layer.pixels.size();}
         if(!layer.mask.isNull()){const auto m=layer.properties.value(s("mask")).toObject();record.maskBounds=layerTransform(m).mapRect(QRectF({},layer.mask.size())).toAlignedRect();sizeCheck(record.maskBounds.width(),record.maskBounds.height(),true);}

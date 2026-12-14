@@ -20,11 +20,6 @@ extension ProjectController {
         externalChanges.pending = false
     }
 
-    /// Remembers the package as it is now, so the next event compares against it.
-    func rememberProjectDigest(for url: URL) async {
-        externalChanges.knownDigest = await Task.detached(priority: .utility, operation: { try? ProjectDigest.compute(for: url) }).value
-    }
-
     /// The tab came to the front: a change that arrived while it had unsaved work and was hidden can be asked about now.
     func resumeExternalChangeCheck() {
         if externalChanges.pending { noteExternalChange() }
@@ -32,16 +27,17 @@ extension ProjectController {
 
     private func noteExternalChange() {
         externalChanges.pending = true
-        guard !externalChanges.checking else { return }
+        guard !externalChanges.checking, !externalChanges.saving else { return }
+        externalChanges.checking = true
         Task { await checkExternalChange() }
     }
 
     private func checkExternalChange() async {
-        externalChanges.checking = true
         defer { externalChanges.checking = false }
         while externalChanges.pending {
+            guard !externalChanges.saving else { return }
             externalChanges.pending = false
-            guard let url = session.projectURL, session.document != nil, !externalChanges.saving else { return }
+            guard let url = session.projectURL, session.document != nil else { return }
             // Compare content, not modification dates: sync clients touch metadata without changing anything.
             guard let digest = await Task.detached(priority: .utility, operation: { try? ProjectDigest.compute(for: url) }).value,
                   digest != externalChanges.knownDigest else { continue }
@@ -78,11 +74,11 @@ extension ProjectController {
         defer { session.isProjectBusy = false }
         // Loading runs off the main thread, as an open does. A package that fails to load, half written or
         // mid-sync, leaves the open document alone; the next change on disk is checked afresh.
-        guard let snapshot = try? await ProjectStore.shared.load(from: url) else { return }
+        guard let loaded = try? await ProjectStore.shared.loadVersioned(from: url) else { return }
         guard session.projectURL == url, session.document != nil else { return }
-        session.reloadProject(snapshot)
+        session.reloadProject(loaded.snapshot)
         // Remember the package as loaded, not as first seen: it may have changed again while a sheet was up.
-        await rememberProjectDigest(for: url)
+        externalChanges.knownDigest = loaded.digest
         externalChanges.reloadCount += 1
     }
 

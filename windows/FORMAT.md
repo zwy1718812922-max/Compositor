@@ -1,4 +1,6 @@
-# Windows project format v1–v18
+# Windows project format v1–v20
+
+Prism Photo Studio 0.18.33 writes [v19](../docs/windows-format-v19.md) by default and [v20](../docs/windows-format-v20.md) for large saved selections. Older Windows builds cannot read v20.
 
 The independent C++/Qt editor 0.14.0 writes v18 with preserved warp meshes, embedded patterns, and multiple layer effects. See [v18 format and compatibility](../docs/windows-format-v18.md). It reads v16/v17 containers and older JSON. The historical WebView2/Electron format below remains v16.
 

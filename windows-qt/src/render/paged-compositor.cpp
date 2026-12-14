@@ -168,8 +168,11 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
     else{timer.start();output=renderTiled(snapshot,QRect({},snapshot.size()),pool,true,cancelled);measured.composeMs=timer.nsecsElapsed()/1e6;warm();}checkRenderCancellation();if(stats)*stats=measured;return output;
 }
 QImage renderRetouchRegion(const Snapshot &snapshot,QRect rectangle){
+    return renderSampleRegion(snapshot,rectangle,std::make_shared<PagePool>(),false);
+}
+QImage renderSampleRegion(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof,const std::function<bool()> &cancelled){
     const QScopedValueRollback<bool> cacheScope(presentationCacheActive,true);
-    return renderTiled(snapshot,rectangle,std::make_shared<PagePool>(),false).region(QRect({},rectangle.size())).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return renderTiled(snapshot,rectangle,std::move(pool),proof,cancelled).region(QRect({},rectangle.size())).convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof,const std::function<bool()> &cancelled,bool whiteBackground){
     const RenderCancellationScope cancellation(cancelled);const auto check=[]{checkRenderCancellation();};check();

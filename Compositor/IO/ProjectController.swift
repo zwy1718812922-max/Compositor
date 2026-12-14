@@ -232,16 +232,20 @@ final class ProjectController {
             defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
             // Our own save changes the package too; the watch ignores events until the saved bytes are remembered.
             externalChanges.saving = true
-            defer { externalChanges.saving = false }
+            defer {
+                externalChanges.saving = false
+                resumeExternalChangeCheck()
+            }
             do {
                 let quickLook = await ImageExporter.shared.quickLookImages(snapshot)
-                try await ProjectStore.shared.save(snapshot, to: destination, quickLook: quickLook)
+                let savedDigest = try await ProjectStore.shared.save(snapshot, to: destination, quickLook: quickLook)
                 session.projectURL = destination
                 session.history.markSaved(revision)
                 saveGeneration += 1
                 RecentProjects.shared.note(destination)
-                await rememberProjectDigest(for: destination)
+                externalChanges.knownDigest = savedDigest
                 watchProject(at: destination)
+                externalChanges.pending = true
                 return true
             } catch {
                 await showError("Couldn’t save the project", error: error)
@@ -284,18 +288,20 @@ final class ProjectController {
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         do {
             // Validate first. A corrupt project never discards the live document.
-            var snapshot = try await ProjectStore.shared.load(from: source)
+            var loaded = try await ProjectStore.shared.loadVersioned(from: source)
             let previousSave = saveGeneration
             guard await confirmReplacement() else { return false }
             // Saving in the confirmation can replace the very file being opened.
             if saveGeneration != previousSave,
                session.projectURL?.resolvingSymlinksInPath() == source.resolvingSymlinksInPath() {
-                snapshot = try await ProjectStore.shared.load(from: source)
+                loaded = try await ProjectStore.shared.loadVersioned(from: source)
             }
-            session.installProject(snapshot, from: source)
+            session.installProject(loaded.snapshot, from: source)
             RecentProjects.shared.note(source)
-            await rememberProjectDigest(for: source)
+            externalChanges.knownDigest = loaded.digest
             watchProject(at: source)
+            externalChanges.pending = true
+            resumeExternalChangeCheck()
             return true
         } catch {
             await showError("Couldn’t open the project", error: error)

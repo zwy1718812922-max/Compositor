@@ -130,7 +130,10 @@ LayerStyleClipboard copyLayerStyle(const Snapshot &snapshot,const QString &layer
     result.styles=styles;
     result.stylesEnabled=layer->properties.value(s("stylesEnabled")).toBool(true);
     if(layer->properties.contains(s("fillOpacity")))result.fillOpacity=layer->properties.value(s("fillOpacity")).toDouble(1);
-    for(auto it=layer->attachments.cbegin();it!=layer->attachments.cend();++it)if(it.key().startsWith(s("pattern/")))result.patternAttachments.insert(it.key(),it.value());
+    for(auto it=layer->attachments.cbegin();it!=layer->attachments.cend();++it)if(it.key().startsWith(s("pattern/"))||it.key().startsWith(s("psdPattern/"))){
+        // The source document may own the only mapping of these bytes.
+        result.patternAttachments.insert(it.key(),QByteArray(it.value().constData(),it.value().size()));
+    }
     return result;
 }
 bool pasteLayerStyle(Document &document,const LayerStyleClipboard &clipboard){

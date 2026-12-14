@@ -28,6 +28,7 @@
 //                                   INCLUDES
 //============================================================================
 #include "FloatingDragPreview.h"
+#include <QPointer>
 #include "DockAreaTabBar.h"
 
 #include <QMouseEvent>
@@ -111,9 +112,10 @@ void DockAreaTabBarPrivate::updateTabs()
 			// Sometimes the synchronous calculation of the rectangular area fails
 			// Therefore we use QTimer::singleShot here to execute the call
 			// within the event loop - see #520
-			QTimer::singleShot(0, _this, [&, TabWidget]
+			QTimer::singleShot(0, _this, [bar = _this, tab = QPointer<CDockWidgetTab>(TabWidget)]
 			{
-				_this->ensureWidgetVisible(TabWidget);
+				if (tab && bar->currentTab() == tab.data() && bar->isAncestorOf(tab.data()))
+					bar->ensureWidgetVisible(tab.data());
 			});
 		}
 		else

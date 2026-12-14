@@ -14,6 +14,7 @@
 #include "interop/smart-warp.h"
 #include "render/tone-curve.h"
 #include <QTemporaryFile>
+#include <QDirIterator>
 #include "interop/psd-binary.h"
 #include "render/canvas-blur.h"
 #include "render/effects.h"
@@ -1737,6 +1738,10 @@ Start-Sleep -Seconds 120
             maxDiff=std::max({maxDiff,std::abs(a.red()-b.red()),std::abs(a.green()-b.green()),std::abs(a.blue()-b.blue())});
         }
         QVERIFY2(maxDiff<=3,qPrintable(QStringLiteral("Frequency separation reconstruction diff too large: %1").arg(maxDiff)));
+        scene.layers.front().properties[QStringLiteral("opacity")]=.5;
+        const auto half=buildFrequencySeparation(scene,4.,pool);
+        QCOMPARE(compositor::render(half,{0,0,80,80}).pixelColor(40,40).alpha(),
+                 compositor::render(scene,{0,0,80,80}).pixelColor(40,40).alpha());
     }
     void autoColorAndWhiteBalanceNeutralizeCast() {
         // Low-contrast cool-tinted image (range 60..190, blue cast)
@@ -1797,6 +1802,74 @@ Start-Sleep -Seconds 120
         QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("text")).toString(),QStringLiteral("PRISM"));
         QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("textWarp")).toObject().value(QStringLiteral("style")).toString(),QStringLiteral("arch"));
         QCOMPARE(loaded.layers.back().properties.value(QStringLiteral("textWarp")).toObject().value(QStringLiteral("bend")).toDouble(),60.);
+    }
+    void batchDoesNotReplaceExistingOrLateFiles(){
+        auto pool=std::make_shared<PagePool>();
+        auto scene=blankDocument({32,32},pool);
+        scene.layers.front().pixels.setPixel(3,4,Qt::red);
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        BatchExportPlan plan;plan.outputDir=dir.path();plan.scales={1.};
+        plan.items={{scene.activeId(),QStringLiteral("icon"),false}};
+        const auto seed=[&](const QString &name){
+            QFile file(dir.filePath(name));QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+            QCOMPARE(file.write("original"),qint64(8));
+        };
+        seed(QStringLiteral("icon.png"));
+        const auto output=executeBatchExport(scene,plan,[&](int done,int,const QString &name){if(!done)seed(name);});
+        QCOMPARE(output.exportedFiles,1);
+        QCOMPARE(QFileInfo(output.writtenPaths.first()).fileName(),QStringLiteral("icon-3.png"));
+        for(const auto &name:{QStringLiteral("icon.png"),QStringLiteral("icon-2.png")}){
+            QFile file(dir.filePath(name));QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),QByteArray("original"));
+        }
+    }
+    void saveProtectsLoadedVersionAndLegacyCapabilities(){
+        auto pool=std::make_shared<PagePool>();
+        auto state=blankDocument({12,12},pool);
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        const auto path=dir.filePath(QStringLiteral("version.ccompx"));
+        ProjectStore::save(path,state);
+        const auto version=ProjectStore::diskVersion(path);
+        auto external=state;external.layers[0].pixels.setPixel(1,1,Qt::blue);
+        ProjectStore::save(path,external);
+        auto ticket=ProjectStore::beginWrite(path);ticket.protectDestination(path,version);
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,ProjectStore::save(path,state,false,{},ticket));
+        QCOMPARE(ProjectStore::load(path,pool).layers[0].pixels.pixel(1,1),QColor(Qt::blue));
+        state.layers[0].properties[QStringLiteral("blend")]=QStringLiteral("linear-light");
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,ProjectStore::save(dir.filePath(QStringLiteral("old.ccomp")),state,true));
+    }
+    void selectionMasksTrackGeometryAndExactSamples(){
+        auto pool=std::make_shared<PagePool>();auto scene=blankDocument({4096,64},pool);
+        scene.layers[0].pixels.setPixel(100,8,Qt::green);
+        ColorRangeOptions options;options.samples={Qt::green};options.fuzziness=0;
+        const auto range=colorRangeSelection(scene,options,pool);
+        QCOMPARE(range.region({100,8,1,1}).pixelColor(0,0).alpha(),255);
+        scene.properties[QStringLiteral("savedSelections")]=QJsonArray{encodeSavedSelection(QStringLiteral("A"),Selection(40,30,15,16))};
+        const auto saved=[&](const Snapshot &state){
+            return decodeSavedSelection(state.properties.value(QStringLiteral("savedSelections")).toArray().first().toObject(),pool).bounds();
+        };
+        QCOMPARE(saved(cropCanvas(scene,{20,10,95,50})),QRect(20,20,15,16));
+        QCOMPARE(saved(resizeImage(scene,{8192,128},300,QStringLiteral("bilinear"))),QRect(80,60,30,32));
+    }
+    void damagedJournalUsesIndependentReceipt(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());
+        auto pool=std::make_shared<PagePool>();auto state=blankDocument({32,32},pool);
+        Document doc(state);
+        {
+            RecoveryStore store(dir.path());
+            for(auto c:{Qt::red,Qt::green}){
+                state.layers[0].pixels.setPixel(0,0,c);store.checkpoint(doc.id(),state,store.epoch(doc.id()));
+            }
+        }
+        QDirIterator journals(dir.path(),{QStringLiteral("*.journal")},QDir::Files,QDirIterator::Subdirectories);
+        QVERIFY(journals.hasNext());QFile file(journals.next());QVERIFY(file.open(QIODevice::WriteOnly|QIODevice::Truncate));file.close();
+        RecoveryStore store(dir.path());const auto candidates=store.candidates();
+        QCOMPARE(candidates.size(),size_t(1));const auto recovered=store.recover(candidates.front(),pool);
+        QCOMPARE(recovered.layers[0].pixels.pixel(0,0),QColor(Qt::green));
+        store.releaseRecovered(candidates.front(),false);
+        QFile backup(file.fileName()+QStringLiteral(".receipt"));QVERIFY(backup.open(QIODevice::WriteOnly|QIODevice::Truncate));backup.close();
+        const auto uncertain=store.candidates();QCOMPARE(uncertain.size(),size_t(2));
+        store.recover(uncertain.front(),pool);store.releaseRecovered(uncertain.front(),true);
+        QCOMPARE(store.candidates().size(),size_t(1));
     }
     void saveAndLoadNamedSelectionRoundtripsInProject() {
         auto pool=std::make_shared<PagePool>();

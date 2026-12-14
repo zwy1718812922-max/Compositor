@@ -81,7 +81,8 @@ actor ProjectStore {
         let version: Int
     }
 
-    func save(_ snapshot: ProjectSnapshot, to url: URL, quickLook: QuickLookImages? = nil) throws {
+    @discardableResult
+    func save(_ snapshot: ProjectSnapshot, to url: URL, quickLook: QuickLookImages? = nil) throws -> ProjectDigest? {
         try validate(snapshot.manifest)
         var images: [String: FileWrapper] = [:]
         var pixels = 0, maskPixels = 0
@@ -122,21 +123,33 @@ actor ProjectStore {
         let package = FileWrapper(directoryWithFileWrappers: contents)
         var coordinationError: NSError?
         var writeError: Error?
+        var writtenDigest: ProjectDigest?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { destination in
             do {
                 // Foundation stages a sibling package and atomically replaces the
                 // destination only once the complete package has been written.
                 try package.write(to: destination, options: .atomic, originalContentsURL: nil)
+                writtenDigest = try? ProjectDigest.compute(for: destination)
             } catch { writeError = error }
         }
         if let error = coordinationError ?? writeError as NSError? { throw error }
+        return writtenDigest
     }
 
     func load(from url: URL) throws -> ProjectSnapshot {
+        try loadVersioned(from: url).snapshot
+    }
+
+    func loadVersioned(from url: URL) throws -> (snapshot: ProjectSnapshot, digest: ProjectDigest) {
         var coordinationError: NSError?
-        var result: Result<ProjectSnapshot, Error>?
+        var result: Result<(ProjectSnapshot, ProjectDigest), Error>?
         NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { source in
-            result = Result { try readPackage(source) }
+            result = Result {
+                let digest = try ProjectDigest.compute(for: source)
+                let snapshot = try readPackage(source)
+                guard try ProjectDigest.compute(for: source) == digest else { throw ProjectError.invalid }
+                return (snapshot, digest)
+            }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw ProjectError.invalid }

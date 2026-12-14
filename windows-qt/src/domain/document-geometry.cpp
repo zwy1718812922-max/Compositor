@@ -2,6 +2,8 @@
 #include "affine.h"
 #include "persistence/project-store.h"
 #include <QJsonArray>
+#include <QBuffer>
+#include <QCache>
 #include <QLineF>
 #include <QPainter>
 #include <QPolygonF>
@@ -11,8 +13,46 @@
 
 namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
+void transformSavedSelections(Snapshot &snapshot,QSize size,const QTransform &transform){
+    const auto entries=snapshot.properties.value(s("savedSelections")).toArray();
+    if(entries.isEmpty())return;
+    QJsonArray transformed;
+    for(const auto &value:entries){
+        auto item=value.toObject();
+        const QRect old(item.value(s("x")).toInt(),item.value(s("y")).toInt(),item.value(s("width")).toInt(),item.value(s("height")).toInt());
+        const auto mapped=transform.mapRect(QRectF(old)).toAlignedRect();
+        const auto target=mapped.intersected(QRect({},size));
+        if(target.isEmpty())continue;
+        if(transform.type()>QTransform::TxTranslate||mapped!=target||target.size()!=old.size()){
+            auto source=QImage::fromData(QByteArray::fromBase64(item.value(s("png")).toString().toLatin1()),"PNG");
+            if(source.isNull()||source.size()!=old.size())throw std::runtime_error("Invalid saved selection dimensions");
+            QImage mask(target.size(),QImage::Format_Grayscale8);
+            if(mask.isNull())throw std::runtime_error("Cannot allocate transformed selection");
+            mask.fill(0);
+            QPainter painter(&mask);painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.setTransform(transform*QTransform::fromTranslate(-target.x(),-target.y()));
+            painter.drawImage(old.topLeft(),source);painter.end();
+            QByteArray bytes;QBuffer buffer(&bytes);buffer.open(QIODevice::WriteOnly);
+            if(!mask.save(&buffer,"PNG"))throw std::runtime_error("Cannot save transformed selection");
+            item[s("png")]=QString::fromLatin1(bytes.toBase64());
+        }
+        item[s("x")]=target.x();item[s("y")]=target.y();
+        item[s("width")]=target.width();item[s("height")]=target.height();
+        transformed.append(item);
+    }
+    if(transformed.isEmpty())snapshot.properties.remove(s("savedSelections"));
+    else snapshot.properties[s("savedSelections")]=transformed;
+}
+static void transformRuler(Snapshot &snapshot,const QTransform &transform){
+    if(!snapshot.properties.contains(s("ruler")))return;
+    auto ruler=snapshot.properties.value(s("ruler")).toObject();
+    auto origin=ruler.value(s("origin")).toObject();
+    const auto pos=transform.map(QPointF(origin.value(s("x")).toDouble(),origin.value(s("y")).toDouble()));
+    origin[s("x")]=pos.x();origin[s("y")]=pos.y();ruler[s("origin")]=origin;snapshot.properties[s("ruler")]=ruler;
+}
 static Snapshot relocate(Snapshot snapshot,QSize size,QPoint offset){
     if(size.width()<1||size.height()<1||size.width()>16384||size.height()>16384)throw std::runtime_error("Canvas dimensions must be 1 to 16384 pixels");
+    transformSavedSelections(snapshot,size,QTransform::fromTranslate(offset.x(),offset.y()));
     snapshot.properties[s("width")]=size.width();snapshot.properties[s("height")]=size.height();
     for(auto &layer:snapshot.layers){const bool movable=layer.type()!=s("group")||layer.properties.contains(s("artboard"));layer.properties[s("x")]=movable?layer.properties.value(s("x")).toDouble()+offset.x():0;layer.properties[s("y")]=movable?layer.properties.value(s("y")).toDouble()+offset.y():0;
         if(!layer.mask.isNull()){auto mask=layer.properties.value(s("mask")).toObject();mask[s("x")]=mask.value(s("x")).toDouble()+offset.x();mask[s("y")]=mask.value(s("y")).toDouble()+offset.y();layer.properties[s("mask")]=mask;}}
@@ -47,43 +87,51 @@ QSize inscribedRotatedSize(QSize size,double degrees){
 }
 
 namespace {
-QImage warpImageProjective(const QImage &srcIn,QSize dstSize,const QTransform &dstToSrc,const std::function<bool()> &cancelled){
-    const QImage src=srcIn.format()==QImage::Format_RGBA8888?srcIn:srcIn.convertToFormat(QImage::Format_RGBA8888);
-    QImage out(dstSize,QImage::Format_RGBA8888);
-    out.fill(Qt::transparent);
-    const int sw=src.width(),sh=src.height();
-    const int dw=dstSize.width(),dh=dstSize.height();
-    if(sw<=0||sh<=0||dw<=0||dh<=0)return out;
-    auto sampleAt=[&](int ix,int iy,double &r,double &g,double &b,double &a){
-        if(ix<0||iy<0||ix>=sw||iy>=sh){r=g=b=a=0.;return;}
-        const uchar *p=src.constScanLine(iy)+ix*4;
-        a=p[3]/255.;r=p[0]*a;g=p[1]*a;b=p[2]*a;
-    };
-    for(int y=0;y<dh;++y){
-        if(cancelled&&(y&15)==0&&cancelled())throw std::runtime_error("Cancelled");
-        uchar *dstRow=out.scanLine(y);
-        for(int x=0;x<dw;++x){
-            const QPointF sp=dstToSrc.map(QPointF(x+0.5,y+0.5))-QPointF(0.5,0.5);
-            const int x0=int(std::floor(sp.x())),y0=int(std::floor(sp.y()));
-            if(x0<-1||y0<-1||x0>=sw||y0>=sh)continue;
-            const double fx=sp.x()-x0,fy=sp.y()-y0;
-            double r00,g00,b00,a00,r10,g10,b10,a10,r01,g01,b01,a01,r11,g11,b11,a11;
-            sampleAt(x0,y0,r00,g00,b00,a00);
-            sampleAt(x0+1,y0,r10,g10,b10,a10);
-            sampleAt(x0,y0+1,r01,g01,b01,a01);
-            sampleAt(x0+1,y0+1,r11,g11,b11,a11);
-            const double w00=(1.-fx)*(1.-fy),w10=fx*(1.-fy),w01=(1.-fx)*fy,w11=fx*fy;
-            const double a=w00*a00+w10*a10+w01*a01+w11*a11;
-            if(a<=1e-6)continue;
-            const double r=(w00*r00+w10*r10+w01*r01+w11*r11)/a;
-            const double g=(w00*g00+w10*g10+w01*g01+w11*g11)/a;
-            const double b=(w00*b00+w10*b10+w01*b01+w11*b11)/a;
-            uchar *dp=dstRow+x*4;
-            dp[0]=uchar(std::clamp(qRound(r),0,255));
-            dp[1]=uchar(std::clamp(qRound(g),0,255));
-            dp[2]=uchar(std::clamp(qRound(b),0,255));
-            dp[3]=uchar(std::clamp(qRound(a*255.),0,255));
+TiledImage warpImageProjective(const TiledImage &source,QSize dstSize,const QTransform &dstToSrc,
+                               std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled,int outside=-1){
+    TiledImage out(dstSize.width(),dstSize.height(),pool);
+    QCache<int,QImage> pages(16);
+    const int cols=(source.width()+511)/512;
+    int lastKey=-1;const QImage *last=nullptr;
+    const auto sample=[&](int x,int y,double weight,double *acc){
+        if(x<0||y<0||x>=source.width()||y>=source.height()){
+            if(outside>=0){acc[3]+=255*weight;for(int c=0;c<3;++c)acc[c]+=255*outside*weight;}
+            return;
         }
+        const int key=(y/512)*cols+x/512;
+        if(lastKey!=key){
+            last=pages.object(key);
+            if(!last){
+                auto *img=new QImage(source.region(QRect((x/512)*512,(y/512)*512,512,512).intersected(QRect({},source.size()))));
+                pages.insert(key,img);last=img;
+            }
+            lastKey=key;
+        }
+        const uchar *p=last->constScanLine(y%512)+4*(x%512);
+        weight*=p[3];acc[3]+=weight;
+        for(int c=0;c<3;++c)acc[c]+=p[c]*weight;
+    };
+    for(int y=0;y<dstSize.height();y+=512)for(int x=0;x<dstSize.width();x+=512){
+        const auto rect=QRect(x,y,512,512).intersected(QRect({},dstSize));
+        QImage block(rect.size(),QImage::Format_RGBA8888);
+        if(block.isNull())throw std::runtime_error("Cannot allocate warp tile");
+        block.fill(outside<0?QColor(Qt::transparent):QColor(outside,outside,outside));
+        for(int row=0;row<rect.height();++row){
+            if(cancelled&&(row&15)==0&&cancelled())throw std::runtime_error("Cancelled");
+            auto *dst=block.scanLine(row);
+            for(int col=0;col<rect.width();++col,dst+=4){
+                const auto pt=dstToSrc.map(QPointF(x+col+.5,y+row+.5))-QPointF(.5,.5);
+                if(!(pt.x()>=-1&&pt.x()<source.width()&&pt.y()>=-1&&pt.y()<source.height()))continue;
+                const int u=int(std::floor(pt.x())),v=int(std::floor(pt.y()));
+                const double fx=pt.x()-u,fy=pt.y()-v;
+                double acc[4]{};
+                sample(u,v,(1-fx)*(1-fy),acc);sample(u+1,v,fx*(1-fy),acc);
+                sample(u,v+1,(1-fx)*fy,acc);sample(u+1,v+1,fx*fy,acc);
+                if(acc[3]>0)for(int c=0;c<3;++c)dst[c]=uchar(std::clamp(qRound(acc[c]/acc[3]),0,255));
+                dst[3]=uchar(std::clamp(qRound(acc[3]),0,255));
+            }
+        }
+        out.replaceRegion(rect.topLeft(),block);
     }
     return out;
 }
@@ -114,9 +162,7 @@ Snapshot straightenAndCropCanvas(Snapshot snapshot,double degrees,std::shared_pt
             bool layerInvOk=false;
             const QTransform invLayer=layerTransform(layer.properties).inverted(&layerInvOk);
             if(layerInvOk){
-                const QImage srcImg=layer.pixels.region(QRect({},layer.pixels.size()));
-                const QImage warped=warpImageProjective(srcImg,newSize,invDocWarp*invLayer,cancelled);
-                layer.pixels=TiledImage::fromImage(warped,pool);
+                layer.pixels=warpImageProjective(layer.pixels,newSize,invDocWarp*invLayer,pool,cancelled);
                 resetTransformProps(layer.properties);
             }
         }else if(layer.type()!=s("group")||layer.properties.contains(s("artboard"))){
@@ -130,21 +176,37 @@ Snapshot straightenAndCropCanvas(Snapshot snapshot,double degrees,std::shared_pt
             bool maskInvOk=false;
             const QTransform invMask=layerTransform(maskProps).inverted(&maskInvOk);
             if(maskInvOk){
-                const QImage srcMask=layer.mask.region(QRect({},layer.mask.size()));
-                const QImage warpedMask=warpImageProjective(srcMask,newSize,invDocWarp*invMask,cancelled);
-                layer.mask=TiledImage::fromImage(warpedMask,pool);
+                layer.mask=warpImageProjective(layer.mask,newSize,invDocWarp*invMask,pool,cancelled,maskProps.value(s("defaultColor")).toInt(255));
                 resetTransformProps(maskProps);
                 layer.properties[s("mask")]=maskProps;
             }
         }
     }
+    transformSavedSelections(snapshot,newSize,docWarp);
+    transformRuler(snapshot,docWarp);
     snapshot.properties[s("width")]=newSize.width();
     snapshot.properties[s("height")]=newSize.height();
     validateMetadata(ProjectStore::metadata(snapshot));
     return snapshot;
 }
 
+static bool integralCrop(const std::array<QPointF,4> &q){
+    return q[0].x()==q[3].x()&&q[0].y()==q[1].y()&&q[1].x()==q[2].x()&&q[2].y()==q[3].y()&&
+        q[0].x()<q[2].x()&&q[0].y()<q[2].y()&&q[0]==QPointF(q[0].toPoint())&&q[2]==QPointF(q[2].toPoint());
+}
+bool perspectiveNeedsMerge(const Snapshot &snapshot,const std::array<QPointF,4> &quad){
+    if(integralCrop(quad))return false;
+    return std::any_of(snapshot.layers.begin(),snapshot.layers.end(),[](const Layer &layer){
+        return (layer.type()!=s("raster")&&layer.type()!=s("adjustment")&&layer.type()!=s("group"))||
+            layer.properties.contains(s("smartObject"))||layer.properties.contains(s("artboard"));
+    });
+}
 Snapshot perspectiveCropCanvas(Snapshot snapshot,const std::array<QPointF,4> &quad,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled){
+    if(integralCrop(quad)){
+        const auto span=quad[2]-quad[0];
+        return cropCanvas(std::move(snapshot),QRect(quad[0].toPoint(),QSize(qRound(span.x()),qRound(span.y()))));
+    }
+    if(perspectiveNeedsMerge(snapshot,quad))throw std::runtime_error("透视形变需要先确认合并可见内容。");
     const double topLen=QLineF(quad[0],quad[1]).length();
     const double bottomLen=QLineF(quad[3],quad[2]).length();
     const double leftLen=QLineF(quad[0],quad[3]).length();
@@ -163,9 +225,7 @@ Snapshot perspectiveCropCanvas(Snapshot snapshot,const std::array<QPointF,4> &qu
             bool layerInvOk=false;
             const QTransform invLayer=layerTransform(layer.properties).inverted(&layerInvOk);
             if(layerInvOk){
-                const QImage srcImg=layer.pixels.region(QRect({},layer.pixels.size()));
-                const QImage warped=warpImageProjective(srcImg,newSize,dstToSrc*invLayer,cancelled);
-                layer.pixels=TiledImage::fromImage(warped,pool);
+                layer.pixels=warpImageProjective(layer.pixels,newSize,dstToSrc*invLayer,pool,cancelled);
                 resetTransformProps(layer.properties);
             }
         }
@@ -174,13 +234,25 @@ Snapshot perspectiveCropCanvas(Snapshot snapshot,const std::array<QPointF,4> &qu
             bool maskInvOk=false;
             const QTransform invMask=layerTransform(maskProps).inverted(&maskInvOk);
             if(maskInvOk){
-                const QImage srcMask=layer.mask.region(QRect({},layer.mask.size()));
-                const QImage warpedMask=warpImageProjective(srcMask,newSize,dstToSrc*invMask,cancelled);
-                layer.mask=TiledImage::fromImage(warpedMask,pool);
+                layer.mask=warpImageProjective(layer.mask,newSize,dstToSrc*invMask,pool,cancelled,maskProps.value(s("defaultColor")).toInt(255));
                 resetTransformProps(maskProps);
                 layer.properties[s("mask")]=maskProps;
             }
         }
+    }
+    const auto forward=dstToSrc.inverted();
+    transformSavedSelections(snapshot,newSize,forward);
+    transformRuler(snapshot,forward);
+    // Non-axis-aligned guides cannot be represented. Anchor them at their midpoint.
+    if(snapshot.properties.contains(s("guides"))){
+        auto guides=snapshot.properties.value(s("guides")).toArray();
+        for(int i=0;i<guides.size();++i){
+            auto guide=guides.at(i).toObject();const bool vertical=guide.value(s("axis"))==s("x");
+            const auto pos=guide.value(s("position")).toDouble();
+            const auto pt=forward.map(vertical?QPointF(pos,snapshot.size().height()/2.):QPointF(snapshot.size().width()/2.,pos));
+            guide[s("position")]=vertical?pt.x():pt.y();guides[i]=guide;
+        }
+        snapshot.properties[s("guides")]=guides;
     }
     snapshot.properties[s("width")]=dstW;
     snapshot.properties[s("height")]=dstH;

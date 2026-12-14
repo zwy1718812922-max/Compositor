@@ -1183,8 +1183,8 @@ private slots:
         const double dpr=view->devicePixelRatioF();
         const QPoint probeLeft(qRound((center.x()-50*view->zoom())*dpr),qRound(center.y()*dpr));
         const QPoint probeRight(qRound((center.x()+50*view->zoom())*dpr),qRound(center.y()*dpr));
-        QVERIFY(flippedFrame.pixelColor(probeLeft).blue()>180);
-        QVERIFY(flippedFrame.pixelColor(probeRight).red()>180);
+        QVERIFY(flippedFrame.pixelColor(probeLeft).blue()>180 && flippedFrame.pixelColor(probeLeft).red()<100);
+        QVERIFY(flippedFrame.pixelColor(probeRight).red()>180 && flippedFrame.pixelColor(probeRight).blue()<100);
         // 2. Rotate view +15 deg via action, then interactive R + Shift drag, then Esc reset.
         cwAct->trigger();
         QVERIFY(std::abs(view->viewRotation()-15.)<1e-4);
@@ -1700,6 +1700,20 @@ private slots:
         QVERIFY(deletedOk);
         QCOMPARE(doc->snapshot().properties.value(QStringLiteral("savedSelections")).toArray().size(),0);
     }
+    void repeatedOpenSharesOneTabAndCropUndoesOnce(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());MainWindow window(nullptr,dir.path());window.resize(900,700);window.show();
+        auto pool=std::make_shared<PagePool>();auto state=blankDocument({120,80},pool);
+        const auto path=dir.filePath(QStringLiteral("same.ccompx"));ProjectStore::save(path,state);
+        window.openPath(path);QTRY_VERIFY_WITH_TIMEOUT(window.canvas()&&!window.findChild<QDialog *>(QStringLiteral("file-open-progress")),5000);
+        auto *view=window.canvas();const auto doc=view->document();
+        view->setSelection(Selection(20,10,50,40));const int steps=doc->historyPosition();
+        window.findChild<QAction *>(QStringLiteral("cropSelection"))->trigger();
+        QCOMPARE(doc->historyPosition(),steps+1);QCOMPARE(doc->snapshot().size(),QSize(50,40));
+        window.openPath(path);QCOMPARE(window.canvas(),view);
+        QCOMPARE(window.findChild<QTabWidget *>(QStringLiteral("document-tabs"))->count(),1);
+        QVERIFY(doc->undo());QCOMPARE(doc->snapshot().size(),QSize(120,80));
+        QCOMPARE(view->selection.bounds(),QRect(20,10,50,40));
+    }
     void measureRulerToolAndPinnedColorSamplersUpdateInfoDock(){
         QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
         auto pool=std::make_shared<PagePool>();auto scene=blankDocument({200,120},pool);
@@ -1713,6 +1727,8 @@ private slots:
         QCOMPARE(view->colorSamplers.size(),2);
         auto *infoLabel=window.findChild<QLabel *>(QStringLiteral("document-information"));
         QVERIFY(infoLabel);
+        window.findChild<PanelWorkspace *>()->showPanel(QStringLiteral("information-dock"));
+        QTRY_VERIFY_WITH_TIMEOUT(infoLabel->text().contains(QStringLiteral("210,40,40")),5000);
         QVERIFY(infoLabel->text().contains(QStringLiteral("#1")));
         QVERIFY(infoLabel->text().contains(QStringLiteral("210,40,40")));
         QVERIFY(infoLabel->text().contains(QStringLiteral("#2")));

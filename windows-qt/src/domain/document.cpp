@@ -104,7 +104,7 @@ void Document::preview(const std::function<void(Snapshot &)> &change) {
 bool Document::commit() {
     require(bool(before_), "Transaction required");
     if (!changed_) { before_.reset(); return false; }
-    undo_.push_back(*before_);if(undo_.size()>historyLimit_)undo_.erase(undo_.begin()); redo_.clear(); before_.reset();
+    undo_.push_back(*before_);if(sessionSelection.identity()!=before_->pixels.identity())++selectionRevision_;if(undo_.size()>historyLimit_)undo_.erase(undo_.begin()); redo_.clear(); before_.reset();
     const auto attachmentBytes=[&]{QSet<const char *> seen;qint64 total=0;const auto count=[&](const Snapshot &state){for(const auto &layer:state.layers)for(const auto &data:layer.attachments)if(!seen.contains(data.constData())){seen.insert(data.constData());total+=data.size();}};count(current_);for(const auto &entry:undo_)count(entry.snapshot);return total;};
     while(undo_.size()>1&&attachmentBytes()>512LL*1024*1024)undo_.erase(undo_.begin());
     content_ = ++nextContent_; ++revision_; changed_ = false;

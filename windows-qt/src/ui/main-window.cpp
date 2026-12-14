@@ -59,6 +59,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
+#include "raster/resample.h"
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -85,6 +86,36 @@
 
 namespace compositor {
 static QString s(const char *v) { return QString::fromLatin1(v); }
+// Small previews are immediate. A large scene must keep pumping paint and input
+// while the worker prepares a bounded preview, even when it has layer effects.
+static void prepareToolPreview(MainWindow *window,Scheduler &jobs,QPointer<CanvasView> view,
+                               const QString &operation,bool background,
+                               std::function<QImage(const std::function<bool()> &)> make,
+                               std::function<void(const QImage &)> show){
+    const auto doc=view->document();
+    const auto rev=doc->revision(),selection=doc->selectionRevision();
+    const auto current=[window,view,doc,rev,selection]{
+        return view&&window->canvas()==view&&doc->revision()==rev&&doc->selectionRevision()==selection&&!doc->inTransaction();
+    };
+    if(!background){const auto image=make({});if(current())show(image);return;}
+    auto result=std::make_shared<QImage>();
+    window->statusBar()->showMessage(operation,10000);
+    jobs.submit(doc->id(),operation,192LL*1024*1024,[make,result](const Scheduler::Cancellation &cancel)->QVariant{
+        const auto cancelled=[cancel]{return cancel->load();};
+        const RenderCancellationScope scope(cancelled);
+        *result=make(cancelled);return true;
+    },[window,current,show,result,operation](const Scheduler::Result &outcome){
+        if(window->statusBar()->currentMessage()==operation)window->statusBar()->clearMessage();
+        if(outcome.cancelled||!current())return;
+        if(!outcome.error.isEmpty()){window->statusBar()->showMessage(outcome.error,12000);return;}
+        if(QApplication::activeModalWidget()){window->statusBar()->showMessage(QStringLiteral("预览已取消，请关闭当前对话框再试。"),6000);return;}
+        try{show(*result);}catch(const std::exception &error){window->statusBar()->showMessage(QString::fromUtf8(error.what()),12000);}
+    },Scheduler::Priority::Interactive);
+}
+static bool expensivePreview(const Snapshot &snapshot){
+    const auto size=snapshot.size();
+    return qint64(size.width())*size.height()*qint64(snapshot.layers.size())>1024*1024||hasLayerEffects(snapshot);
+}
 class LayerTree final:public QTreeWidget {
 public:
     using QTreeWidget::QTreeWidget;
@@ -116,7 +147,10 @@ void MainWindow::run(const std::function<void()> &callback) {
 }
 QAction *MainWindow::action(const QString &name,const QString &label,const QKeySequence &shortcut,const std::function<void()> &callback) {
     auto *result = new QAction(label,this); result->setObjectName(name); result->setShortcut(shortcut); addAction(result);
-    connect(result,&QAction::triggered,this,[this,callback,name] { if(homeVisible_&&!QStringList{s("new"),s("open"),s("preferences"),s("help"),s("about"),s("licenses")}.contains(name))return;if(QStringList{s("new"),s("open"),s("save"),s("saveAs"),s("import"),s("export"),s("exportPsd"),s("closeDocument")}.contains(name))RuntimeDiagnostics::record("info","ui.command",name);run([&]{if(canvas()&&canvas()->curveDrawing()&&!name.startsWith(s("tool-"))&&!name.startsWith(s("curve"))&&!QStringList{s("undo"),s("redo"),s("close"),s("closeDocument"),s("foreground"),s("clearSelection")}.contains(name))canvas()->finishCurve();if(canvas()&&canvas()->curveDrawing()&&(name==s("curveRebuild")||name==s("curveConnect")))canvas()->finishCurve();callback();}); }); return result;
+    connect(result,&QAction::triggered,this,[this,callback,name] { if(homeVisible_&&!QStringList{s("new"),s("open"),s("preferences"),s("help"),s("about"),s("licenses")}.contains(name))return;
+        if(canvas()&&canvas()->finishingRetouch()&&!name.startsWith(s("tool-"))&&!QStringList{s("close"),s("closeDocument"),s("save"),s("saveAs")}.contains(name)){
+            statusBar()->showMessage(QStringLiteral("正在完成上一笔修复，请稍候。"),3000);return;
+        }if(QStringList{s("new"),s("open"),s("save"),s("saveAs"),s("import"),s("export"),s("exportPsd"),s("closeDocument")}.contains(name))RuntimeDiagnostics::record("info","ui.command",name);run([&]{if(canvas()&&canvas()->curveDrawing()&&!name.startsWith(s("tool-"))&&!name.startsWith(s("curve"))&&!QStringList{s("undo"),s("redo"),s("close"),s("closeDocument"),s("foreground"),s("clearSelection")}.contains(name))canvas()->finishCurve();if(canvas()&&canvas()->curveDrawing()&&(name==s("curveRebuild")||name==s("curveConnect")))canvas()->finishCurve();callback();}); }); return result;
 }
 MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(parent) {
     setWindowIcon(applicationIcon());
@@ -193,7 +227,9 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         const auto snapshot=doc->snapshot();
         const QSize sz=snapshot.size();
         const double scale=std::min(1.,1024./std::max(1,std::max(sz.width(),sz.height())));
-        const QImage sampled=compositor::render(snapshot,QRect({},sz),scale,false,false,false);
+        prepareToolPreview(this,jobs_,view,QStringLiteral("正在分析图像…"),expensivePreview(snapshot),
+            [snapshot,sz,scale](const auto &){return compositor::render(snapshot,QRect({},sz),scale,false,false,true);},
+            [this,view,doc,mode,title](const QImage &sampled){
         const auto analysis=analyzeAutoColor(sampled);
         QString kind;QJsonObject values;QString layerName;
         if(mode==s("contrast")){
@@ -234,6 +270,7 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         });
         view->refreshPreview();refresh();
         statusBar()->showMessage(QStringLiteral("已创建非破坏性「%1」调整图层，可继续微调或单步撤销。").arg(layerName),6000);
+        });
     };
     imageMenu->addAction(action(s("autoLevels"),QStringLiteral("自动色调 / 自动色阶"),QKeySequence(s("Ctrl+Shift+L")),[runAutoAdjustment]{runAutoAdjustment(s("levels"),QStringLiteral("自动色调"));}));
     imageMenu->addAction(action(s("autoContrast"),QStringLiteral("自动对比度"),QKeySequence(s("Ctrl+Alt+Shift+L")),[runAutoAdjustment]{runAutoAdjustment(s("contrast"),QStringLiteral("自动对比度"));}));
@@ -274,28 +311,34 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         if(layer->type()!=s("raster")||layer->properties.contains(s("smartObject"))||layer->pixels.isNull())throw std::runtime_error("Rasterize this layer before using Liquify");
         const QSize fullSize=layer->pixels.size();
         const int longEdge=std::max(fullSize.width(),fullSize.height());
-        QImage preview=layer->pixels.region(QRect({},fullSize));
-        if(longEdge>640)preview=preview.scaled(std::max(1,qRound(fullSize.width()*640./longEdge)),std::max(1,qRound(fullSize.height()*640./longEdge)),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
-        const auto revision=doc->revision();
+        const auto previewSize=longEdge>640?fullSize.scaled(640,640,Qt::KeepAspectRatio).expandedTo(QSize(1,1)):fullSize;
+        const auto sourcePixels=layer->pixels;
+        const auto revision=doc->revision(),selectionRev=doc->selectionRevision();
         const QString targetId=layer->id();
-        const auto selection=view->selection;
         const auto transform=layerTransform(layer->properties);
+        prepareToolPreview(this,jobs_,view,QStringLiteral("正在生成液化预览…"),longEdge>1024,
+            [sourcePixels,previewSize,longEdge](const auto &cancelled){
+                const auto pixels=longEdge>640?resample(sourcePixels,previewSize,s("bilinear"),cancelled):sourcePixels;
+                return pixels.region(QRect({},previewSize));
+            },[this,view,doc,revision,selectionRev,targetId,transform,fullSize,sourcePixels](const QImage &preview){
+        const auto selection=view->selection;
         const auto chosen=editLiquify(this,preview,fullSize);
         if(!chosen||!view||canvas()!=view||doc->revision()!=revision||doc->inTransaction())return;
-        const auto sourcePixels=layer->pixels;
+        if(doc->selectionRevision()!=selectionRev)return;
         const auto field=*chosen;
         const qint64 reservation=std::clamp(qint64(fullSize.width())*fullSize.height()*8,16LL*1024*1024,256LL*1024*1024);
         auto outPixels=std::make_shared<TiledImage>();
         jobs_.submit(doc->id(),QStringLiteral("应用液化"),reservation,[sourcePixels,field,selection,transform,outPixels](const Scheduler::Cancellation &cancel)->QVariant{
             *outPixels=field.apply(sourcePixels,selection,transform,[cancel]{return cancel->load();});
             return true;
-        },[this,view,doc,revision,targetId,outPixels](const Scheduler::Result &res){
+        },[this,view,doc,revision,selectionRev,targetId,outPixels](const Scheduler::Result &res){
             if(res.cancelled||!view||closingDocuments_.contains(doc->id()))return;
             if(!res.error.isEmpty()){statusBar()->showMessage(res.error,15000);return;}
-            if(doc->revision()!=revision||doc->inTransaction()){statusBar()->showMessage(QStringLiteral("液化期间文档已更改，请重试。"),10000);return;}
+            if(doc->revision()!=revision||doc->selectionRevision()!=selectionRev||doc->inTransaction()){statusBar()->showMessage(QStringLiteral("液化期间文档已更改，请重试。"),10000);return;}
             doc->edit(QStringLiteral("液化"),[&](Snapshot &state){if(auto *l=state.find(targetId))l->pixels=*outPixels;});
             refresh();
             statusBar()->showMessage(QStringLiteral("已应用液化变形，可单步撤销。"),6000);
+        });
         });
     }));
     filters->addAction(action(s("frequencySeparation"),QStringLiteral("高低频磨皮（一键搭建）…"),{},[this]{
@@ -307,6 +350,7 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         const auto *layer=snapshot.find(snapshot.activeId());
         if(!layer||layerLocked(snapshot,*layer)||!layerVisible(snapshot,*layer)){statusBar()->showMessage(QStringLiteral("请选择可见且未锁定的像素图层"),5000);return;}
         if(layer->type()!=s("raster")||layer->properties.contains(s("smartObject"))||layer->pixels.isNull()){statusBar()->showMessage(QStringLiteral("请先栅格化图层再搭建高低频磨皮"),5000);return;}
+        const auto rev=doc->revision(),selectionRev=doc->selectionRevision();
         QDialog dialog(this);
         dialog.setObjectName(s("frequency-separation-dialog"));
         dialog.setWindowTitle(QStringLiteral("高低频磨皮（一键搭建）"));
@@ -327,7 +371,7 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         lay->addWidget(btns);
         if(dialog.exec()!=QDialog::Accepted||!view||canvas()!=view)return;
         const double radius=radiusBox->value();
-        const auto rev=doc->revision();
+        if(doc->revision()!=rev||doc->selectionRevision()!=selectionRev||doc->inTransaction()){statusBar()->showMessage(QStringLiteral("文档已更改，请重新打开磨皮对话框。"),8000);return;}
         const auto pool=pool_;
         const QSize sz=layer->pixels.size();
         const qint64 reservation=std::clamp(qint64(sz.width())*sz.height()*12,16LL*1024*1024,256LL*1024*1024);
@@ -335,10 +379,10 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         jobs_.submit(doc->id(),QStringLiteral("高低频磨皮"),reservation,[snapshot,radius,pool,outSnap](const Scheduler::Cancellation &cancel)->QVariant{
             *outSnap=buildFrequencySeparation(snapshot,radius,pool,[cancel]{return cancel->load();});
             return true;
-        },[this,view,doc,rev,outSnap](const Scheduler::Result &res){
+        },[this,view,doc,rev,selectionRev,outSnap](const Scheduler::Result &res){
             if(res.cancelled||!view||closingDocuments_.contains(doc->id()))return;
             if(!res.error.isEmpty()){statusBar()->showMessage(res.error,10000);return;}
-            if(doc->revision()!=rev||doc->inTransaction()){statusBar()->showMessage(QStringLiteral("搭建期间文档已更改，请重试。"),8000);return;}
+            if(doc->revision()!=rev||doc->selectionRevision()!=selectionRev||doc->inTransaction()){statusBar()->showMessage(QStringLiteral("搭建期间文档已更改，请重试。"),8000);return;}
             Snapshot next=std::move(*outSnap);
             doc->edit(QStringLiteral("一键高低频磨皮"),[&](Snapshot &state){state=std::move(next);});
             view->refreshPreview();
@@ -500,10 +544,14 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         const auto snapshot=view->document()->snapshot();
         const QSize docSize=snapshot.size();
         const double previewScale=std::min(1.,480./std::max(1,std::max(docSize.width(),docSize.height())));
-        const QImage preview=compositor::render(snapshot,QRect({},docSize),previewScale,false,false,false);
+        const auto revision=view->document()->revision();
+        prepareToolPreview(this,jobs_,view,QStringLiteral("正在准备色彩范围…"),expensivePreview(snapshot),
+            [snapshot,docSize,previewScale](const auto &){return compositor::render(snapshot,QRect({},docSize),previewScale,false,false,true);},
+            [this,view,revision](const QImage &preview){
         const auto chosen=editColorRange(this,preview,view->color);
         if(!chosen||!view||canvas()!=view)return;
-        view->selectColorRange(*chosen);
+        if(view->document()->revision()==revision)view->selectColorRange(*chosen);
+        });
     }));
     selectionMenu->addAction(action(s("selectRefineEdge"),QStringLiteral("选择并遮住 / 调整边缘…"),{},[this]{
         if(!canvas())return;
@@ -514,14 +562,20 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         const auto snapshot=doc->snapshot();
         const QSize docSize=snapshot.size();
         const double scale=std::min(1.,720./std::max(1,std::max(docSize.width(),docSize.height())));
-        const QImage previewLayer=compositor::render(snapshot,QRect({},docSize),scale,false,false,false);
-        const QImage selFull=view->selection.region(QRect({},docSize));
-        const QImage previewMask=selFull.size()==previewLayer.size()?selFull:selFull.scaled(previewLayer.size(),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+        const auto rev=doc->revision(),selectionRev=doc->selectionRevision();
+        const auto baseSel=view->selection;
+        prepareToolPreview(this,jobs_,view,QStringLiteral("正在准备边缘预览…"),expensivePreview(snapshot),
+            [snapshot,docSize,scale](const auto &){return compositor::render(snapshot,QRect({},docSize),scale,false,false,true);},
+            [this,view,doc,snapshot,docSize,rev,selectionRev,baseSel](const QImage &previewLayer){
+        const auto previewSize=previewLayer.size();
+        const auto previewMask=baseSel.localRegion(QRect({},previewSize),QTransform::fromScale(double(docSize.width())/previewSize.width(),double(docSize.height())/previewSize.height()));
         const auto chosen=editSelectAndMask(this,previewLayer,previewMask);
         if(!chosen||!view||canvas()!=view)return;
         const auto opt=*chosen;
-        const auto baseSel=view->selection;
-        const auto rev=doc->revision();
+        if(doc->revision()!=rev||doc->selectionRevision()!=selectionRev||doc->inTransaction()){statusBar()->showMessage(QStringLiteral("文档已更改，请重新调整边缘。"),8000);return;}
+        const auto *source=snapshot.find(snapshot.activeId());
+        if(opt.outputMode!=s("selection")&&(!source||layerLocked(snapshot,*source))){statusBar()->showMessage(QStringLiteral("图层或父组已锁定，请解锁或仅输出选区。"),7000);return;}
+        if(opt.outputMode==s("mask")&&opt.decontaminate&&source->properties.contains(s("smartObject")))throw std::runtime_error("请先栅格化智能对象再净化颜色。");
         const auto pool=pool_;
         const auto activeId=snapshot.activeId();
         const qint64 reservation=std::clamp(qint64(docSize.width())*docSize.height()*8,16LL*1024*1024,256LL*1024*1024);
@@ -531,25 +585,38 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
             const Selection refined=refineSelectionMask(baseSel,docSize,opt,pool,cancelled);
             if(opt.outputMode==s("selection")){*outResult={refined,std::nullopt};return true;}
             Snapshot next=snapshot;
-            const QImage selImg=refined.region(QRect({},docSize));
-            QImage maskRgba(docSize,QImage::Format_RGBA8888);
-            for(int y=0;y<docSize.height();++y){
-                const uchar *src=selImg.constScanLine(y);
-                uchar *dst=maskRgba.scanLine(y);
-                for(int x=0;x<docSize.width();++x){
-                    const uchar a=src[x*4+3];
-                    uchar *p=dst+x*4;p[0]=p[1]=p[2]=a;p[3]=255;
+            const auto cleanEdges=[&](const TiledImage &source,const QTransform &transform){
+                auto output=source;
+                const auto area=transform.inverted().mapRect(QRectF(refined.bounds())).toAlignedRect().adjusted(-1,-1,1,1).intersected(QRect({},source.size()));
+                for(int y=area.top();y<=area.bottom();y+=512)for(int x=area.left();x<=area.right();x+=512){
+                    if(cancelled())throw std::runtime_error("Cancelled");
+                    const auto tile=QRect(x,y,512,512).intersected(area);
+                    const auto padded=tile.adjusted(-6,-6,6,6).intersected(QRect({},source.size()));
+                    const auto localMask=refined.localRegion(padded,transform);
+                    const auto cleaned=decontaminateEdgePixels(source.region(padded),localMask,opt.decontaminateAmount,cancelled);
+                    output.replaceRegion(tile.topLeft(),cleaned.copy(tile.translated(-padded.topLeft())));
                 }
+                return output;
+            };
+            const auto area=refined.bounds().intersected(QRect({},docSize));
+            if(area.isEmpty())throw std::runtime_error("调整后选区为空。");
+            TiledImage maskTiles(area.width(),area.height(),pool);
+            for(int y=0;y<area.height();y+=512)for(int x=0;x<area.width();x+=512){
+                if(cancelled())throw std::runtime_error("Cancelled");
+                const auto tile=QRect(x,y,512,512).intersected(QRect({},area.size()));
+                auto part=refined.region(tile.translated(area.topLeft()));
+                for(int row=0;row<part.height();++row){
+                    auto *dst=part.scanLine(row);
+                    for(int col=0;col<part.width();++col,dst+=4){dst[0]=dst[1]=dst[2]=dst[3];dst[3]=255;}
+                }
+                maskTiles.replaceRegion(tile.topLeft(),part);
             }
-            TiledImage maskTiles=TiledImage::fromImage(maskRgba,pool);
-            const QJsonObject maskProps{{s("x"),0},{s("y"),0},{s("scale"),1},{s("scaleY"),1},{s("rotation"),0},{s("skew"),0},{s("flipX"),false},{s("flipY"),false},{s("defaultColor"),0},{s("density"),1},{s("feather"),0},{s("enabled"),true},{s("linked"),true}};
+            const QJsonObject maskProps{{s("x"),area.x()},{s("y"),area.y()},{s("scale"),1},{s("scaleY"),1},{s("rotation"),0},{s("skew"),0},{s("flipX"),false},{s("flipY"),false},{s("defaultColor"),0},{s("density"),1},{s("feather"),0},{s("enabled"),true},{s("linked"),true}};
             if(opt.outputMode==s("mask")){
                 auto *target=next.find(activeId);
                 if(!target)throw std::runtime_error("No active layer");
                 if(opt.decontaminate&&target->type()==s("raster")&&!target->pixels.isNull()){
-                    const QImage localMask=refined.localRegion(QRect({},target->pixels.size()),layerTransform(target->properties));
-                    const QImage cleaned=decontaminateEdgePixels(target->pixels.region(QRect({},target->pixels.size())),localMask,opt.decontaminateAmount,cancelled);
-                    target->pixels=TiledImage::fromImage(cleaned,pool);
+                    target->pixels=cleanEdges(target->pixels,layerTransform(target->properties));
                 }
                 target->mask=std::move(maskTiles);
                 target->properties[s("mask")]=maskProps;
@@ -557,17 +624,17 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
                 return true;
             }
             const auto *orig=next.find(activeId);
-            QImage basePixels;
+            TiledImage basePixels;
             QString newName=QStringLiteral("精细抠图");
             if(orig&&orig->type()==s("raster")&&!orig->pixels.isNull()&&orig->pixels.size()==docSize&&layerTransform(orig->properties).isIdentity()){
-                basePixels=orig->pixels.region(QRect({},orig->pixels.size()));
+                basePixels=orig->pixels;
                 newName=orig->properties.value(s("name")).toString(QStringLiteral("图层"))+QStringLiteral(" · 精细抠图");
             }else{
-                basePixels=compositor::render(snapshot,QRect({},docSize),1.,false,false,false);
+                basePixels=renderTiled(snapshot,QRect({},docSize),pool,false,cancelled);
                 if(orig)newName=orig->properties.value(s("name")).toString(QStringLiteral("图层"))+QStringLiteral(" · 精细抠图");
             }
-            if(opt.decontaminate)basePixels=decontaminateEdgePixels(basePixels,selImg,opt.decontaminateAmount,cancelled);
-            Layer cutout{baseLayer(s("raster"),newName),TiledImage::fromImage(basePixels,pool),std::move(maskTiles)};
+            if(opt.decontaminate)basePixels=cleanEdges(basePixels,{});
+            Layer cutout{baseLayer(s("raster"),newName),std::move(basePixels),std::move(maskTiles)};
             cutout.properties[s("mask")]=maskProps;
             if(orig){
                 if(orig->properties.contains(s("parentId")))cutout.properties[s("parentId")]=orig->properties.value(s("parentId"));
@@ -583,19 +650,21 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
             validateMetadata(ProjectStore::metadata(next));
             *outResult={Selection(),next};
             return true;
-        },[this,view,doc,rev,opt,outResult](const Scheduler::Result &res){
+        },[this,view,doc,rev,selectionRev,opt,outResult](const Scheduler::Result &res){
             if(res.cancelled||!view||closingDocuments_.contains(doc->id()))return;
             if(!res.error.isEmpty()){statusBar()->showMessage(res.error,10000);return;}
-            if(doc->revision()!=rev||doc->inTransaction())return;
+            if(doc->revision()!=rev||doc->selectionRevision()!=selectionRev||doc->inTransaction())return;
             if(outResult->second){
+                const auto *target=doc->snapshot().find(doc->snapshot().activeId());
+                if(!target||layerLocked(doc->snapshot(),*target))return;
                 Snapshot next=std::move(*outResult->second);
-                doc->edit(opt.outputMode==s("mask")?QStringLiteral("调整边缘 · 图层蒙版"):QStringLiteral("调整边缘 · 新建抠图图层"),[&](Snapshot &state){state=std::move(next);});
-                view->selection={};
+                doc->edit(opt.outputMode==s("mask")?QStringLiteral("调整边缘 · 图层蒙版"):QStringLiteral("调整边缘 · 新建抠图图层"),[&](Snapshot &state){state=std::move(next);doc->sessionSelection={};});
             }else{
-                view->selection=std::move(outResult->first);
+                view->setSelection(std::move(outResult->first));
             }
             view->refreshPreview();
             refresh();
+        });
         });
     }));
     selectionMenu->addAction(action(s("saveSelection"),QStringLiteral("存储选区…"),{},[this]{
@@ -604,12 +673,17 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         if(view->selection.isEmpty()){statusBar()->showMessage(QStringLiteral("当前没有选区可存储"),5000);return;}
         const auto doc=view->document();
         const auto existing=doc->snapshot().properties.value(s("savedSelections")).toArray();
+        const auto savedRev=doc->revision();
         QDialog dialog(this);
         dialog.setObjectName(s("save-selection-dialog"));
         dialog.setWindowTitle(QStringLiteral("存储选区"));
         auto *lay=new QVBoxLayout(&dialog);
         auto *form=new QFormLayout;
-        auto *nameEdit=new QLineEdit(QStringLiteral("选区 %1").arg(existing.size()+1),&dialog);
+        QSet<QString> occupied;
+        for(const auto &entry:existing)occupied.insert(entry.toObject().value(s("name")).toString());
+        int number=1;while(occupied.contains(QStringLiteral("选区 %1").arg(number)))++number;
+        auto *nameEdit=new QLineEdit(QStringLiteral("选区 %1").arg(number),&dialog);
+        nameEdit->setMaxLength(120);
         nameEdit->setObjectName(s("save-selection-name"));
         form->addRow(QStringLiteral("选区名称"),nameEdit);
         lay->addLayout(form);
@@ -620,8 +694,10 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         connect(btns,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
         lay->addWidget(btns);
         if(dialog.exec()!=QDialog::Accepted||!view||canvas()!=view)return;
-        const QString name=nameEdit->text().trimmed();
+        const QString name=nameEdit->text().trimmed().left(120);
         if(name.isEmpty())return;
+        if(occupied.contains(name)&&QMessageBox::question(this,QStringLiteral("替换选区"),QStringLiteral("已存在同名选区，是否替换？"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        if(!view||canvas()!=view||doc->inTransaction()||doc->revision()!=savedRev){statusBar()->showMessage(QStringLiteral("选区已更改，请重新存储。"),6000);return;}
         run([this,doc,view,name]{
             const QJsonObject encoded=encodeSavedSelection(name,view->selection);
             doc->edit(QStringLiteral("存储选区"),[&](Snapshot &state){
@@ -677,8 +753,10 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
             if(target.isEmpty())return;
             doc->edit(QStringLiteral("删除已存选区"),[&](Snapshot &state){
                 const auto arr=state.properties.value(s("savedSelections")).toArray();
-                QJsonArray next;
-                for(const auto &v:arr)if(v.toObject().value(s("name")).toString()!=target)next.append(v);
+                auto next=arr;
+                const int index=nameCombo->currentIndex();
+                if(index<0||index>=arr.size()||arr.at(index).toObject().value(s("name")).toString()!=target)return;
+                next.removeAt(index);
                 if(next.isEmpty())state.properties.remove(s("savedSelections"));
                 else state.properties[s("savedSelections")]=next;
                 validateMetadata(ProjectStore::metadata(state));
@@ -689,10 +767,10 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
         if(dialog.exec()!=QDialog::Accepted||!view||canvas()!=view)return;
         const QString target=nameCombo->currentText();
         const QString mode=modeCombo->currentData().toString();
-        run([this,doc,view,target,mode]{
+        run([this,doc,view,target,mode,index=nameCombo->currentIndex()]{
             const auto arr=doc->snapshot().properties.value(s("savedSelections")).toArray();
-            for(const auto &v:arr){
-                const auto o=v.toObject();
+            if(index>=0&&index<arr.size()){
+                const auto o=arr.at(index).toObject();
                 if(o.value(s("name")).toString()==target){
                     const Selection loaded=decodeSavedSelection(o,pool_);
                     const Selection combined=mode==s("replace")?loaded:view->selection.combined(loaded,mode,doc->snapshot().size(),pool_);
@@ -779,17 +857,56 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     automationPipe_=AutomationPipe::fromEnvironment(this,[this](const QString &method,const QJsonObject &args){return automation_->invoke(method,args);});
 }
 void MainWindow::addDocument(Snapshot snapshot, bool dirty, const QString &path,const QString &displayName) {
-    auto document = std::make_shared<Document>(std::move(snapshot),dirty); document->setOpenedPath(path);document->setDisplayName(displayName);
+    auto document = std::make_shared<Document>(std::move(snapshot),dirty); document->setOpenedPath(path);if(!path.isEmpty())diskVersions_[document->id()]=ProjectStore::diskVersion(path);document->setDisplayName(displayName);
     auto *view = new CanvasView(document);view->gridVisible=gridVisible_;view->gridSpacing=gridSpacing_;view->gridSubdivisions=gridSubdivisions_;view->retouchScope=settings_->value(s("retouch/scope"),s("below")).toString();view->retouchAligned=settings_->value(s("retouch/aligned"),true).toBool();view->retouchNewLayer=settings_->value(s("retouch/separate"),true).toBool();view->setProperty("initializingPreview",true);view->viewportChanged=[this,view]{refreshViewportStatus();if(navigatorPanel_&&view==canvas())navigatorPanel_->refreshViewport();if(view==canvas()&&view->property("firstFrameVisual").isValid()){if(!view->property("thumbnailVisual").isValid()||view->property("thumbnailVisual").toULongLong()!=view->document()->visualRevision()){view->setProperty("thumbnailVisual",qulonglong(view->document()->visualRevision()));refreshLayerThumbnails();}if(!view->property("recoveryPresentationSeen").toBool()){view->setProperty("recoveryPresentationSeen",true);recoveryTimer_.start();}else if(!recoveryTimer_.isActive())recoveryTimer_.start();}};view->scheduler=&jobs_;view->sampleSize=settings_->value(s("eyedropper/size"),1).toInt();view->sampleScope=settings_->value(s("eyedropper/scope"),s("visible")).toString();view->sampleFeedback=settings_->value(s("eyedropper/feedback"),true).toBool();view->sampleChanged=[this]{refreshColorSampling();};view->colorChosen=[this](QColor color){rememberChosenColor(color);};view->toolColorsCommitted=[this,view](QColor foreground,QColor background){settings_->setValue(s("foreground"),foreground.name());settings_->setValue(s("background"),background.name());settings_->sync();for(int i=0;i<tabs_->count();++i)if(auto *other=dynamic_cast<CanvasView *>(tabs_->widget(i));other&&other!=view)other->restoreToolColors(foreground,background);};view->prepareLayer=[this,view](QJsonObject properties){properties=layerDefaults_.apply(std::move(properties));if(properties.value(s("type"))==s("text"))properties[s("color")]=view->color.name();return properties;};view->prepareCurve=[this](QJsonObject shape){return layerDefaults_.applyCurve(std::move(shape));};view->curveDefaultsChanged=[this](const QJsonObject &shape){setCurveDefaults(shape);};view->cropRequested=[this,view](QRect rectangle){run([&]{applyCrop(view,rectangle);});};
-view->straightenRequested=[this,view](double degrees){run([this,view,degrees]{if(!view)return;view->finishText(true);view->cancelGesture();const auto pool=pool_;view->document()->edit(QStringLiteral("拉直并裁剪"),[&](Snapshot &state){state=compositor::straightenAndCropCanvas(state,degrees,pool);});view->cropRectangle={};view->setSelection({});view->fit();refresh();statusBar()->showMessage(QStringLiteral("已自动拉直 %1° 并裁切黑边，可单步撤销。").arg(degrees,0,'f',1),6000);});};
-view->perspectiveCropRequested=[this,view](std::array<QPointF,4> quad){run([this,view,quad]{if(!view)return;view->finishText(true);view->cancelGesture();const auto pool=pool_;view->document()->edit(QStringLiteral("透视裁剪"),[&](Snapshot &state){state=compositor::perspectiveCropCanvas(state,quad,pool);});view->cropRectangle={};view->setSelection({});view->fit();refresh();statusBar()->showMessage(QStringLiteral("已完成透视矫正裁剪，可单步撤销。"),6000);});};view->objectSelectionRequested=[this,view](QRect rectangle,QString mode){run([&]{QPointer<CanvasView> guardedView(view);auto document=view->document();const auto &state=document->snapshot();for(auto it=state.layers.rbegin();it!=state.layers.rend();++it)if(it->type()==s("raster")&&layerVisible(state,*it)&&QRectF({},it->pixels.size()).contains(layerTransform(it->properties).inverted().map(rectangle.center()))){document->selectLayer(it->id());break;}const auto *layer=document->snapshot().find(document->snapshot().activeId());if(!layer||layer->type()!=s("raster"))throw std::runtime_error("Choose a pixel layer for object selection");const auto local=layerTransform(layer->properties).inverted().mapRect(QRectF(rectangle)).toAlignedRect().intersected(QRect({},layer->pixels.size()));if(local.isEmpty())return;const auto previous=view->selectionMode;view->selectionMode=mode;auto restore=qScopeGuard([guardedView,previous]{if(guardedView)guardedView->selectionMode=previous;});subjectDialog(true,local,true);});}; view->changed = [this] { refresh(); }; view->error = [this](const QString &message) { statusBar()->showMessage(message,10000); };
+    const auto geometry=[this,guard=QPointer<CanvasView>(view)](const QString &label,const std::optional<std::array<QPointF,4>> &quad,double degrees){
+        if(!guard||guard->finishingRetouch())return;
+        guard->finishText(true);guard->cancelGesture();
+        const auto doc=guard->document();const auto source=doc->snapshot();
+        const auto rev=doc->revision(),selected=doc->selectionRevision();
+        const bool merge=quad&&perspectiveNeedsMerge(source,*quad);
+        if(merge&&QMessageBox::question(this,QStringLiteral("确认透视裁剪"),
+            QStringLiteral("文档含文字、形状、画板或智能对象。透视裁剪将合并为一个可见像素层，隐藏层不保留。可单步撤销。是否继续？"),
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        if(!guard||doc->revision()!=rev||doc->selectionRevision()!=selected||doc->inTransaction())return;
+        const auto transform=[source,merge,quad,degrees,pool=pool_](const std::function<bool()> &cancelled){
+            auto input=source;
+            if(merge){
+                Layer flat{baseLayer(s("raster"),QStringLiteral("透视裁剪")),renderTiled(source,QRect({},source.size()),pool,false,cancelled),{}};
+                input.properties[s("activeId")]=flat.id();input.selectedLayers={flat.id()};input.layers={std::move(flat)};
+            }
+            return quad?perspectiveCropCanvas(std::move(input),*quad,pool,cancelled):straightenAndCropCanvas(std::move(input),degrees,pool,cancelled);
+        };
+        const auto apply=[this,guard,doc,rev,selected,label](Snapshot result){
+            if(!guard||closingDocuments_.contains(doc->id()))return;
+            if(doc->revision()!=rev||doc->selectionRevision()!=selected||doc->inTransaction()){
+                statusBar()->showMessage(QStringLiteral("裁剪期间文档已变化，未应用。"),6000);return;
+            }
+            guard->cancelSelection();
+            doc->edit(label,[&](Snapshot &state){state=std::move(result);doc->sessionSelection={};});
+            guard->cropRectangle={};guard->fit();refresh();
+        };
+        if(!merge&&qint64(source.size().width())*source.size().height()*qint64(source.layers.size())<=256*1024
+            &&!source.properties.contains(s("savedSelections"))){apply(transform({}));return;}
+        auto output=std::make_shared<Snapshot>();
+        jobs_.submit(doc->id(),label,128LL*1024*1024,[output,transform](const Scheduler::Cancellation &cancel)->QVariant{
+            *output=transform([cancel]{return cancel->load();});return true;
+        },[this,apply,output](const Scheduler::Result &result){
+            if(result.cancelled)return;
+            if(!result.error.isEmpty()){statusBar()->showMessage(result.error,12000);return;}
+            apply(std::move(*output));
+        });
+    };
+    view->straightenRequested=[this,geometry](double degrees){run([&]{geometry(QStringLiteral("拉直并裁剪"),std::nullopt,degrees);});};
+    view->perspectiveCropRequested=[this,geometry](std::array<QPointF,4> quad){run([&]{geometry(QStringLiteral("透视裁剪"),quad,0.);});};
+    view->objectSelectionRequested=[this,view](QRect rectangle,QString mode){run([&]{QPointer<CanvasView> guardedView(view);auto document=view->document();const auto &state=document->snapshot();for(auto it=state.layers.rbegin();it!=state.layers.rend();++it)if(it->type()==s("raster")&&layerVisible(state,*it)&&QRectF({},it->pixels.size()).contains(layerTransform(it->properties).inverted().map(rectangle.center()))){document->selectLayer(it->id());break;}const auto *layer=document->snapshot().find(document->snapshot().activeId());if(!layer||layer->type()!=s("raster"))throw std::runtime_error("Choose a pixel layer for object selection");const auto local=layerTransform(layer->properties).inverted().mapRect(QRectF(rectangle)).toAlignedRect().intersected(QRect({},layer->pixels.size()));if(local.isEmpty())return;const auto previous=view->selectionMode;view->selectionMode=mode;auto restore=qScopeGuard([guardedView,previous]{if(guardedView)guardedView->selectionMode=previous;});subjectDialog(true,local,true);});}; view->changed = [this] { refresh(); }; view->error = [this](const QString &message) { statusBar()->showMessage(message,10000); };
     const auto boundedSetting=[&](const char *key,double fallback,double low,double high){bool ok=false;const double value=settings_->value(s(key),fallback).toDouble(&ok);return ok&&std::isfinite(value)?std::clamp(value,low,high):fallback;};view->diameter=boundedSetting("brush/diameter",20,1,500);view->hardness=boundedSetting("brush/hardness",1,0,1);view->opacity=boundedSetting("brush/opacity",1,0,1);const QColor foreground(settings_->value(s("foreground"),s("#000000")).toString());if(foreground.isValid())view->color=foreground;const QColor background(settings_->value(s("background"),s("#ffffff")).toString());if(background.isValid())view->backgroundColor=background;try{const auto bytes=settings_->value(s("gradient/defaults")).toByteArray();if(!bytes.isEmpty()&&bytes.size()<32768){const auto gradient=QJsonDocument::fromJson(bytes).object();validateGradient(gradient,false);view->gradientDefaults=gradient;view->gradientColorSource=settings_->value(s("gradient/colorSource"),s("custom")).toString();}}catch(const std::exception &){}view->gradientOpacity=boundedSetting("gradient/opacity",1,0,1);view->curveSnapping=settings_->value(s("curve/snapping"),true).toBool();view->curveReference=settings_->value(s("curve/reference"),true).toBool();view->curveDistance=boundedSetting("curve/distance",0,0,100000);view->curveDegree=int(boundedSetting("curve/degree",3,1,11));const auto penTool=settings_->value(s("curve/tool"),s("penInterpolate")).toString();view->preferredPenTool=penTool==s("penControl")?penTool:s("penInterpolate");const auto curveStyle=settings_->value(s("curve/style"),s("solid")).toString();if(QStringList{s("solid"),s("dash"),s("path")}.contains(curveStyle))view->curveStyle=curveStyle;
     brushLibrary_->initialize(view);
     const auto boardDefaults=layerDefaults_.artboard();view->artboardDraft={boardDefaults.value(s("width")).toInt(),boardDefaults.value(s("height")).toInt()};view->artboardBackground=boardDefaults.value(s("background")).toString();view->workspaceBackground=workspaceBackground_;view->checkerSize=checkerSize_;view->wheelZoomStep=settings_->value(s("zoom/wheelStep"),1.08).toDouble();view->document()->setHistoryLimit(historySteps_);view->showTransform=showTransform_;view->autoSelect=settings_->value(s("move/autoSelect"),true).toBool();view->autoSelectMode=settings_->value(s("move/autoSelectMode"),s("layer")).toString();view->snappingEnabled=snappingEnabled_;tabs_->addTab(view,QStringLiteral("未命名")); tabs_->setCurrentWidget(view);setHomeVisible(false); view->fit();const auto initialZoom=view->zoom();const auto initialOrigin=view->documentPoint({});QTimer::singleShot(0,view,[view,initialZoom,initialOrigin]{if(view->zoom()==initialZoom&&view->documentPoint({})==initialOrigin)view->fit();view->setProperty("initializingPreview",false);view->refreshPreview();}); refresh();view->setFocus();
 }
 void MainWindow::refresh() {
     if(auto *view=canvas();view&&view->document()->inTransaction()){if(histogramPanel_)histogramPanel_->setDocument(view->document());view->update();return;}
-    if (refreshing_) return; refreshing_ = true;rememberLayerDefaults();refreshCurveAppearance();refreshShapeOptions();refreshColorSampling();refreshWorkspacePanels();
+    if (refreshing_) return; refreshing_ = true;const auto resetRefresh=qScopeGuard([this]{refreshing_=false;});rememberLayerDefaults();refreshCurveAppearance();refreshShapeOptions();refreshColorSampling();refreshWorkspacePanels();
     for (int i=0;i<tabs_->count();++i) { auto *view = dynamic_cast<CanvasView *>(tabs_->widget(i)); if (!view) continue; const auto document = view->document(); const auto name = document->displayName(); tabs_->setTabText(i,name+(document->dirty()?s(" *"):QString())); }
     if (auto *view = canvas()) {
         if(brushLibrary_)brushLibrary_->sync(view);
@@ -852,7 +969,6 @@ void MainWindow::refresh() {
     if(!canvas()){layers_->clear();layers_->setProperty("documentOwner",QVariant());inspector_->setDocument({});documentStatus_->clear();for(const auto &name:{s("artboard-options"),s("gradient-options"),s("curve-options"),s("selection-options"),s("retouch-options"),s("tone-options"),s("smudge-options"),s("symmetry-options"),s("transform-options"),s("crop-options"),s("measure-options")})if(auto *bar=findChild<QToolBar *>(name))bar->hide();}
     refreshFamiliarWorkspace();refreshToolProperties();
     if(homeVisible_){for(auto *bar:findChildren<QToolBar *>())bar->hide();menuBar()->hide();statusBar()->hide();}
-    refreshing_ = false;
     if(!recoveryTimer_.isActive())recoveryTimer_.start();
 }
 void MainWindow::open() {
@@ -864,6 +980,15 @@ void MainWindow::openPath(const QString &path,const QByteArray &sourceProfile){
     for(auto *active:findChildren<QDialog *>())if(active->isVisible()&&(active->objectName()==s("psd-import-progress")||active->objectName()==s("file-open-progress"))){
         connect(active,&QDialog::finished,this,[this,path,sourceProfile]{QTimer::singleShot(0,this,[this,path,sourceProfile]{run([this,path,sourceProfile]{openPath(path,sourceProfile);});});},Qt::SingleShotConnection);return;
     }
+    if(path.endsWith(s(".ccompx"),Qt::CaseInsensitive)||path.endsWith(s(".ccomp"),Qt::CaseInsensitive)){
+        const auto key=ProjectStore::pathKey(path);
+        if(pendingSavePaths_.contains(key)){statusBar()->showMessage(QStringLiteral("工程正在保存，请稍后再打开。"),5000);return;}
+        for(int i=0;i<tabs_->count();++i){
+            auto *existing=dynamic_cast<CanvasView *>(tabs_->widget(i));
+            if(!existing||existing->document()->path().isEmpty()||ProjectStore::pathKey(existing->document()->path())!=key)continue;
+            tabs_->setCurrentIndex(i);setHomeVisible(false);existing->setFocus();return;
+        }
+    }
     const bool psd=path.endsWith(s(".psd"),Qt::CaseInsensitive)||path.endsWith(s(".psb"),Qt::CaseInsensitive);
     auto cancelled=std::make_shared<bool>(false);auto job=std::make_shared<quint64>(0);auto opened=std::make_shared<QPointer<CanvasView>>();
     auto percent=std::make_shared<std::atomic_int>(0);
@@ -873,12 +998,12 @@ void MainWindow::openPath(const QString &path,const QByteArray &sourceProfile){
     auto *bar=new QProgressBar(progress);bar->setObjectName(psd?s("psd-import-bar"):s("file-open-bar"));bar->setRange(0,psd?100:0);bar->setValue(0);layout->addWidget(bar);
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Cancel,progress);buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));layout->addWidget(buttons);connect(buttons,&QDialogButtonBox::rejected,progress,&QDialog::reject);
     auto *reading=new QTimer(progress);connect(reading,&QTimer::timeout,bar,[bar,percent]{bar->setValue(percent->load());});if(psd)reading->start(40);
-    const auto discard=[this,opened]{if(!*opened)return;auto *view=opened->data();const auto owner=view->document()->id();closingDocuments_.insert(owner);jobs_.cancelOwner(owner);recovery_->discardOwned(owner);defaultsSeen_.remove(owner);tabs_->removeTab(tabs_->indexOf(view));view->deleteLater();*opened=nullptr;refresh();};
+    const auto discard=[this,opened]{if(!*opened)return;auto *view=opened->data();const auto owner=view->document()->id();closingDocuments_.insert(owner);diskVersions_.remove(owner);jobs_.cancelOwner(owner);recovery_->discardOwned(owner);defaultsSeen_.remove(owner);tabs_->removeTab(tabs_->indexOf(view));view->deleteLater();*opened=nullptr;refresh();};
     connect(progress,&QDialog::rejected,this,[this,cancelled,job,discard]{*cancelled=true;if(*job)jobs_.cancel(*job);discard();});progress->show();
     const auto failure=[this,progress,discard](const QString &message){if(progress)progress->accept();discard();if(homeVisible_)QMessageBox::warning(this,QStringLiteral("无法打开文件"),message);else statusBar()->showMessage(message,15000);};
-    const auto present=[this,path,progress,cancelled,opened,reading,stage,bar,failure](const Snapshot &snapshot,bool imported,const QString &projectPath){
+    const auto present=[this,path,progress,cancelled,opened,reading,stage,bar,failure](const Snapshot &snapshot,bool imported,const QString &projectPath,const QByteArray &openedVersion=QByteArray()){
         if(*cancelled||!progress)return;reading->stop();stage->setText(QStringLiteral("正在显示画布…"));bar->setRange(0,0);
-        const auto previous=canvas();try{addDocument(snapshot,imported,projectPath,imported?QFileInfo(path).completeBaseName():QString());*opened=canvas();}catch(const std::exception &error){if(canvas()!=previous)*opened=canvas();failure(QString::fromUtf8(error.what()));return;}
+        const auto previous=canvas();try{addDocument(snapshot,imported,projectPath,imported?QFileInfo(path).completeBaseName():QString());*opened=canvas();if(*opened&&!projectPath.isEmpty()&&!openedVersion.isEmpty())diskVersions_[opened->data()->document()->id()]=openedVersion;}catch(const std::exception &error){if(canvas()!=previous)*opened=canvas();failure(QString::fromUtf8(error.what()));return;}
         auto *ready=new QTimer(progress);ready->setInterval(25);
         connect(ready,&QTimer::timeout,this,[this,path,progress,ready,cancelled,opened,failure]{
             if(*cancelled||!progress){ready->stop();return;}auto *view=opened->data();if(!view){ready->stop();progress->accept();return;}
@@ -890,7 +1015,9 @@ void MainWindow::openPath(const QString &path,const QByteArray &sourceProfile){
     };
     try{
         if(QStringList{s("png"),s("jpg"),s("jpeg"),s("tif"),s("tiff"),s("webp"),s("bmp")}.contains(QFileInfo(path).suffix().toLower())){
-            QImageReader reader(path);const auto size=reader.size();const std::vector<ImageSource> sources{{path,QFileInfo(path).completeBaseName(),{},size}};const auto reservation=imageImportReservation(sources);auto result=std::make_shared<Snapshot>();const auto pool=pool_;
+            QImageReader reader(path);auto size=reader.size();
+            if(reader.transformation().testFlag(QImageIOHandler::TransformationRotate90))size.transpose();
+            const std::vector<ImageSource> sources{{path,QFileInfo(path).completeBaseName(),{},size}};const auto reservation=imageImportReservation(sources);auto result=std::make_shared<Snapshot>();const auto pool=pool_;
             *job=jobs_.submit(s("workspace"),QStringLiteral("打开图片"),reservation,[sources,size,pool,result](const Scheduler::Cancellation &cancel)->QVariant{auto base=blankDocument(size,pool);*result=importImages(base,sources,pool,[cancel]{return cancel->load();});return true;},[result,cancelled,present,failure](const Scheduler::Result &outcome){if(*cancelled||outcome.cancelled)return;if(!outcome.error.isEmpty()){failure(outcome.error);return;}present(*result,true,{});});return;
         }
         if(psd){
@@ -905,14 +1032,19 @@ void MainWindow::openPath(const QString &path,const QByteArray &sourceProfile){
             });return;
         }
         auto result=std::make_shared<Snapshot>();const auto pool=pool_;
-        *job=jobs_.submit(s("workspace"),QStringLiteral("打开项目"),ProjectStore::loadReservation(path),[path,result,pool](const Scheduler::Cancellation &cancel)->QVariant{if(cancel->load())return false;*result=ProjectStore::load(path,pool,[cancel]{return cancel->load();});return true;},[result,path,cancelled,present,failure](const Scheduler::Result &outcome){if(*cancelled||outcome.cancelled)return;if(!outcome.error.isEmpty()){failure(outcome.error);return;}if(outcome.value.toBool())present(*result,false,path.endsWith(s(".ccompx"),Qt::CaseInsensitive)?path:QString());});
+        *job=jobs_.submit(s("workspace"),QStringLiteral("打开项目"),ProjectStore::loadReservation(path),[path,result,pool](const Scheduler::Cancellation &cancel)->QVariant{if(cancel->load())return false;const auto version=ProjectStore::diskVersion(path);*result=ProjectStore::load(path,pool,[cancel]{return cancel->load();});
+            if(version.isEmpty()||version!=ProjectStore::diskVersion(path))throw std::runtime_error("读取期间工程已更改，请重新打开。");
+            return version;},[result,path,cancelled,present,failure](const Scheduler::Result &outcome){if(*cancelled||outcome.cancelled)return;if(!outcome.error.isEmpty()){failure(outcome.error);return;}if(outcome.value.toByteArray()!=ProjectStore::diskVersion(path)){failure(QStringLiteral("磁盘文件已更改，请重新打开。"));return;}
+            present(*result,false,path.endsWith(s(".ccompx"),Qt::CaseInsensitive)?path:QString(),outcome.value.toByteArray());});
     }catch(...){if(progress)progress->accept();throw;}
 }
 bool MainWindow::confirmPsdExportIssues(const Snapshot &source,const std::vector<PsdExportIssue> &issues,const QString &owner){
     if(issues.empty())return true;
     QDialog dialog(this);dialog.setObjectName(s("psd-export-issues-dialog"));dialog.setWindowTitle(QStringLiteral("PSD 导出兼容性提示"));dialog.resize(640,420);
     auto *layout=new QVBoxLayout(&dialog);
-    auto *summary=new QLabel(QStringLiteral("检测到 %1 项将在导出 PSD 时发生栅格化或降级的内容（原生 .ccompx 工程会完整保留可编辑参数）：").arg(issues.size()),&dialog);
+    const bool merged=std::any_of(issues.begin(),issues.end(),[](const auto &issue){return issue.category==QStringLiteral("调整图层");});
+    auto *summary=new QLabel(merged?QStringLiteral("有调整图层无法写入 PSD。继续会将受影响的文档合并为单一像素层，隐藏内容不会导出。原生工程保持不变。"):
+        QStringLiteral("检测到 %1 项 PSD 兼容性提示。原生工程保留原始可编辑参数。").arg(issues.size()),&dialog);
     summary->setWordWrap(true);layout->addWidget(summary);
     auto *table=new QTableWidget(int(issues.size()),3,&dialog);table->setObjectName(s("psd-export-issues-table"));
     table->setHorizontalHeaderLabels({QStringLiteral("图层"),QStringLiteral("类型"),QStringLiteral("降级说明")});
@@ -933,7 +1065,7 @@ bool MainWindow::confirmPsdExportIssues(const Snapshot &source,const std::vector
     auto *locate=new QPushButton(QStringLiteral("定位选中图层"),&dialog);locate->setObjectName(s("psd-export-locate-layer"));locate->setEnabled(false);
     footer->addWidget(locate);footer->addStretch();
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("继续导出 PSD"));
+    buttons->button(QDialogButtonBox::Ok)->setText(merged?QStringLiteral("合并可见内容并导出"):QStringLiteral("继续导出 PSD"));
     buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
     buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
     connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
@@ -960,22 +1092,36 @@ void MainWindow::exportPsd(bool boardOnly){
     if(!canvas())return;canvas()->finishText(true);const auto owner=canvas()->document()->id();const auto source=canvas()->document()->snapshot();const auto snapshot=boardOnly?artboardProject(source,source.activeId()):source;
     if(!confirmPsdExportIssues(source,PsdStore::exportIssues(snapshot),owner))return;
     const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出 PSD"),QStringLiteral("未命名.psd"),s("Photoshop (*.psd)"));if(path.isEmpty())return;
-    const auto ticket=ProjectStore::beginWrite(path);jobs_.submit(owner,QStringLiteral("导出 PSD"),128LL*1024*1024,[snapshot,path,ticket](const Scheduler::Cancellation &cancel)->QVariant{PsdStore::save(path,snapshot,[cancel]{return cancel->load();},ticket);return true;},[this](const Scheduler::Result &result){if(!result.cancelled)statusBar()->showMessage(result.error.isEmpty()?QStringLiteral("PSD 导出完成"):result.error,15000);});
+    const auto ticket=ProjectStore::beginWrite(path);jobs_.submit(owner,QStringLiteral("导出 PSD"),128LL*1024*1024,[snapshot,path,ticket](const Scheduler::Cancellation &cancel)->QVariant{PsdStore::save(path,snapshot,[cancel]{return cancel->load();},ticket,true);return true;},[this](const Scheduler::Result &result){if(!result.cancelled)statusBar()->showMessage(result.error.isEmpty()?QStringLiteral("PSD 导出完成"):result.error,15000);});
 }
 bool MainWindow::save(bool saveAs) {
-    if (!canvas()) return false; canvas()->finishText(true); auto document = canvas()->document();if(document->isSaving()){statusBar()->showMessage(QStringLiteral("正在保存此文档，请等待本次保存完成。"),10000);return true;}if(!saveAs&&smartSessions_.contains(document->id()))return saveSmartObject();auto path = saveAs ? QString() : document->path();
-    if (path.isEmpty()) path = QFileDialog::getSaveFileName(this,QStringLiteral("保存项目"),QStringLiteral("未命名.ccompx"),s("Prism Photo Studio v19 (*.ccompx);;Prism Photo Studio v15 (*.ccomp)")); if (path.isEmpty()) return false;
-    const auto token=document->beginSave();const auto ticket=ProjectStore::beginWrite(path);const std::weak_ptr<Document> weak=document;const auto owner=document->id();
-    try{jobs_.submit(owner,QStringLiteral("保存项目"),8LL*1024*1024,[path,token,ticket](const Scheduler::Cancellation &cancel)->QVariant{ProjectStore::save(path,token.snapshot,path.endsWith(s(".ccomp"),Qt::CaseInsensitive),[cancel]{return cancel->load();},ticket);return true;},[this,weak,token,path,owner,saveAs](const Scheduler::Result &result){
+    if (!canvas()) return false;
+    if(canvas()->finishingRetouch()){statusBar()->showMessage(QStringLiteral("修复笔画仍在提交，完成后请再保存。"),5000);return false;}
+    canvas()->finishText(true); auto document = canvas()->document();if(document->isSaving()){statusBar()->showMessage(QStringLiteral("正在保存此文档，请等待本次保存完成。"),10000);return true;}if(!saveAs&&smartSessions_.contains(document->id()))return saveSmartObject();auto path = saveAs ? QString() : document->path();
+    if (path.isEmpty()) path = QFileDialog::getSaveFileName(this,QStringLiteral("保存项目"),QStringLiteral("未命名.ccompx"),s("Prism Photo Studio (*.ccompx);;Prism Photo Studio v15 (*.ccomp)")); if (path.isEmpty()) return false;
+    const auto key=ProjectStore::pathKey(path);
+    if(pendingSavePaths_.contains(key))throw std::runtime_error("目标工程正在保存，请稍后重试。");
+    for(int i=0;i<tabs_->count();++i){
+        auto *other=dynamic_cast<CanvasView *>(tabs_->widget(i));
+        if(other&&other->document()!=document&&!other->document()->path().isEmpty()&&ProjectStore::pathKey(other->document()->path())==key)
+            throw std::runtime_error("目标已在另一个标签中打开，请另存为其他文件。");
+    }
+    const auto version=(!document->path().isEmpty()&&ProjectStore::pathKey(document->path())==key)
+        ?diskVersions_.value(document->id()):ProjectStore::diskVersion(path);
+    if(version.isEmpty()||version!=ProjectStore::diskVersion(path))throw std::runtime_error("磁盘上的工程已更改，请另存副本或重新打开。");
+    auto ticket=ProjectStore::beginWrite(path);ticket.protectDestination(path,version);
+    const auto token=document->beginSave();pendingSavePaths_.insert(key);const std::weak_ptr<Document> weak=document;const auto owner=document->id();
+    try{jobs_.submit(owner,QStringLiteral("保存项目"),8LL*1024*1024,[path,token,ticket](const Scheduler::Cancellation &cancel)->QVariant{ProjectStore::save(path,token.snapshot,path.endsWith(s(".ccomp"),Qt::CaseInsensitive),[cancel]{return cancel->load();},ticket);return ProjectStore::diskVersion(path);},[this,weak,token,path,owner,saveAs,key](const Scheduler::Result &result){
+        pendingSavePaths_.remove(key);
         if(auto current=weak.lock();current&&!closingDocuments_.contains(owner)){
-            if(result.error.isEmpty()&&result.value.toBool()){current->completeSave(token,path);if(saveAs)smartSessions_.remove(owner);rememberRecent(path,token.snapshot);if(!current->dirty()){recovery_->discardOwned(owner);if(recoveredSources_.contains(owner)){recovery_->releaseRecovered(recoveredSources_.take(owner),true);}}}
+            if(!result.cancelled&&result.error.isEmpty()&&!result.value.toByteArray().isEmpty()){diskVersions_[owner]=result.value.toByteArray();current->completeSave(token,path);if(saveAs)smartSessions_.remove(owner);rememberRecent(path,token.snapshot);if(!current->dirty()){recovery_->discardOwned(owner);if(recoveredSources_.contains(owner)){recovery_->releaseRecovered(recoveredSources_.take(owner),true);}}}
             else{current->cancelSave(token);if(!result.cancelled)statusBar()->showMessage(result.error,15000);}refresh();
             if(closeAfterSave_.remove(owner)){
                 if(!current->dirty()){for(int i=0;i<tabs_->count();++i)if(auto *view=dynamic_cast<CanvasView *>(tabs_->widget(i));view&&view->document()->id()==owner){closeDocument(i);break;}if(quitAfterSave_)QTimer::singleShot(0,this,[this]{close();});}
                 else{quitAfterSave_=false;statusBar()->showMessage(result.error.isEmpty()?QStringLiteral("保存期间有新的修改，文档仍保持打开。"):QStringLiteral("保存失败，文档仍保持打开：")+result.error,15000);}
             }
         }
-    });}catch(...){document->cancelSave(token);closeAfterSave_.remove(owner);quitAfterSave_=false;throw;}return true;
+    });}catch(...){pendingSavePaths_.remove(key);document->cancelSave(token);closeAfterSave_.remove(owner);quitAfterSave_=false;throw;}return true;
 }
 void MainWindow::importImage() {
     if(!canvas())return;const auto paths=QFileDialog::getOpenFileNames(this,QStringLiteral("导入图片"),{},s("图片 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff *.gif *.svg *.ico)"));if(!paths.isEmpty())importImagePaths(paths);
@@ -1032,16 +1178,16 @@ void MainWindow::editPixels(const QString &command){
     });pixelJobs_.insert(owner,job);
 }
 void MainWindow::applyCrop(CanvasView *view,QRect rectangle){
-    if(!view)return;if(rectangle.isEmpty())throw std::runtime_error("Draw a crop rectangle or select an area first");view->finishText(true);view->cancelGesture();view->document()->edit(QStringLiteral("裁剪画布"),[&](Snapshot &state){state=compositor::cropCanvas(state,rectangle);});view->cropRectangle={};view->setSelection({});view->fit();
+    if(!view)return;if(rectangle.isEmpty())throw std::runtime_error("Draw a crop rectangle or select an area first");view->finishText(true);view->cancelGesture();view->document()->edit(QStringLiteral("裁剪画布"),[&](Snapshot &state){state=compositor::cropCanvas(state,rectangle);view->document()->sessionSelection={};});view->cropRectangle={};view->cancelSelection();view->fit();
 }
 void MainWindow::resizeCanvasDialog(bool image){
     if(!canvas())return;QPointer<CanvasView> view(canvas());view->finishText(true);view->cancelGesture();const auto snapshot=view->document()->snapshot();const auto owner=view->document()->id();GeometryDialog dialog(snapshot.size(),snapshot.properties.value(s("resolution")).toDouble(300),image,this);QPointer<GeometryDialog> modal(&dialog);auto operation=std::make_shared<quint64>(0);
     dialog.cancelWork=[this,operation]{if(*operation)jobs_.cancel(*operation);};
     dialog.apply=[this,view,modal,operation]{if(!view||!modal)return;try{const auto document=view->document();if(document->inTransaction())throw std::runtime_error("Finish the active edit before resizing");const auto source=document->snapshot();const auto target=modal->targetSize();const auto dpi=modal->resolution();const auto method=modal->method();const bool sampling=modal->resampling();if(sampling)planImageResize(source,target,dpi);const auto revision=document->revision();const auto owner=document->id();auto result=std::make_shared<Snapshot>();modal->setBusy(true);const auto displaySize=view->size();const bool prepareDisplay=sampling&&qint64(target.width())*target.height()>24LL*1024*1024;
-        *operation=jobs_.submit(owner,QStringLiteral("调整图像大小"),(prepareDisplay?512LL:80LL)*1024*1024,[source,target,dpi,method,sampling,result,prepareDisplay,displaySize](const Scheduler::Cancellation &cancel)->QVariant{if(sampling)*result=compositor::resizeImage(source,target,dpi,method,[cancel]{return cancel->load();});else{*result=source;result->properties[s("resolution")]=dpi;validateMetadata(ProjectStore::metadata(*result));}if(prepareDisplay){const RenderCancellationScope scope([cancel]{return cancel->load();});for(const auto &layer:result->layers)if(layerIsRendered(*result,layer)){checkRenderCancellation();(void)nativeLayerSurface(layer,1);}const double scale=std::clamp(std::min((displaySize.width()-80.)/target.width(),(displaySize.height()-80.)/target.height()),.01,1.);(void)compositor::render(*result,QRect({},target),scale,true,false,true);}return true;},[this,view,modal,revision,owner,result,operation](const Scheduler::Result &outcome){*operation=0;if(!modal)return;if(outcome.cancelled){modal->complete(false,true);return;}if(!outcome.error.isEmpty()){modal->complete(false,false,outcome.error);return;}if(!view||closingDocuments_.contains(owner)){modal->complete(false,true);return;}auto document=view->document();if(document->revision()!=revision||document->inTransaction()){modal->complete(false,false,QStringLiteral("调整期间文档已更改，请重试。"));return;}try{document->edit(QStringLiteral("调整图像大小"),[&](Snapshot &state){const auto selected=state.selectedLayers;const auto active=state.activeId();state=*result;state.selectedLayers=selected;state.properties[s("activeId")]=active;});view->setSelection({});view->fit();refresh();modal->complete(true,false);}catch(const std::exception &error){modal->complete(false,false,QString::fromUtf8(error.what()));}});
+        *operation=jobs_.submit(owner,QStringLiteral("调整图像大小"),(prepareDisplay?512LL:80LL)*1024*1024,[source,target,dpi,method,sampling,result,prepareDisplay,displaySize](const Scheduler::Cancellation &cancel)->QVariant{if(sampling)*result=compositor::resizeImage(source,target,dpi,method,[cancel]{return cancel->load();});else{*result=source;result->properties[s("resolution")]=dpi;validateMetadata(ProjectStore::metadata(*result));}if(prepareDisplay){const RenderCancellationScope scope([cancel]{return cancel->load();});for(const auto &layer:result->layers)if(layerIsRendered(*result,layer)){checkRenderCancellation();(void)nativeLayerSurface(layer,1);}const double scale=std::clamp(std::min((displaySize.width()-80.)/target.width(),(displaySize.height()-80.)/target.height()),.01,1.);(void)compositor::render(*result,QRect({},target),scale,true,false,true);}return true;},[this,view,modal,revision,owner,result,operation](const Scheduler::Result &outcome){*operation=0;if(!modal)return;if(outcome.cancelled){modal->complete(false,true);return;}if(!outcome.error.isEmpty()){modal->complete(false,false,outcome.error);return;}if(!view||closingDocuments_.contains(owner)){modal->complete(false,true);return;}auto document=view->document();if(document->revision()!=revision||document->inTransaction()){modal->complete(false,false,QStringLiteral("调整期间文档已更改，请重试。"));return;}try{document->edit(QStringLiteral("调整图像大小"),[&](Snapshot &state){const auto selected=state.selectedLayers;const auto active=state.activeId();state=*result;state.selectedLayers=selected;state.properties[s("activeId")]=active;document->sessionSelection={};});view->cancelSelection();view->fit();refresh();modal->complete(true,false);}catch(const std::exception &error){modal->complete(false,false,QString::fromUtf8(error.what()));}});
     }catch(const std::exception &error){modal->setBusy(false);modal->showError(QString::fromUtf8(error.what()));}};
     quint64 previewJob=0;try{qint64 reservation=32LL*1024*1024;for(const auto &layer:snapshot.layers){const auto &p=layer.properties;if(!layer.pixels.isNull()&&(p.value(s("rotation")).toDouble()!=0||p.value(s("skew")).toDouble()!=0||!p.value(s("filters")).toArray().isEmpty()))reservation=std::max(reservation,qint64(layer.pixels.width())*layer.pixels.height()*24+32LL*1024*1024);if(!layer.mask.isNull())reservation=std::max(reservation,qint64(layer.mask.width())*layer.mask.height()*8+32LL*1024*1024);}auto preview=std::make_shared<QImage>();previewJob=jobs_.submit(owner,QStringLiteral("尺寸预览"),reservation,[snapshot,preview](const Scheduler::Cancellation &cancel)->QVariant{if(cancel->load())return false;const RenderCancellationScope scope([cancel]{return cancel->load();});const auto size=snapshot.size();*preview=compositor::render(snapshot,QRect({},size),std::min(240./size.width(),240./size.height()),true,false,true);return true;},[modal,preview](const Scheduler::Result &outcome){if(!modal||outcome.cancelled)return;if(!outcome.error.isEmpty())modal->showError(outcome.error);else modal->setPreview(*preview);});}catch(const std::exception &error){dialog.showError(QString::fromUtf8(error.what()));}const auto cancelPreview=qScopeGuard([this,previewJob]{if(previewJob)jobs_.cancel(previewJob);});
-    if((prepareLegacyDialog(dialog),dialog.exec())!=QDialog::Accepted||!view||image)return;const auto target=dialog.targetSize();const auto position=dialog.anchor();view->document()->edit(QStringLiteral("调整画布大小"),[&](Snapshot &state){state=compositor::resizeCanvas(state,target,position);});view->setSelection({});view->fit();
+    if((prepareLegacyDialog(dialog),dialog.exec())!=QDialog::Accepted||!view||image)return;const auto target=dialog.targetSize();const auto position=dialog.anchor();view->document()->edit(QStringLiteral("调整画布大小"),[&](Snapshot &state){state=compositor::resizeCanvas(state,target,position);view->document()->sessionSelection={};});view->cancelSelection();view->fit();
 }
 void MainWindow::addLayer(const QString &type) {
     if (!canvas()) return; QPointer<CanvasView> view(canvas()); const auto fillColor = view->color.name(); Layer layer{baseLayer(type,QStringLiteral("新图层")),{}, {}}; const auto size = view->document()->snapshot().size();
@@ -1056,7 +1202,9 @@ void MainWindow::addLayer(const QString &type) {
     view->document()->edit(QStringLiteral("添加图层"),[&](Snapshot &snapshot) { snapshot.properties[s("activeId")] = layer.id(); snapshot.layers.push_back(std::move(layer)); });
 }
 void MainWindow::closeDocument(int index) {
-    if(index<0)return;QPointer<CanvasView> view=dynamic_cast<CanvasView *>(tabs_->widget(index));if(!view)return;view->finishText(true);view->cancelGesture();const auto owner=view->document()->id();
+    if(index<0)return;QPointer<CanvasView> view=dynamic_cast<CanvasView *>(tabs_->widget(index));if(!view)return;
+    if(view->finishingRetouch()){quitAfterSave_=false;statusBar()->showMessage(QStringLiteral("正在提交修复笔画，请完成后再关闭。"),5000);return;}
+    view->finishText(true);view->cancelGesture();const auto owner=view->document()->id();
     if(view->document()->dirty()){
         if(closeAfterSave_.contains(owner))return;
         const auto choice=QMessageBox::question(this,QStringLiteral("未保存的修改"),QStringLiteral("保存此文档的修改？"),QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel);
@@ -1064,7 +1212,7 @@ void MainWindow::closeDocument(int index) {
         if(choice==QMessageBox::Cancel){quitAfterSave_=false;return;}
         if(choice==QMessageBox::Save){tabs_->setCurrentIndex(index);closeAfterSave_.insert(owner);try{if(!save()){closeAfterSave_.remove(owner);quitAfterSave_=false;}}catch(const std::exception &e){closeAfterSave_.remove(owner);quitAfterSave_=false;RuntimeDiagnostics::record("error","save.failed",QString::fromUtf8(e.what()));QMessageBox::warning(this,QStringLiteral("保存失败"),QString::fromUtf8(e.what()));}return;}
     }
-    closeAfterSave_.remove(owner);closingDocuments_.insert(owner);importQueue_.remove(owner);jobs_.cancelOwner(owner);recovery_->discardOwned(owner);
+    closeAfterSave_.remove(owner);closingDocuments_.insert(owner);diskVersions_.remove(owner);importQueue_.remove(owner);jobs_.cancelOwner(owner);recovery_->discardOwned(owner);
     if(recoveredSources_.contains(owner))recovery_->releaseRecovered(recoveredSources_.take(owner),true);
     smartSessions_.remove(owner);defaultsSeen_.remove(owner);tabs_->removeTab(index);view->deleteLater();if(tabs_->count()==0)clearEffectCache();refresh();
 }
@@ -1072,7 +1220,7 @@ void MainWindow::checkpoint(){
     for(int i=0;i<tabs_->count();++i){auto *view=dynamic_cast<CanvasView *>(tabs_->widget(i));if(!view)continue;auto document=view->document();const auto owner=document->id();
         if(!view->property("firstFrameVisual").isValid()||view->property("initializingPreview").toBool()||!document->dirty()||document->inTransaction()||checkpointPending_.contains(owner)||checkpointRevision_.value(owner,quint64(-1))==document->revision())continue;
         const auto snapshot=document->snapshot();const auto revision=document->revision(),epoch=recovery_->epoch(owner);auto recovery=recovery_;checkpointPending_.insert(owner);
-        try{jobs_.submit(owner,QStringLiteral("自动恢复检查点"),8LL*1024*1024,[owner,snapshot,epoch,recovery](const Scheduler::Cancellation &cancel)->QVariant{recovery->checkpoint(owner,snapshot,epoch,[cancel]{return cancel->load();});return true;},[this,owner,revision](const Scheduler::Result &result){checkpointPending_.remove(owner);if(result.error.isEmpty()&&result.value.toBool()){checkpointRevision_[owner]=revision;if(recoveredSources_.contains(owner))recovery_->releaseRecovered(recoveredSources_.take(owner),true);}else if(!result.cancelled)statusBar()->showMessage(QStringLiteral("自动恢复未完成：")+result.error,15000);},Scheduler::Priority::Background);}
+        try{jobs_.submit(owner,QStringLiteral("自动恢复检查点"),8LL*1024*1024,[owner,snapshot,epoch,recovery](const Scheduler::Cancellation &cancel)->QVariant{recovery->checkpoint(owner,snapshot,epoch,[cancel]{return cancel->load();});return true;},[this,owner,revision](const Scheduler::Result &result){checkpointPending_.remove(owner);if(result.error.isEmpty()&&result.value.toBool()){checkpointRevision_[owner]=revision;if(recoveredSources_.contains(owner)&&recoveredSources_.value(owner).unrankedSlot<0)recovery_->releaseRecovered(recoveredSources_.take(owner),true);}else if(!result.cancelled)statusBar()->showMessage(QStringLiteral("自动恢复未完成：")+result.error,15000);},Scheduler::Priority::Background);}
         catch(const std::exception &error){RuntimeDiagnostics::record("error","recovery.checkpoint_failed",QString::fromUtf8(error.what()));checkpointPending_.remove(owner);statusBar()->showMessage(QString::fromUtf8(error.what()),15000);}
     }
 }
@@ -1080,7 +1228,7 @@ void MainWindow::offerRecovery(){
     const auto candidates=recovery_->candidates();if(candidates.empty())return;
     const auto answer=QMessageBox::question(this,QStringLiteral("发现自动恢复项目"),QStringLiteral("发现 %1 个可恢复副本，是否恢复？原项目文件会保留。").arg(candidates.size()),QMessageBox::Yes|QMessageBox::No,QMessageBox::Yes);
     if(answer!=QMessageBox::Yes)return;
-    for(const auto &candidate:candidates)run([&]{auto snapshot=recovery_->recover(candidate,pool_);addDocument(std::move(snapshot),true);recoveredSources_[canvas()->document()->id()]=candidate;if(candidate.previousGeneration)statusBar()->showMessage(QStringLiteral("已回退到可校验的恢复代，请检查最近修改。"),15000);});
+    for(const auto &candidate:candidates)run([&]{auto snapshot=recovery_->recover(candidate,pool_);addDocument(std::move(snapshot),true,{},candidate.unrankedSlot>=0?candidate.name:QString());recoveredSources_[canvas()->document()->id()]=candidate;if(candidate.previousGeneration)statusBar()->showMessage(QStringLiteral("已回退到可校验的恢复代，请检查最近修改。"),15000);});
 }
 void MainWindow::showHelp(){
     QDialog dialog(this);dialog.setObjectName(s("help-dialog"));dialog.setWindowTitle(QStringLiteral("使用说明与快捷键"));dialog.resize(660,650);auto *layout=new QVBoxLayout(&dialog);

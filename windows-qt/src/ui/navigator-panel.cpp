@@ -232,6 +232,7 @@ void NavigatorPanel::startThumbnailJob(){
     const quint64 serial=++serial_;
     auto out=std::make_shared<QImage>();
     QPointer<NavigatorPanel> self(this);
+    try{
     job_=scheduler_->submit(s("navigator"),QStringLiteral("导航器缩略图"),16LL*1024*1024,[snapshot,sz,scale,out](const Scheduler::Cancellation &cancel)->QVariant{
         const RenderCancellationScope scope([cancel]{return cancel->load();});
         *out=compositor::render(snapshot,QRect({},sz),scale,false,false,false);
@@ -243,5 +244,9 @@ void NavigatorPanel::startThumbnailJob(){
         self->thumbnail_=std::move(*out);
         self->refreshViewport();
     },Scheduler::Priority::Background);
+    }catch(const std::exception &){
+        job_=0;dirty_=true;
+        if(isVisible())debounce_.start();
+    }
 }
 }

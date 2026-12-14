@@ -15,6 +15,7 @@ QImage render(const Snapshot &snapshot, QRect rectangle, double scale = 1,bool p
 TiledImage renderTiled(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof=true,const std::function<bool()> &cancelled={},bool whiteBackground=false);
 // Exact region sampling with the same bounded effect-page cache as presentation.
 QImage renderRetouchRegion(const Snapshot &snapshot,QRect rectangle);
+QImage renderSampleRegion(const Snapshot &snapshot,QRect rectangle,std::shared_ptr<PagePool> pool,bool proof,const std::function<bool()> &cancelled={});
 void clearEffectCache();
 struct SourcePresentationStats {bool reused=false,incremental=false;double warmMs=0,composeMs=0,rawLayersMs=0,effectsMs=0,finalTilesMs=0;QRect damage;QHash<QString,QPair<TiledImage,QRect>> layerSurfaces;};
 TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<PagePool> pool,const std::function<bool()> &cancelled={},SourcePresentationStats *stats=nullptr,const Snapshot *previous=nullptr,const TiledImage *previousPixels=nullptr,double displayDensity=1);

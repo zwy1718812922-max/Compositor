@@ -526,7 +526,17 @@ async function command(action,file=null) {
     else if (action === 'fit') fit(true);
     else if (action === 'actual') setZoom(1);
     else if (action === 'closeDocument') { if(await mayReplace()){await checkpointRecovery?.closed(documentState);documentState.setDirty(false);workspace.remove();setDirty(documentOpen?documentState.dirty:false);} }
-    else if (action === 'close') {const original=workspace.current();for(const doc of [...workspace.documents]){workspace.activate(doc.id,true);if(!await mayReplace()){if(original)workspace.activate(original,true);return;}await checkpointRecovery?.closed(documentState);documentState.setDirty(false);workspace.capture();}api.setDirty(false);api.close();}
+    else if (action === 'close') {
+      const original=workspace.current(),pending=[];
+      for(const doc of [...workspace.documents]){
+        workspace.activate(doc.id,true);
+        if(!await mayReplace()){if(original)workspace.activate(original,true);return;}
+        pending.push(documentState);
+      }
+      // A later Cancel must leave discarded-but-open documents recoverable.
+      for(const owner of pending)await checkpointRecovery?.closed(owner);
+      api.setDirty(false);api.close();
+    }
     else if (action === 'addLayer') {
       capacity(project.width, project.height); checkpoint();
       const layer = applyDefaults(rasterLayer('图层 ' + (project.layers.length + 1), project.width, project.height));

@@ -1,6 +1,7 @@
 #include "cloud-ai-commands.h"
 #include "document-geometry.h"
 #include "layer-commands.h"
+#include "render/compositor.h"
 #include "affine.h"
 #include "persistence/project-store.h"
 #include <QBuffer>
@@ -133,7 +134,30 @@ void attachCloudAiExtraReferences(CloudAiRequest &request,const Snapshot &snapsh
         const auto *layer=snapshot.find(id);
         require(layer&&layer->type()==s("raster")&&!layer->pixels.isNull()&&layerVisible(snapshot,*layer),"参考图层必须是可见的普通图像图层。");
         require(qint64(layer->pixels.width())*layer->pixels.height()<=16777216,"参考图层超过 1600 万像素限制；不会自动缩小。");
-        auto image=layer->pixels.region(QRect({},layer->pixels.size()));
+        // Send the isolated, visible image. Keep ancestor masks, never include sibling content.
+        Snapshot isolated=snapshot;
+        QSet<QString> keep;
+        for(const Layer *p=layer;p;p=snapshot.find(p->properties.value(s("parentId")).toString())){
+            require(!keep.contains(p->id())&&!p->properties.value(s("clipping")).toBool(),"剪贴图层请先合并可见内容为独立参考图。");
+            keep.insert(p->id());
+        }
+        std::erase_if(isolated.layers,[&](const Layer &item){return !keep.contains(item.id());});
+        isolated.properties[s("activeId")]=id;
+        isolated.selectedLayers={id};
+        for(auto &item:isolated.layers){
+            item.properties[s("stylesEnabled")]=false;
+            auto board=item.properties.value(s("artboard")).toObject();
+            if(!board.isEmpty()){board[s("background")]=s("transparent");item.properties[s("artboard")]=board;}
+        }
+        const auto bounds=layerTransform(layer->properties).mapRect(QRectF({},layer->pixels.size())).toAlignedRect().intersected(QRect({},snapshot.size()));
+        require(!bounds.isEmpty()&&qint64(bounds.width())*bounds.height()<=16777216,"参考图层超出画布或尺寸限制。");
+        auto image=render(isolated,bounds,1,false,false,false).convertToFormat(QImage::Format_RGBA8888);
+        require(!image.isNull(),"无法生成参考图。");
+        for(int y=0;y<image.height();++y){
+            checkCancelled(cancelled);
+            auto *row=image.scanLine(y);
+            for(int x=0;x<image.width();++x)if(!row[x*4+3])row[x*4]=row[x*4+1]=row[x*4+2]=0;
+        }
         image.setColorSpace(QColorSpace::SRgb);
         auto bytes=encodeReference(image);
         totalBytes+=bytes.size();

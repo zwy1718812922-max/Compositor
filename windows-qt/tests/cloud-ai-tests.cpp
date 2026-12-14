@@ -509,6 +509,19 @@ private slots:
         QVERIFY(doc->undo());
         QCOMPARE(doc->snapshot().layers.size(),size_t(1));
     }
+    void extraReferenceExcludesMaskedPixels(){
+        auto pool=std::make_shared<PagePool>();auto state=blankDocument({32,24},pool);
+        QImage source(32,24,QImage::Format_RGBA8888);source.fill(QColor(180,30,40));
+        auto &layer=state.layers.front();layer.pixels=TiledImage::fromImage(source,pool);
+        QImage mask(32,24,QImage::Format_RGBA8888);mask.fill(Qt::black);mask.setPixelColor(12,12,Qt::white);
+        layer.mask=TiledImage::fromImage(mask,pool);
+        layer.properties[s("mask")]=QJsonObject{{s("x"),0},{s("y"),0},{s("scale"),1},{s("rotation"),0},{s("enabled"),true},{s("density"),1},{s("feather"),0}};
+        CloudAiRequest request{QStringLiteral("test"),{2048,2048},{},{}};
+        attachCloudAiExtraReferences(request,state,{state.activeId()});
+        const auto decoded=QImage::fromData(request.extraReferencePngs.front(),"PNG");
+        QCOMPARE(decoded.pixelColor(1,1),QColor(0,0,0,0));
+        QCOMPARE(decoded.pixelColor(12,12),QColor(180,30,40));
+    }
     void multiReferenceFusionPayloadsAndPanelControls(){
         // 1. Protocol & capability validation across Ark, OpenAI, and Hunyuan.
         const QByteArray baseImg=png();

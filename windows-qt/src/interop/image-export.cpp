@@ -13,7 +13,8 @@
 #include <QImageWriter>
 #include <QJsonArray>
 #include <QRegularExpression>
-#include <QSaveFile>
+#include <QTemporaryFile>
+#include <QFileInfo>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -114,6 +115,7 @@ Snapshot selectedLayersExportSnapshot(const Snapshot &snapshot,const QSet<QStrin
         }
         if(current)included.insert(layer.id());
     }
+    QSet<QString> clippedWithBase;
     // Include clipping layers directly clipped to an included base layer.
     for(size_t i=0;i<snapshot.layers.size();++i){
         const auto &layer=snapshot.layers[i];
@@ -122,16 +124,16 @@ Snapshot selectedLayersExportSnapshot(const Snapshot &snapshot,const QSet<QStrin
         for(size_t j=i+1;j<snapshot.layers.size();++j){
             const auto &next=snapshot.layers[j];
             if(next.properties.value(s("parentId")).toString()!=parent||!next.properties.value(s("clipping")).toBool())break;
-            included.insert(next.id());
+            included.insert(next.id());clippedWithBase.insert(next.id());
         }
     }
     Snapshot slice{snapshot.properties,{},snapshot.colorProfile,{}};
     for(const auto &layer:snapshot.layers){
         if(!included.contains(layer.id()))continue;
         Layer copy=layer;
-        if(topRoots.contains(copy.id())){
+        if(!included.contains(copy.properties.value(s("parentId")).toString())){
             copy.properties[s("parentId")]=QJsonValue();
-            copy.properties[s("clipping")]=false;
+            if(!clippedWithBase.contains(copy.id()))copy.properties[s("clipping")]=false;
         }
         slice.layers.push_back(std::move(copy));
     }
@@ -160,8 +162,10 @@ Snapshot selectedLayersExportSnapshot(const Snapshot &snapshot,const QSet<QStrin
     // Shift every layer and mask in the slice by -tight.topLeft() and shrink canvas to tight.size().
     const double dx=-double(tight.x()),dy=-double(tight.y());
     for(auto &layer:slice.layers){
-        layer.properties[s("x")]=layer.properties.value(s("x")).toDouble()+dx;
-        layer.properties[s("y")]=layer.properties.value(s("y")).toDouble()+dy;
+        if(layer.type()!=s("group")||layer.properties.contains(s("artboard"))){
+            layer.properties[s("x")]=layer.properties.value(s("x")).toDouble()+dx;
+            layer.properties[s("y")]=layer.properties.value(s("y")).toDouble()+dy;
+        }
         if(layer.properties.contains(s("mask"))){
             auto mask=layer.properties.value(s("mask")).toObject();
             mask[s("x")]=mask.value(s("x")).toDouble()+dx;
@@ -220,7 +224,9 @@ BatchExportResult executeBatchExport(const Snapshot &snapshot,const BatchExportP
     const QString safeSuffix=plan.suffix.isEmpty()?QString():sanitizeExportFileName(plan.suffix);
     const int total=int(plan.items.size()*plan.scales.size());
     int done=0;
+    // Include existing names even on case-sensitive filesystems.
     QSet<QString> usedPaths;
+    for(const auto &name:dir.entryList(QDir::AllEntries|QDir::Hidden|QDir::NoDotAndDotDot))usedPaths.insert(dir.filePath(name).toLower());
     BatchExportResult result;
     const auto formatScaleTag=[&](double scale){
         if(plan.scales.size()==1&&std::abs(scale-1.)<1e-6)return QString();
@@ -239,13 +245,15 @@ BatchExportResult executeBatchExport(const Snapshot &snapshot,const BatchExportP
             checkRenderCancellation();
             const double scale=std::clamp(rawScale,0.1,8.);
             const QSize baseSize=itemSnap.size();
-            const QSize targetSize(std::clamp(qRound(baseSize.width()*scale),1,16384),std::clamp(qRound(baseSize.height()*scale),1,16384));
-            const QString scaleTag=formatScaleTag(scale);
+            const int limit=fmt==s("webp")?16383:16384;
+            const double actualScale=std::min(scale,double(limit)/std::max(baseSize.width(),baseSize.height()));
+            const QSize targetSize(std::max(1,qRound(baseSize.width()*actualScale)),std::max(1,qRound(baseSize.height()*actualScale)));
+            const QString scaleTag=actualScale<scale?QStringLiteral("@%1x%2px").arg(targetSize.width()).arg(targetSize.height()):formatScaleTag(scale);
             QString stem=safePrefix+baseName+safeSuffix+scaleTag;
             QString fileName=stem+s(".")+ext;
             QString fullPath=dir.filePath(fileName);
             int dup=2;
-            while(usedPaths.contains(fullPath.toLower())){
+            while(usedPaths.contains(fullPath.toLower())||QFileInfo::exists(fullPath)){
                 fileName=stem+s("-")+QString::number(dup++)+s(".")+ext;
                 fullPath=dir.filePath(fileName);
             }
@@ -257,10 +265,22 @@ BatchExportResult executeBatchExport(const Snapshot &snapshot,const BatchExportP
             opts.webpLossless=plan.webpLossless;
             opts.targetSize=targetSize;
             opts.proof=true;
-            QSaveFile file(fullPath);
-            if(!file.open(QIODevice::WriteOnly))throw std::runtime_error("Cannot open batch export file");
+            // Publish the completed sibling only if the destination is still free.
+            QTemporaryFile file(dir.filePath(s(".prism-export-XXXXXX")));
+            if(!file.open())throw std::runtime_error("Cannot open batch export file");
             writeRenderedImage(file,itemSnap,opts,cancelled);
-            if(!file.commit())throw std::runtime_error("Cannot save batch export file");
+            if(!file.flush())throw std::runtime_error("Cannot flush batch export file");
+            file.close();
+            for(;;){
+                if(cancelled&&cancelled())throw std::runtime_error("Export cancelled");
+                if(file.rename(fullPath)){file.setAutoRemove(false);break;}
+                if(!QFileInfo::exists(fullPath))throw std::runtime_error("Cannot publish batch export file");
+                do{
+                    fileName=stem+s("-")+QString::number(dup++)+s(".")+ext;
+                    fullPath=dir.filePath(fileName);
+                }while(usedPaths.contains(fullPath.toLower())||QFileInfo::exists(fullPath));
+                usedPaths.insert(fullPath.toLower());
+            }
             ++done;
             result.exportedFiles=done;
             result.writtenPaths.append(fullPath);
