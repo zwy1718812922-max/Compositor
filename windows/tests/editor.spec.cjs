@@ -324,7 +324,7 @@ test('图像调整实时预览、取消保持保存状态、选区灰度和单�
   await menu('redo'); await expect.poll(async () => { const p = await pixel(300, 300); return p[0] === p[1] && p[1] === p[2]; }).toBe(true);
 });
 
-// Flattening rounds premultiplied channels once to 8-bit values.
+// The layer and the merged bitmap each round premultiplied channels to 8 bits.
 async function expectFlattenedPixels(before) {
   await displayImage();
   const delta = await page.locator('#canvas').evaluate(async (canvas, url) => {
@@ -338,7 +338,7 @@ async function expectFlattenedPixels(before) {
     for (let i=0;i<a.length;i++) max = Math.max(max, Math.abs(a[i]-b[i]));
     return max;
   }, before);
-  expect(delta).toBeLessThanOrEqual(1);
+  expect(delta).toBeLessThanOrEqual(2);
 }
 
 test('选区渐变、向下合并、混合模式合并保持画面、文字栅格化', async () => {

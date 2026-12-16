@@ -97,7 +97,7 @@ export function setupViewMotion(state) {
   function rendered(p,region,preview){previewSerial++;override=preview;p=preview||p;state.viewport.dataset.viewUpdating='false';clearTimeout(warmTimer);if(editingContent())return;warmTimer=setTimeout(()=>prepare(p).then(bitmap=>{if(bitmap&&(p===state.project()||p===override)&&!state.editingId()&&!editingContent())schedule();}),80);}
   function move(){state.viewport.dataset.viewUpdating='true';schedule();}
   async function thumbnail(p){
-    const large=!nativePreviewView(p).source,key=signature(p),result=large?await background.render(p,{scale:Math.min(240/p.width,150/p.height),priority:0},()=>!released.has(p)&&signature(p)===key):null;
+    const large=!nativePreviewView(p).source,key=signature(p),result=large?await background.render(p,{kind:'thumbnail',scale:Math.min(240/p.width,150/p.height),priority:0},()=>!released.has(p)&&signature(p)===key):null;
     const bitmap=large?result?.bitmap:await prepare(p);if(!bitmap)return null;
     const thumb=canvas(240,150),ctx=thumb.getContext('2d'),ratio=Math.min(240/p.width,150/p.height);
     ctx.fillStyle='#282828';ctx.fillRect(0,0,240,150);ctx.imageSmoothingQuality='high';ctx.drawImage(bitmap,(240-p.width*ratio)/2,(150-p.height*ratio)/2,p.width*ratio,p.height*ratio);if(large)bitmap.close();return thumb.toDataURL('image/png');

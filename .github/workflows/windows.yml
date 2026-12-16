@@ -23,6 +23,8 @@ jobs:
         shell: pwsh
         run: ../windows-qt/scripts/prepare-ci-desktop.ps1
       - run: npm test
+        env:
+          COMPOSITOR_TEST_SWIFTSHADER: '1'
       - run: npm run dist
       - uses: actions/upload-artifact@v4
         with:

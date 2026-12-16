@@ -26,6 +26,11 @@ async function openEditable(file){return await containerFile(file)?projectFiles.
 const index = pathToFileURL(path.join(__dirname, 'src/index.html')).href;
 const isTrusted = event => event.sender === win.webContents && event.senderFrame?.url === index;
 app.commandLine.appendSwitch('lang', 'zh-CN');
+// Use a consistent WebGL2 and Canvas2D rasterizer on the hosted Windows VM.
+if (process.env.COMPOSITOR_TEST_SWIFTSHADER === '1' && !app.isPackaged) {
+  app.commandLine.appendSwitch('use-angle', 'swiftshader');
+  for (const flag of ['enable-accelerated-2d-canvas','enable-gpu-rasterization','ignore-gpu-blocklist']) app.commandLine.appendSwitch(flag);
+}
 app.setName('Compositor 中文版');
 const send = command => win.webContents.send('command', command);
 function trusted(event) {
