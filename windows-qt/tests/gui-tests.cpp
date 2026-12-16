@@ -102,8 +102,8 @@ class GuiTests : public QObject {
     QTemporaryDir qtSettings_;
 private slots:
     void derivedShadowPagesKeepMoveOriginAndUndo(){
-        QTemporaryDir profile;EditorTestWindow window(nullptr,profile.path());window.resize(1000,800);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));auto pool=std::make_shared<PagePool>();auto state=blankDocument({400,300},pool);QImage background(400,300,QImage::Format_RGBA8888);background.fill(Qt::white);state.layers[0].pixels=TiledImage::fromImage(background,pool);QImage card(137,145,QImage::Format_RGBA8888);card.fill(QColor(190,80,30,173));Layer layer{baseLayer(QStringLiteral("raster"),QStringLiteral("Fractional card")),TiledImage::fromImage(card,pool),{}};layer.properties[QStringLiteral("x")]=65.25;layer.properties[QStringLiteral("y")]=70.75;layer.properties[QStringLiteral("scale")]=.75;layer.properties[QStringLiteral("styles")]=QJsonObject{{QStringLiteral("dropShadow"),QJsonObject{{QStringLiteral("enabled"),true},{QStringLiteral("size"),12},{QStringLiteral("spread"),0},{QStringLiteral("distance"),8},{QStringLiteral("angle"),90},{QStringLiteral("opacity"),.18},{QStringLiteral("color"),QStringLiteral("#845747")},{QStringLiteral("blend"),QStringLiteral("multiply")}}}};const auto id=layer.id();auto lower=layer;lower.properties[QStringLiteral("id")]=QUuid::createUuid().toString(QUuid::WithoutBraces);lower.properties[QStringLiteral("x")]=230.25;lower.properties[QStringLiteral("y")]=95.75;state.layers.push_back(lower);state.layers.push_back(layer);state.properties[QStringLiteral("activeId")]=id;state.selectedLayers={id};window.addDocument(state,false);auto *view=window.canvas();QTRY_VERIFY_WITH_TIMEOUT(view->effectsReady(),10000);view->actualSize();QTRY_VERIFY(view->effectsReady());view->tool=QStringLiteral("move");view->autoSelect=false;view->snappingEnabled=false;view->showTransform=false;
-        const auto screen=[&](QPointF p){return ((p-view->documentPoint({}))*view->zoom()).toPoint();};const auto start=screen({100,100});QTest::mousePress(view,Qt::LeftButton,Qt::NoModifier,start);QTest::mouseMove(view,start+QPoint(20,10));QTRY_VERIFY_WITH_TIMEOUT(view->property("moveSceneActive").toBool(),10000);QVERIFY(view->property("moveSceneDerivedLayers").toInt()>=2);view->repaint();const QRect area(20,20,360,260);const auto actual=view->grab().toImage().copy(QRect(screen(area.topLeft()),area.size())).convertToFormat(QImage::Format_RGBA8888);const auto expected=renderTiled(view->document()->snapshot(),area,pool).region(QRect({},area.size())).convertToFormat(QImage::Format_RGBA8888);QCOMPARE(actual.size(),expected.size());int difference=0;for(int y=0;y<actual.height();++y)for(int x=0;x<actual.width()*4;++x)difference=std::max(difference,std::abs(int(actual.constScanLine(y)[x])-int(expected.constScanLine(y)[x])));QCOMPARE(difference,0);
+        QTemporaryDir profile;EditorTestWindow window(nullptr,profile.path());window.resize(1440,940);window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));auto pool=std::make_shared<PagePool>();auto state=blankDocument({400,300},pool);QImage background(400,300,QImage::Format_RGBA8888);background.fill(Qt::white);state.layers[0].pixels=TiledImage::fromImage(background,pool);QImage card(137,145,QImage::Format_RGBA8888);card.fill(QColor(190,80,30,173));Layer layer{baseLayer(QStringLiteral("raster"),QStringLiteral("Fractional card")),TiledImage::fromImage(card,pool),{}};layer.properties[QStringLiteral("x")]=65.25;layer.properties[QStringLiteral("y")]=70.75;layer.properties[QStringLiteral("scale")]=.75;layer.properties[QStringLiteral("styles")]=QJsonObject{{QStringLiteral("dropShadow"),QJsonObject{{QStringLiteral("enabled"),true},{QStringLiteral("size"),12},{QStringLiteral("spread"),0},{QStringLiteral("distance"),8},{QStringLiteral("angle"),90},{QStringLiteral("opacity"),.18},{QStringLiteral("color"),QStringLiteral("#845747")},{QStringLiteral("blend"),QStringLiteral("multiply")}}}};const auto id=layer.id();auto lower=layer;lower.properties[QStringLiteral("id")]=QUuid::createUuid().toString(QUuid::WithoutBraces);lower.properties[QStringLiteral("x")]=230.25;lower.properties[QStringLiteral("y")]=95.75;state.layers.push_back(lower);state.layers.push_back(layer);state.properties[QStringLiteral("activeId")]=id;state.selectedLayers={id};window.addDocument(state,false);auto *view=window.canvas();QTRY_VERIFY_WITH_TIMEOUT(view->effectsReady(),10000);view->actualSize();QTRY_VERIFY(view->effectsReady());view->tool=QStringLiteral("move");view->autoSelect=false;view->snappingEnabled=false;view->showTransform=false;
+        const auto screen=[&](QPointF p){return ((p-view->documentPoint({}))*view->zoom()).toPoint();};QTRY_COMPARE(view->zoom(),1.);QVERIFY(view->rect().contains(QRect(screen({20,20}),QSize(360,260))));const auto start=screen({100,100});QTest::mousePress(view,Qt::LeftButton,Qt::NoModifier,start);QTest::mouseMove(view,start+QPoint(20,10));QTRY_VERIFY_WITH_TIMEOUT(view->property("moveSceneActive").toBool(),10000);QVERIFY(view->property("moveSceneDerivedLayers").toInt()>=2);view->repaint();const QRect area(20,20,360,260);const auto actual=view->grab().toImage().copy(QRect(screen(area.topLeft()),area.size())).convertToFormat(QImage::Format_RGBA8888);const auto expected=renderTiled(view->document()->snapshot(),area,pool).region(QRect({},area.size())).convertToFormat(QImage::Format_RGBA8888);QCOMPARE(actual.size(),expected.size());int difference=0;for(int y=0;y<actual.height();++y)for(int x=0;x<actual.width()*4;++x)difference=std::max(difference,std::abs(int(actual.constScanLine(y)[x])-int(expected.constScanLine(y)[x])));QCOMPARE(difference,0);
         QTest::mouseRelease(view,Qt::LeftButton,Qt::NoModifier,start+QPoint(20,10));QVERIFY(view->document()->canUndo());QVERIFY(view->document()->undo());QCOMPARE(ProjectStore::metadata(view->document()->snapshot()),ProjectStore::metadata(state));
     }
     void nativeProjectSourcePixelReference(){
@@ -198,6 +198,11 @@ private slots:
         window.openPath(path);QPointer<QDialog> cancelled=window.findChild<QDialog *>(QStringLiteral("file-open-progress"));QVERIFY(cancelled);cancelled->reject();QTRY_VERIFY(window.canvas()->scheduler->pending()==0);QCOMPARE(window.canvas()->document(),original);
         window.openPath(path);QTRY_VERIFY_WITH_TIMEOUT(window.canvas()->document()!=original,10000);QPointer<CanvasView> first(window.canvas());
         window.openPath(path);QTRY_VERIFY_WITH_TIMEOUT(first->property("firstFrameVisual").isValid(),10000);QCOMPARE(first->property("zoomPresentationRevision").toULongLong(),first->document()->visualRevision());QVERIFY(!first->property("sourcePresentationPending").toBool());
+        // A second request for the same path must reuse the loaded tab.
+        QCOMPARE(window.canvas(),first.data());
+        const auto second=directory.filePath(QStringLiteral("second.ccompx"));
+        QVERIFY(QFile::copy(path,second));
+        window.openPath(second);
         QTRY_VERIFY_WITH_TIMEOUT(window.canvas()!=first,10000);QTRY_VERIFY_WITH_TIMEOUT(window.canvas()->property("firstFrameVisual").isValid(),10000);
         QTRY_VERIFY(([&]{for(auto *dialog:window.findChildren<QDialog *>())if(dialog->objectName()==QStringLiteral("file-open-progress")&&dialog->isVisible())return false;return true;})());
     }
@@ -1699,6 +1704,25 @@ private slots:
         window.findChild<QAction *>(QStringLiteral("loadSelection"))->trigger();
         QVERIFY(deletedOk);
         QCOMPARE(doc->snapshot().properties.value(QStringLiteral("savedSelections")).toArray().size(),0);
+    }
+    void cacheManagerPreservesEdits(){
+        QTemporaryDir dir;MainWindow window(nullptr,dir.path());window.show();
+        auto pool=std::make_shared<PagePool>();auto state=blankDocument({128,128},pool);
+        state.layers.front().pixels.setPixel(3,4,Qt::red);window.addDocument(state,false);
+        auto doc=window.canvas()->document();
+        doc->edit(QStringLiteral("test"),[](Snapshot &s){s.layers.front().pixels.setPixel(3,4,Qt::green);});
+        const auto rev=doc->revision();
+        auto *action=window.findChild<QAction *>(QStringLiteral("cacheManager"));QVERIFY(action);action->trigger();
+        auto *panel=window.findChild<QDialog *>(QStringLiteral("cache-manager"));QVERIFY(panel&&panel->isVisible());
+        for(const auto &key:{QStringLiteral("gpu"),QStringLiteral("memory"),QStringLiteral("disk")}){
+            auto *label=panel->findChild<QLabel *>(key+QStringLiteral("-usage"));QVERIFY(label&&label->text().contains(QStringLiteral("MiB")));
+            auto *button=panel->findChild<QPushButton *>(key+QStringLiteral("-clear"));QVERIFY(button);
+            if(key!=QStringLiteral("gpu"))QVERIFY(button->isEnabled());
+            button->click();QTRY_VERIFY_WITH_TIMEOUT(window.canvas()->scheduler->pending()==0,10000);
+        }
+        QCOMPARE(doc->revision(),rev);QVERIFY(doc->dirty());QCOMPARE(doc->snapshot().layers.front().pixels.pixel(3,4),QColor(Qt::green));
+        QVERIFY(doc->undo());QCOMPARE(doc->snapshot().layers.front().pixels.pixel(3,4),QColor(Qt::red));
+        panel->close();
     }
     void repeatedOpenSharesOneTabAndCropUndoesOnce(){
         QTemporaryDir dir;QVERIFY(dir.isValid());MainWindow window(nullptr,dir.path());window.resize(900,700);window.show();

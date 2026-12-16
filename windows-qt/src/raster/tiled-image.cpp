@@ -49,7 +49,7 @@ public:
     PagePoolStorage(qint64 memory,qint64 disk):residentLimit(memory),diskLimit(disk){static std::atomic<quint64> nextId{0};id=++nextId;if(!directory.isValid())fail(QStringLiteral("无法建立像素分页工作区。"));}
     ~PagePoolStorage(){while(retiredHead){auto *page=retiredHead;retiredHead=page->retiredNext;QFile::remove(page->backing);delete page;}}
 };
-static constexpr qint64 DefaultResidentLimit=192LL*1024*1024,DefaultDiskLimit=2LL*1024*1024*1024;
+static constexpr qint64 DefaultResidentLimit=PagePool::MemoryBudget,DefaultDiskLimit=PagePool::DiskBudget;
 static QMutex defaultStorageMutex;
 static std::shared_ptr<PagePoolStorage> defaultStorage;
 static std::shared_ptr<PagePoolStorage> productionStorage(){
@@ -150,6 +150,24 @@ QRect PagePool::alphaBounds(const std::shared_ptr<Page> &page){
     // Dense pages avoid visiting every interior pixel; alpha 1 still counts.
     for(int y=0;y<height;++y){const auto *row=reinterpret_cast<const uchar *>(bytes.constData())+qint64(y)*width*4;int first=0;while(first<width&&!row[first*4+3])++first;if(first==width)continue;int last=width-1;while(last>first&&!row[last*4+3])--last;left=std::min(left,first);right=std::max(right,last);top=std::min(top,y);bottom=y;}
     if(right>=left)bounds=QRect(QPoint(left,top),QPoint(right,bottom));QMutexLocker guard(&storage_->mutex);page->alphaBounds=bounds;page->boundsComputed=true;return bounds;
+}
+void PagePool::trimShared(const std::function<bool()> &cancelled){
+    std::vector<std::weak_ptr<Page>> pages;
+    {QMutexLocker guard(&storage_->mutex);pages=storage_->pages;}
+    for(const auto &weak:pages){
+        if(cancelled&&cancelled())break;
+        if(auto page=weak.lock()){
+            QMutexLocker admission(&storage_->ioMutex);
+            spill(page);
+        }
+    }
+}
+PagePool::Stats PagePool::cachedStats(){
+    std::shared_ptr<PagePoolStorage> storage;
+    {QMutexLocker guard(&defaultStorageMutex);storage=defaultStorage;}
+    if(!storage)return {};
+    QMutexLocker guard(&storage->mutex);
+    return {storage->resident,storage->physicalDisk.load(),int(storage->pages.size())};
 }
 void PagePool::trim(){
     QMutexLocker admission(&storage_->ioMutex);std::vector<std::shared_ptr<Page>> pages;{QMutexLocker guard(&storage_->mutex);collect();for(const auto &weak:pages_)if(auto page=weak.lock())pages.push_back(std::move(page));}for(const auto &page:pages)spill(page);

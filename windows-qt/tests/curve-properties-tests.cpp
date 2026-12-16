@@ -64,7 +64,22 @@ private slots:
             // Use separate geometry for the next mode so its first click creates a new curve.
             doc->edit(s("Remove test curve"),[&](Snapshot &state){std::erase_if(state.layers,[&](const Layer &l){return l.id()==id;});state.properties[s("activeId")]=background;state.selectedLayers={background};});window.refresh();
         }
-        v->changeTool(s("penControl"));v->addCurveCoordinate({160,180});v->addCurveCoordinate({340,100});const auto color=v->curveToolSettings().value(s("stroke")).toString();bool visited=false;QTimer::singleShot(100,&window,[&]{auto *dialog=qobject_cast<QColorDialog *>(QApplication::activeModalWidget());QVERIFY(dialog);dialog->setCurrentColor(Qt::green);QCoreApplication::processEvents();QCOMPARE(v->curveToolSettings().value(s("stroke")).toString(),QColor(Qt::green).name());visited=true;dialog->reject();});window.findChild<QPushButton *>(s("tool-property-curve-tool-stroke"))->click();QVERIFY(visited);QCOMPARE(v->curveToolSettings().value(s("stroke")).toString(),color);
+        v->changeTool(s("penControl"));v->addCurveCoordinate({160,180});v->addCurveCoordinate({340,100});const auto color=v->curveToolSettings().value(s("stroke")).toString();bool visited=false;
+        QTimer poll;poll.setInterval(20);
+        connect(&poll,&QTimer::timeout,&window,[&]{
+            auto *dialog=qobject_cast<QColorDialog *>(QApplication::activeModalWidget());
+            if(!dialog||!dialog->isVisible())return;
+            poll.stop();
+            dialog->setCurrentColor(Qt::green);
+            const auto preview=v->curveToolSettings().value(s("stroke")).toString();
+            dialog->reject();
+            QCOMPARE(preview,QColor(Qt::green).name());
+            visited=true;
+        });
+        poll.start();
+        window.findChild<QPushButton *>(s("tool-property-curve-tool-stroke"))->click();
+        QVERIFY(visited);
+        QCOMPARE(v->curveToolSettings().value(s("stroke")).toString(),color);
         v->setCurveOption(s("dashGap"),9.);v->setCurveOption(s("strokeWidth"),17.);QCOMPARE(v->curveToolSettings().value(s("dashGap")).toDouble(),9.);v->finishCurve();window.refresh();saved=profile.filePath(s("curve.ccomp"));ProjectStore::save(saved,doc->snapshot());const auto reloaded=ProjectStore::load(saved,std::make_shared<PagePool>());QCOMPARE(ProjectStore::metadata(reloaded),ProjectStore::metadata(doc->snapshot()));capture(window,s("curve-properties-final"));if(!output.isEmpty())ProjectStore::save(output+s("/curve-inspection.ccomp"),doc->snapshot());
         }
         MainWindow reopened(nullptr,profile.path());prepare(reopened);reopened.canvas()->changeTool(s("penControl"));QCOMPARE(reopened.canvas()->curveToolSettings(true).value(s("strokeWidth")).toDouble(),17.);QCOMPARE(reopened.canvas()->curveToolSettings(true).value(s("dashGap")).toDouble(),9.);

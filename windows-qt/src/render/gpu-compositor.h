@@ -21,6 +21,7 @@ public:
     struct Stats {qint64 sourceBytes=0,frameBytes=0;int textures=0;quint64 uploads=0;};
     Stats stats()const;
     static qint64 allocatedBytes();
+    static constexpr qint64 CacheBudget=128LL*1024*1024;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -116,6 +116,7 @@ add_library(compositor_ui STATIC
     src/ui/ai-dialog.cpp
     src/ui/beauty-dialog.cpp
     src/ui/preferences-dialog.cpp
+    src/ui/cache-manager.cpp
     src/ui/new-document-dialog.cpp
     src/ui/canvas-view.cpp
     src/ui/color-sampling.cpp

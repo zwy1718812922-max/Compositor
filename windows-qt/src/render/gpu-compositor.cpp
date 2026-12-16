@@ -25,7 +25,7 @@ namespace compositor {
 static QString s(const char *v){return QString::fromLatin1(v);}
 static void require(bool value,const char *message){if(!value)throw std::runtime_error(message);}
 static std::atomic<qint64> gpuBytes{0};
-static constexpr qint64 GlobalLimit=128LL*1024*1024,SourceLimit=64LL*1024*1024;
+static constexpr qint64 GlobalLimit=GpuCompositor::CacheBudget,SourceLimit=64LL*1024*1024;
 static const char *vertex=R"GLSL(#version 330 core
 layout(location=0) in vec2 vertex;
 uniform vec4 target;

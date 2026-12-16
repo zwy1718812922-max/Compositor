@@ -185,6 +185,18 @@ protected:
         QPainter painter(this);painter.fillRect(rect(),owner->workspaceBackground);painter.drawImage(QPointF(),scene);owner->paintOverlays(painter);painter.end();setProperty("presentedFrames",property("presentedFrames").toULongLong()+1);if(sceneReady&&sceneRevision){setProperty("presentedVisual",*sceneRevision);if(!scene.isNull()&&!owner->property("initializingPreview").toBool()&&owner->property("sourcePresentationError").toString().isEmpty()&&(!owner->property("firstFrameVisual").isValid()||owner->property("firstFrameVisual").toULongLong()!=*sceneRevision)){owner->setProperty("firstFrameVisual",qulonglong(*sceneRevision));QTimer::singleShot(0,owner,[view=QPointer<CanvasView>(owner)]{if(view&&view->viewportChanged)view->viewportChanged();});}}
     }
 };
+bool CanvasView::releaseGpuCache(){
+    if(!surface_||!surface_->renderer)return true;
+    auto *previous=QOpenGLContext::currentContext();
+    auto *previousSurface=previous?previous->surface():nullptr;
+    if(!surface_->glContext||!surface_->glSurface||!surface_->glContext->makeCurrent(surface_->glSurface.get()))return false;
+    const auto restore=qScopeGuard([&]{
+        surface_->glContext->doneCurrent();
+        if(previous&&previousSurface)previous->makeCurrent(previousSurface);
+    });
+    surface_->renderer->clear();
+    return true;
+}
 CanvasView::CanvasView(std::shared_ptr<Document> document, QWidget *parent) : QWidget(parent), selection(document->sessionSelection), document_(std::move(document)) {
     viewportRenderCache_=std::make_shared<ViewportRenderCache>();
     setAttribute(Qt::WA_TabletTracking);

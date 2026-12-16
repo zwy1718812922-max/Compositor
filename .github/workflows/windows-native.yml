@@ -17,7 +17,7 @@ concurrency:
 jobs:
   native:
     runs-on: windows-2025-vs2026
-    timeout-minutes: 75
+    timeout-minutes: 100
     defaults:
       run:
         shell: pwsh

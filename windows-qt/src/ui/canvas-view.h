@@ -25,6 +25,7 @@ public:
     double wheelZoomStep=1.08;
     explicit CanvasView(std::shared_ptr<Document> document, QWidget *parent = nullptr);
     ~CanvasView() override;
+    bool releaseGpuCache();
     void update();
     std::shared_ptr<Document> document() const { return document_; }
     QString tool = QStringLiteral("move");

@@ -114,6 +114,7 @@ private:
     QColor workspaceBackground_=QColor(QStringLiteral("#262626"));
     int checkerSize_=16,historySteps_=25,recentLimit_=20;
     void preferencesDialog(bool aiServices=false);
+    void cacheManager();
     void showHelp();
     void saveSettings();
     QMenu *recentMenu_=nullptr;

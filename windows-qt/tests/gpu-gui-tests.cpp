@@ -38,6 +38,9 @@ private slots:
         QCOMPARE(QGuiApplication::platformName(),s("windows"));QCOMPARE(GpuCompositor::allocatedBytes(),qint64(0));
         {auto doc=document();CanvasView gpu(doc);prepare(gpu);QTRY_COMPARE(gpu.renderBackend(),s("gpu"));
             qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);QCOMPARE(cpu.renderBackend(),s("cpu"));compare(gpu,cpu);
+            QVERIFY(GpuCompositor::allocatedBytes()>0);
+            QVERIFY(gpu.releaseGpuCache());
+            QCOMPARE(GpuCompositor::allocatedBytes(),qint64(0));
             doc->edit(s("Pixel COW"),[](Snapshot &snapshot){snapshot.layers.back().pixels.setPixel(71,81,Qt::red);});compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
             doc->edit(s("Unsupported transform"),[](Snapshot &snapshot){snapshot.layers.back().properties[s("rotation")]=17;});compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("cpu-presented"));QVERIFY(doc->undo());compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
             gpu.fit();cpu.fit();compare(gpu,cpu,5);{const auto fitPan=-gpu.documentPoint(QPointF())*gpu.zoom()*gpu.devicePixelRatioF();const bool fitAligned=std::abs(fitPan.x()-std::round(fitPan.x()))<1e-6&&std::abs(fitPan.y()-std::round(fitPan.y()))<1e-6;QCOMPARE(gpu.renderBackend(),gpu.devicePixelRatioF()==1||fitAligned?s("gpu"):s("cpu-presented"));}gpu.actualSize();cpu.actualSize();compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));

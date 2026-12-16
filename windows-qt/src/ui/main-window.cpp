@@ -147,10 +147,10 @@ void MainWindow::run(const std::function<void()> &callback) {
 }
 QAction *MainWindow::action(const QString &name,const QString &label,const QKeySequence &shortcut,const std::function<void()> &callback) {
     auto *result = new QAction(label,this); result->setObjectName(name); result->setShortcut(shortcut); addAction(result);
-    connect(result,&QAction::triggered,this,[this,callback,name] { if(homeVisible_&&!QStringList{s("new"),s("open"),s("preferences"),s("help"),s("about"),s("licenses")}.contains(name))return;
+    connect(result,&QAction::triggered,this,[this,callback,name] { if(homeVisible_&&!QStringList{s("new"),s("open"),s("preferences"),s("cacheManager"),s("help"),s("about"),s("licenses")}.contains(name))return;
         if(canvas()&&canvas()->finishingRetouch()&&!name.startsWith(s("tool-"))&&!QStringList{s("close"),s("closeDocument"),s("save"),s("saveAs")}.contains(name)){
             statusBar()->showMessage(QStringLiteral("正在完成上一笔修复，请稍候。"),3000);return;
-        }if(QStringList{s("new"),s("open"),s("save"),s("saveAs"),s("import"),s("export"),s("exportPsd"),s("closeDocument")}.contains(name))RuntimeDiagnostics::record("info","ui.command",name);run([&]{if(canvas()&&canvas()->curveDrawing()&&!name.startsWith(s("tool-"))&&!name.startsWith(s("curve"))&&!QStringList{s("undo"),s("redo"),s("close"),s("closeDocument"),s("foreground"),s("clearSelection")}.contains(name))canvas()->finishCurve();if(canvas()&&canvas()->curveDrawing()&&(name==s("curveRebuild")||name==s("curveConnect")))canvas()->finishCurve();callback();}); }); return result;
+        }if(QStringList{s("new"),s("open"),s("save"),s("saveAs"),s("import"),s("export"),s("exportPsd"),s("closeDocument")}.contains(name))RuntimeDiagnostics::record("info","ui.command",name);run([&]{if(canvas()&&canvas()->curveDrawing()&&!name.startsWith(s("tool-"))&&!name.startsWith(s("curve"))&&!QStringList{s("undo"),s("redo"),s("close"),s("closeDocument"),s("foreground"),s("clearSelection"),s("cacheManager")}.contains(name))canvas()->finishCurve();if(canvas()&&canvas()->curveDrawing()&&(name==s("curveRebuild")||name==s("curveConnect")))canvas()->finishCurve();callback();}); }); return result;
 }
 MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(parent) {
     setWindowIcon(applicationIcon());
@@ -164,6 +164,7 @@ MainWindow::MainWindow(QWidget *parent,const QString &profile) : QMainWindow(par
     connect(tabs_,&QTabWidget::currentChanged,this,[this] { refresh(); }); connect(tabs_,&QTabWidget::tabCloseRequested,this,[this](int index) { closeDocument(index); });
     auto *file = menuBar()->addMenu(QStringLiteral("文件"));
     recentMenu_=file->addMenu(QStringLiteral("最近项目"));recentMenu_->setObjectName(s("recent-projects"));refreshRecents();
+    file->addAction(action(s("cacheManager"),QStringLiteral("内存、显存与磁盘缓存…"),{},[this]{cacheManager();}));
     file->addAction(action(s("preferences"),QStringLiteral("首选项…"),QKeySequence(s("Ctrl+K")),[this]{preferencesDialog();}));
     file->addAction(action(s("new"),QStringLiteral("新建…"),QKeySequence::New,[this] { newDocument(); }));
     file->addAction(action(s("open"),QStringLiteral("打开项目 / PSD…"),QKeySequence::Open,[this] { open(); }));
@@ -1108,7 +1109,10 @@ bool MainWindow::save(bool saveAs) {
     }
     const auto version=(!document->path().isEmpty()&&ProjectStore::pathKey(document->path())==key)
         ?diskVersions_.value(document->id()):ProjectStore::diskVersion(path);
-    if(version.isEmpty()||version!=ProjectStore::diskVersion(path))throw std::runtime_error("磁盘上的工程已更改，请另存副本或重新打开。");
+    if(version.isEmpty()||version!=ProjectStore::diskVersion(path)){
+        statusBar()->showMessage(version.isEmpty()?QStringLiteral("保存失败，无法读取目标文件。"):QStringLiteral("保存失败，磁盘上的工程已更改，请另存副本或重新打开。"),15000);
+        return false;
+    }
     auto ticket=ProjectStore::beginWrite(path);ticket.protectDestination(path,version);
     const auto token=document->beginSave();pendingSavePaths_.insert(key);const std::weak_ptr<Document> weak=document;const auto owner=document->id();
     try{jobs_.submit(owner,QStringLiteral("保存项目"),8LL*1024*1024,[path,token,ticket](const Scheduler::Cancellation &cancel)->QVariant{ProjectStore::save(path,token.snapshot,path.endsWith(s(".ccomp"),Qt::CaseInsensitive),[cancel]{return cancel->load();},ticket);return ProjectStore::diskVersion(path);},[this,weak,token,path,owner,saveAs,key](const Scheduler::Result &result){

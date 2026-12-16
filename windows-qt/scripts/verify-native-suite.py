@@ -72,12 +72,15 @@ for name in planned:
             with (out / 'lifecycle-prepare.txt').open('wb') as log:
                 subprocess.run([str(executable), '--prepare', str(data.resolve())], env=child_env, stdout=log, stderr=subprocess.STDOUT, timeout=180, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         with (out / (name + '.txt')).open('wb') as log:
-            run = subprocess.run([str(executable), '-o', str(xml.resolve()) + ',junitxml'], env=child_env, stdout=log, stderr=subprocess.STDOUT, timeout=1800 if name == 'lifecycle_gui_tests' else 600, creationflags=subprocess.CREATE_NO_WINDOW)
+            run = subprocess.run([str(executable), '-v1', '-o', str((out / (name + '-qt.txt')).resolve()) + ',txt', '-o', str(xml.resolve()) + ',junitxml'], env=child_env, stdout=log, stderr=subprocess.STDOUT, timeout=1800 if name in ('lifecycle_gui_tests','gui_tests') else 600, creationflags=subprocess.CREATE_NO_WINDOW)
         result['exitCode'] = run.returncode
         test = ET.parse(xml).getroot()
         if test.tag != 'testsuite':
             raise ValueError('Expected a Qt JUnit testsuite result')
         result.update({key: int(test.get(key, '0')) for key in ('tests', 'failures', 'errors', 'skipped')})
+        for case in test.iter('testcase'):
+            for problem in (*case.findall('failure'), *case.findall('error')):
+                print(name, case.get('name'), problem.get('message', '')[:500], flush=True)
         result['skips'] = [{'name': case.get('name'), 'reason': case.find('skipped').get('message')} for case in test.iter('testcase') if case.find('skipped') is not None]
         result['passed'] = run.returncode == 0 and result['tests'] > 0 and result['failures'] == result['errors'] == 0
     except Exception as error:

@@ -38,9 +38,13 @@ public:
     QByteArray read(const std::shared_ptr<Page> &page);
     QRect alphaBounds(const std::shared_ptr<Page> &page);
     void trim();
+    // Operate on the shared production pool including pages created by workers.
+    void trimShared(const std::function<bool()> &cancelled);
+    static constexpr qint64 MemoryBudget=192LL*1024*1024,DiskBudget=2LL*1024*1024*1024;
     struct Stats { qint64 resident = 0, disk = 0; int pages = 0, pendingDeletes = 0; };
     Stats stats();
     static Stats globalStats();
+    static Stats cachedStats();
     quint64 identity()const{return identity_;}
     quint64 storageIdentity()const;
 private:
