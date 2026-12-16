@@ -30,7 +30,7 @@ test('不同缩放和 DPI 的按下、移动、松开保持采样，影响区外
    const cancelGesture={kind:'move',originals:[{layer:base,original:{...base,mask:{...base.mask}}}]};motion.beginDrag(cancelGesture);gesture=cancelGesture;base.x+=40;base.mask.x+=40;motion.renderDrag(p,view);Object.assign(base,cancelGesture.originals[0].original);gesture=null;motion.renderDrag(p,view);const cancel=diff(moved,bytes(display));motion.release(p);motion.cancel();releasePreview(p);out.push({scale,dpr,initialMax,groupEffects:group.stylesEnabled!==false,down,steps,up,clear,cancel,total:display.width*display.height});
   }return out;
  });
- for(const r of result){expect(r.initialMax).toBeLessThanOrEqual(2);expect(r.down).toBe(0);expect(r.up).toBe(0);expect(r.clear).toBe(0);expect(r.cancel).toBe(0);for(const step of r.steps){expect(step.outside).toBe(0);expect(step.max,JSON.stringify(r)).toBeLessThanOrEqual(2);expect(step.pixels).toBeLessThan(r.total);}if(!r.groupEffects)expect(r.steps[3].pixels).toBeLessThan(r.steps[1].pixels);}
+ for(const r of result){expect(r.initialMax).toBeLessThanOrEqual(2);expect(r.down).toBe(0);expect(r.up).toBe(0);expect(r.clear).toBe(0);expect(r.cancel).toBe(0);for(const step of r.steps){expect(step.outside).toBe(0);expect(step.max,JSON.stringify(r)).toBeLessThanOrEqual(2);expect(step.pixels,JSON.stringify(r)).toBeLessThan(r.total);}if(!r.groupEffects)expect(r.steps[3].pixels,JSON.stringify(r)).toBeLessThan(r.steps[1].pixels);}
 });
 test('内容和样式缓存随整数平移复用，像素修改和采样相位变化正确失效',async()=>{
  const result=await page.evaluate(async()=>{

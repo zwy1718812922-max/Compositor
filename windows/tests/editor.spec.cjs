@@ -36,7 +36,7 @@ async function drag(x1, y1, x2, y2) {
 async function pixel(x, y) { return page.locator('#canvas').evaluate((c, p) => Array.from(c.getContext('2d').getImageData(Math.floor((p.x-Number(c.dataset.originX||0))*c.width/Number(c.dataset.worldWidth||c.width)),Math.floor((p.y-Number(c.dataset.originY||0))*c.height/Number(c.dataset.worldHeight||c.height)),1,1).data), { x, y }); }
 async function edit(id, value) {
   if(id==='text-content'){if(!await page.locator('#inline-text').isVisible())await menu('editText');await page.locator('#inline-text').fill(String(value));await page.locator('#inline-text').press('Control+Enter');return;}
-  if (['layer-x', 'layer-y', 'layer-scale', 'layer-rotation', 'text-content', 'font-size'].includes(id)) await page.getByRole('button', { name: '属性面板', exact: true }).click();
+  if (['layer-x', 'layer-y', 'layer-scale', 'layer-rotation', 'text-content', 'font-size'].includes(id)) await menu('panelProperties');
   await page.locator('#' + id).fill(String(value)); await page.locator('#' + id).press('Tab');
 }
 
@@ -81,10 +81,18 @@ test('中文文字、图层排序、透明度、保存打开与 PNG/JPEG 实际�
   await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, projectFile);
   await menu('open'); await expect(page.locator('#layer-count')).toHaveText('3 个图层');
   expect(await displayImage()).toBe(originalPixels);
-  // Plain Save after Open must reuse the opened path, without another dialog.
-  await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => { throw new Error('不应再次弹出另存为'); }; });
+  // Saving an opened v15 project must offer migration without overwriting the original.
+  const upgraded = test.info().outputPath('升级.ccompx');
+  await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:file});},upgraded);
+  await edit('text-content', '升级副本'); await menu('save'); await expect(page.locator('#dirty-dot')).toBeHidden();
+  expect(JSON.parse(await fs.readFile(projectFile,'utf8'))).toEqual(saved);
+  await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},upgraded);
+  await menu('open');
+  await app.evaluate(({dialog})=>{dialog.showSaveDialog=async()=>{throw new Error('不应再次弹出另存为');};});
   await edit('text-content', '修改后'); await menu('save'); await expect(page.locator('#dirty-dot')).toBeHidden();
-  expect(JSON.parse(await fs.readFile(projectFile, 'utf8')).layers[2].text).toBe('修改后');
+  await menu('open'); await menu('editText');
+  await expect(page.locator('#inline-text')).toHaveValue('修改后');
+  await page.locator('#inline-text').press('Control+Enter');
   for (const [format, file] of [['png', png], ['jpeg', jpg]]) {
     await app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: target }); }, file);
     await menu('export'); await page.locator('#export-format').selectOption(format); await page.locator('#export-form button[type=submit]').click();
@@ -105,7 +113,7 @@ test('取消操作保留未保存修改，导入图片、变换、重命名和�
   await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, imagePath);
   await menu('import'); await expect(page.locator('#layer-count')).toHaveText('3 个图层');
   expect(await pixel(640, 400)).toEqual([255, 0, 0, 255]);
-  await edit('layer-x', 100); await edit('layer-y', 100); await edit('layer-scale', 200);
+  await edit('layer-x', 100); await edit('layer-y', 100); await edit('property-width', 200);
   expect(await pixel(150, 150)).toEqual([255, 0, 0, 255]);
   expect((await pixel(640, 400))[3]).toBe(0);
   await page.locator('.layer-row.active .layer-name span').dblclick();
@@ -173,7 +181,7 @@ test('纸张预设、单位和方向转换、保存预设、真实创建及分�
   await app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: target }); }, file);
   await menu('save'); await expect(page.locator('#document-name')).toHaveText('打印项目');
   const saved = JSON.parse(await fs.readFile(file, 'utf8'));
-  expect(saved.version).toBe(8); expect(saved.resolution).toBe(300); expect(saved.colorSpace).toBe('sRGB');
+  expect(saved.version).toBe(15); expect(saved.resolution).toBe(300); expect(saved.colorSpace).toBe('sRGB');
   for (const format of ['png', 'jpeg']) {
     const output = test.info().outputPath('300ppi.' + format);
     await app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: target }); }, output);
@@ -282,7 +290,7 @@ test('裁剪、画布锚点扩展、图像重采样保留文字、尺寸撤销�
   await menu('imageSize'); await page.locator('#size-width').fill('640'); await expect(page.locator('#size-height')).toHaveValue('400');
   await page.locator('#size-resolution').fill('300'); await page.locator('#size-form button[type=submit]').click();if(!(await page.locator('#size-error').isVisible()))await expect(page.locator('#size-dialog')).toBeHidden();
   expect(await page.locator('#canvas-wrap').evaluate(c => [parseInt(c.style.width), parseInt(c.style.height)])).toEqual([640, 400]);
-  await expect(page.locator('#layer-type')).toHaveText('文字图层'); await expect(page.locator('#layer-scale')).toHaveValue('50');
+  await expect(page.locator('#layer-type')).toHaveText('文字'); await expect(page.locator('#layer-scale')).toHaveValue('50');
   await expect(page.locator('#layer-x')).toHaveValue('100'); await expect(page.locator('#dimensions')).toContainText('300 ppi');
   const file = test.info().outputPath('尺寸.ccomp');
   await app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: target }); dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] }); }, file);
@@ -316,27 +324,44 @@ test('图像调整实时预览、取消保持保存状态、选区灰度和单�
   await menu('redo'); await expect.poll(async () => { const p = await pixel(300, 300); return p[0] === p[1] && p[1] === p[2]; }).toBe(true);
 });
 
+// Flattening rounds premultiplied channels once to 8-bit values.
+async function expectFlattenedPixels(before) {
+  await displayImage();
+  const delta = await page.locator('#canvas').evaluate(async (canvas, url) => {
+    const image = new Image(); image.src = url; await image.decode();
+    if (image.width !== canvas.width || image.height !== canvas.height) return Infinity;
+    const ref = document.createElement('canvas'); ref.width = canvas.width; ref.height = canvas.height;
+    ref.getContext('2d').drawImage(image, 0, 0);
+    const pixels = c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const a = pixels(ref), b = pixels(canvas);
+    let max = 0;
+    for (let i=0;i<a.length;i++) max = Math.max(max, Math.abs(a[i]-b[i]));
+    return max;
+  }, before);
+  expect(delta).toBeLessThanOrEqual(1);
+}
+
 test('选区渐变、向下合并、混合模式合并保持画面、文字栅格化', async () => {
   await page.locator('#color').fill('#ff0000'); await menu('fillSelection');
   await page.locator('[data-tool=select]').click(); await drag(200, 200, 600, 400);
-  await page.locator('[data-tool=gradient]').click(); await page.locator('#color').fill('#0000ff'); await page.locator('#gradient-color').fill('#ffffff');
+  await page.locator('[data-tool=gradient]').click(); await page.locator('#color').fill('#0000ff'); await page.locator('#gradient-preset').selectOption('foreground-background');
   await drag(200, 300, 600, 300);
   await expect(page.locator('#layer-count')).toHaveText('2 个图层');
   expect(await pixel(150, 300)).toEqual([255, 0, 0, 255]);
   const center = await pixel(400, 300); expect(center[0]).toBeGreaterThan(120); expect(center[0]).toBeLessThan(140); expect(center[2]).toBe(255);
-  await edit('layer-opacity', 50); const before = await displayImage(); await menu('mergeDown');
-  await expect(page.locator('#layer-count')).toHaveText('1 个图层'); expect(await displayImage()).toBe(before);
+  await menu('actual'); await edit('layer-opacity', 50); const before = await displayImage(); await menu('mergeDown');
+  await expect(page.locator('#layer-count')).toHaveText('1 个图层'); await expectFlattenedPixels(before);
   await menu('undo'); await expect(page.locator('#layer-count')).toHaveText('2 个图层');
   await page.locator('#blend').selectOption('multiply'); await menu('mergeDown'); await expect(page.locator('#toast')).toContainText('正常混合');
   const blendBefore = await displayImage(); await menu('mergeVisible');
-  await expect(page.locator('#layer-count')).toHaveText('1 个图层'); expect(await displayImage()).toBe(blendBefore);
+  await expect(page.locator('#layer-count')).toHaveText('1 个图层'); await expectFlattenedPixels(blendBefore);
   await page.locator('[data-tool=text]').click(); const p = await at(700, 450); await page.mouse.click(p.x, p.y);
   await edit('text-content','中文栅格化');
   await page.locator('#canvas').evaluate(c => { window.testTextPixels = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; }); await menu('rasterize');
-  await expect(page.locator('#layer-type')).toHaveText('像素图层');
+  await expect(page.locator('#layer-type')).toHaveText('像素');
   const diff = await page.locator('#canvas').evaluate(c => { const a = window.testTextPixels, b = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let count = 0, max = 0, x1 = c.width, y1 = c.height, x2 = 0, y2 = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) { count++; max = Math.max(max, Math.abs(a[i] - b[i])); const p = Math.floor(i / 4); x1 = Math.min(x1, p % c.width); y1 = Math.min(y1, Math.floor(p / c.width)); x2 = Math.max(x2, p % c.width); y2 = Math.max(y2, Math.floor(p / c.width)); } return { count, max, x1, y1, x2, y2 }; });
-  expect(diff).toEqual({ count: 0, max: 0, x1: 1280, y1: 800, x2: 0, y2: 0 });
-  await menu('undo'); await expect(page.locator('#layer-type')).toHaveText('文字图层');
+  expect(diff).toMatchObject({ count: 0, max: 0, x2: 0, y2: 0 });
+  await menu('undo'); await expect(page.locator('#layer-type')).toHaveText('文字');
 });
 
 test('Windows 剪贴板复制选区并粘贴为图层，最小窗口工具可见', async () => {
@@ -360,6 +385,7 @@ test('Windows 剪贴板复制选区并粘贴为图层，最小窗口工具可见
 
 test('蒙版黑白绘画、撤销、浓度、链接移动、保存重开和应用', async () => {
   await page.locator('#color').fill('#ff0000'); await page.locator('[data-tool=rect]').click(); await drag(100,100,400,400);
+  const layerX = Number(await page.locator('#layer-x').inputValue());
   await menu('addMask'); await expect(page.locator('#edit-target-label')).toContainText('蒙版');
   await page.locator('[data-tool=brush]').click(); await edit('brush-size', 50); await drag(200,250,300,250);
   expect((await pixel(250,250))[3]).toBe(0); expect((await pixel(250,200))[3]).toBe(255);
@@ -374,12 +400,12 @@ test('蒙版黑白绘画、撤销、浓度、链接移动、保存重开和应�
   await page.locator('.layer-row.active [data-target=image]').click(); await edit('layer-x', 20);
   const file = test.info().outputPath('蒙版.ccomp');
   await app.evaluate(({ dialog }, target) => { dialog.showSaveDialog = async () => ({ canceled:false, filePath:target }); },file);
-  await menu('save'); const first = JSON.parse(await fs.readFile(file,'utf8')); expect(first.layers[1].mask.x).toBe(-80);
+  await menu('save'); const first = JSON.parse(await fs.readFile(file,'utf8')); expect(first.layers[1].mask.x).toBe(20 - layerX);
   await page.locator('.layer-row.active .mask-thumb').click(); await menu('linkMask'); await edit('layer-x', 40);
   await menu('save'); const second = JSON.parse(await fs.readFile(file,'utf8')); expect(second.layers[1].x).toBe(20); expect(second.layers[1].mask.x).toBe(40); expect(second.layers[1].mask.linked).toBe(false);
-  const before = await displayImage();
+  await menu('actual'); const before = await displayImage();
   await app.evaluate(({ dialog }, target) => { dialog.showOpenDialog = async () => ({ canceled:false, filePaths:[target] }); },file);
-  await menu('open'); expect(await displayImage()).toBe(before);
+  await menu('open'); await menu('actual'); expect(await displayImage()).toBe(before);
   await menu('applyMask'); await expect(page.locator('.layer-row.active .mask-thumb')).toHaveCount(0);
   expect(await displayImage()).toBe(before); await menu('undo'); await expect(page.locator('.layer-row.active .mask-thumb')).toHaveCount(1);
 });

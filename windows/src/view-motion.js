@@ -1,4 +1,5 @@
 import {renderCacheContext} from './render-cache-context.mjs';
+import {hasEffects} from './effect-model.mjs';
 import {createRenderPlan} from './render-plan.mjs';
 import {compactFilters} from './beauty-assets.mjs';
 import {canvas,pixelRevision,renderBounds} from './editor.js';
@@ -56,7 +57,17 @@ export function setupViewMotion(state) {
   function affectedBoxes(p,g){
     const plan=createRenderPlan(p),result=plan.affectedLayers(g.originals.map(item=>(item.owner||item.layer).id));
     if(result.fullFrame)return[{x:0,y:0,width:p.width,height:p.height}];
-    return result.layers.filter(l=>l.visible!==false&&l.opacity!==0).map(l=>renderBounds(l,{...p,_renderPlan:plan}));
+    // Ancestors are dependencies, but a plain group does not expand the
+    // dirty rectangle to include all of its stationary siblings.
+    const moved=new Set(g.originals.map(item=>(item.owner||item.layer).id));
+    // A stationary clipping layer contributes only inside its base. The
+    // union of old and new base bounds already covers those pixels.
+    const clipped=new Set();
+    for(const id of moved)for(const layer of plan.nodes.get(id)?.unit?.clipped||[]){
+      if(!moved.has(layer.id)&&!hasEffects(layer))clipped.add(layer.id);
+    }
+    return result.layers.filter(l=>l.visible!==false&&l.opacity!==0&&!clipped.has(l.id)&&
+      (l.type!=='group'||moved.has(l.id)||l.artboard||l.mask?.enabled||hasEffects(l)||l.clipping)).map(l=>renderBounds(l,{...p,_renderPlan:plan}));
   }
   function clearDrag(){if(drag){if(drag.preview)releasePreview(drag.project,drag.preview);drag=null;}}
   function renderDrag(p,view){

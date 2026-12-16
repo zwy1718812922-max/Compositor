@@ -19,6 +19,9 @@ jobs:
           cache: npm
           cache-dependency-path: windows/package-lock.json
       - run: npm ci
+      - name: Prepare desktop for Electron tests
+        shell: pwsh
+        run: ../windows-qt/scripts/prepare-ci-desktop.ps1
       - run: npm test
       - run: npm run dist
       - uses: actions/upload-artifact@v4
