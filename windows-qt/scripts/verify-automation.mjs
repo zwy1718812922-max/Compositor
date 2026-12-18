@@ -19,7 +19,11 @@ try{
  const {tools}=await client.listTools();assert.equal(tools.length,9);
  const guide=await client.readResource({uri:'compositor://guide'});assert(guide.contents[0].text.length>100);assert(guide.contents[0].text.includes('C++/Qt'));
  async function invoke(name,args){const result=await client.callTool({name,arguments:args});const text=result.content.find(c=>c.type==='text')?.text;const value=JSON.parse(text);calls.push({name,ok:!result.isError,code:value.code});return {result,value};}
- let {value}=await invoke('list_documents',{});assert(value.documents.length>=1);const original=value.activeDocumentId;
+ // The native home screen starts without an active document.
+ let {value}=await invoke('create_document',{operationId:'create-baseline',name:'MCP baseline',width:64,height:64,background:'#ffffff'});
+ const original=value.documentId;assert(original);
+ ({value}=await invoke('list_documents',{}));assert.equal(value.activeDocumentId,original);
+ assert(value.documents.some(doc=>doc.documentId===original));
  ({value}=await invoke('create_document',{operationId:'create-1',name:'原生 MCP 测试',width:160,height:120,background:'#204060'}));const id=value.documentId;assert.notEqual(id,original);assert.equal(value.dirty,true);
  const createRevision=value.revision;
  ({value}=await invoke('get_document',{documentId:id}));assert.equal(value.width,160);assert.equal(value.height,120);

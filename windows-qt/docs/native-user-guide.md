@@ -1,12 +1,12 @@
 # Prism Photo Studio 使用说明
 
-本页说明原生编辑器的已有操作。完整迁移的验收进度及未解决差异见CURRENT_NATIVE_STATUS.md和feature-matrix.md；候选包不是完成验收的正式发行版。
+本页说明原生编辑器的已有操作。与其他版本的功能差异见[迁移进度](CURRENT_NATIVE_STATUS.md)和[功能对照表](feature-matrix.md)。
 
 ## 启动与文件保护
 
-解压便携ZIP后运行“PrismPhotoStudio.exe”。Qt、图片插件、中文翻译和MSVC运行库随包，不需要安装WebView2或Electron。保留整个解压目录，不能只复制EXE。
+使用安装版时，关闭程序后运行 Setup 安装包。使用便携版时，完整解压 ZIP 后运行“PrismPhotoStudio.exe”。Qt、图片插件、中文翻译和MSVC运行库随包，不需要安装WebView2或Electron。保留整个解压目录，不能只复制EXE。
 
-普通启动的配置与恢复资料位于本机AppLocalDataLocation的Compositor/CompositorNative子目录，与程序目录分离。测试时用命令行 `--profile <绝对目录>` 指定独立位置。不要让两个实例使用同一profile。候选Setup默认选择独立的CompositorZH-Native目录；已有安装通过原目录升级，保留用户配置。
+普通启动的配置与恢复资料位于本机AppLocalDataLocation的Compositor/CompositorNative子目录，与程序目录分离。测试时用命令行 `--profile <绝对目录>` 指定独立位置。不要让两个实例使用同一profile。安装包默认选择独立的CompositorZH-Native目录；已有安装通过原目录升级，保留用户配置。
 
 先使用工程副本。普通工程保存为 `.ccompx` v19。命名选区的 Base64 编码总量超过 8 MiB 时使用 v20，旧版无法打开 v20。需要在旧版继续工作时请先另存副本。旧`.ccomp` v1–v15可以读取，可通过另存为显式输出v15。保存、导出和检查点不是同一件事，确认正式保存路径和dirty标记。恢复资料打开为未保存副本，不能据此声称原文件已经更新。
 

@@ -1,35 +1,49 @@
-# Compositor
+# Prism Photo Studio · Compositor
 
-这是基于 [robbietilton/Compositor](https://github.com/robbietilton/Compositor) 开发的中文 Windows 移植仓库，同时保留原版 macOS 源码。项目采用 [MIT 许可证](LICENSE)，第三方依赖的许可见 [第三方声明](windows-qt/licenses/THIRD_PARTY_NOTICES.md)。
+**Windows x64 中文图像编辑器**，适合修图、分层合成和海报排版。可以打开 PSD 继续编辑，把图层、蒙版和文字保存在本地工程中，再按交付需要导出图片或 PSD。
 
-## Prism Photo Studio 0.18.33 · Windows 原生版
+[**下载安装包 · 0.18.34**](https://github.com/zwy1718812922-max/Compositor/releases/download/windows-v0.18.34/PrismPhotoStudio-0.18.34-x64-Native-Setup.exe)　·　[更新说明与校验文件](https://github.com/zwy1718812922-max/Compositor/releases/tag/windows-v0.18.34)　·　[使用指南](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.34/windows-qt/docs/native-user-guide.md)　·　[报告问题](https://github.com/zwy1718812922-max/Compositor/issues)
 
-本分支的 [windows-qt](windows-qt) 使用 C++20 和 Qt 6 Widgets，支持分层合成、绘画、蒙版、文字、选区、PSD 导入导出和大型图像的分块处理。
+Prism Photo Studio is a native Windows image editor based on [Compositor](https://github.com/robbietilton/Compositor). Built with C++20 and Qt 6, it supports layered editing, masks, painting and PSD import/export. The Windows interface is in Simplified Chinese.
+
+## 开始使用
+
+1. 关闭正在运行的 Prism Photo Studio，运行上方安装包。已有原生版可安装到原目录。日常编辑无需安装 Qt、Node.js 或 Electron。
+2. 打开图片或 PSD。按住空格拖动画布，使用 <kbd>Alt</kbd> + 滚轮缩放，按 <kbd>Ctrl</kbd> + <kbd>T</kbd> 变换图层。
+3. 先另存为 `.ccompx`，保留可编辑的原稿。导出 PSD 前查看兼容性提示，部分效果或图层需要合并。
+
+## 编辑功能
+
+| 工作场景 | 可用工具 |
+| --- | --- |
+| 抠图与合成 | 选区、图层蒙版、混合模式、图层组、边缘调整 |
+| 照片处理 | 曲线、色彩分级、白平衡、可编辑滤镜、修复工具 |
+| 设计与排版 | 中文段落文字、文字变形、钢笔曲线、矢量形状、画板和参考线 |
+| 大图编辑 | 分块处理、优先显示当前视口、后台准备缩略图、按需释放缓存 |
+
+**查看缓存**　打开「文件 → 内存、显存与磁盘缓存」，查看编辑器管理的像素分页、OpenGL 纹理和临时磁盘用量。释放内存可能增加磁盘占用。清理闲置缓存会保留当前编辑、撤销记录和恢复副本。
+
+**工程兼容性**　普通工程使用 [v19](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.34/docs/windows-format-v19.md)。命名选区的 PNG 经 Base64 编码后合计超过 8 MiB 时使用 [v20](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.34/docs/windows-format-v20.md)，需要 0.18.33 或更新版本。升级前请备份重要工程。
+
+## 源码与贡献
+
+Windows 原生版在 [codex/qt-native-migration](https://github.com/zwy1718812922-max/Compositor/tree/codex/qt-native-migration/windows-qt) 分支持续开发。[本次发行源码](https://github.com/zwy1718812922-max/Compositor/tree/windows-v0.18.34/windows-qt) 与安装包对应。
 
 ```sh
 git clone --branch codex/qt-native-migration https://github.com/zwy1718812922-max/Compositor.git
 cd Compositor
 ```
 
-- [Windows 构建与启动](windows-qt/README.md)
-- [编辑器使用说明](windows-qt/docs/native-user-guide.md)
-- 工程默认使用 [.ccompx v19](docs/windows-format-v19.md)，大型命名选区使用 [v20](docs/windows-format-v20.md)。旧版本无法打开 v20。导出 PSD 前请保留原生工程，部分图层需要合并。
+- [构建与测试](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.34/windows-qt/README.md) · [Qt 原生 CI](https://github.com/zwy1718812922-max/Compositor/actions/workflows/windows-native.yml?query=branch%3Acodex%2Fqt-native-migration) · [工程格式](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.34/docs/windows-format-v20.md)
+- 提交问题时请附上应用版本、Windows 版本、复现步骤和预期结果。遇到大图卡顿时，请补充画布尺寸、图层数和具体操作。请勿上传含隐私的原稿或密钥。
+- 项目沿用上游 [MIT 许可证](LICENSE)，保留原作者版权声明。第三方组件见[许可清单](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.34/windows-qt/licenses/THIRD_PARTY_NOTICES.md)。
 
-## 旧版 Windows 客户端
+## 其他版本
 
-支持分层 PSD、文字、蒙版、FX、多文档、矢量形状、画板、CMYK 和独立安装的本地 AI 抠图组件。功能及兼容范围见 [Windows 使用说明](windows/README.zh-CN.md)。
+[旧版 Windows 客户端](windows/README.zh-CN.md) 使用 WebView2 或 Electron。原版 macOS 的下载和构建方式见下方上游说明。
 
-安装 Node.js 后，可从源码启动 Electron 兼容版：
-
-```sh
-cd windows
-npm ci
-npm start
-```
-
-Windows 轻量版的构建方式见 [Windows 使用说明](windows/README.zh-CN.md)。本地版本管理说明见 [Git 工作流程](docs/git-workflow.zh-CN.md)。
-
-## 原版 macOS 项目说明
+<details>
+<summary>原版 Compositor · macOS 安装、功能与构建说明</summary>
 
 以下为上游项目的介绍与安装信息；链接指向原作者发布的 macOS 版本。
 
@@ -142,3 +156,5 @@ It needs, all kept outside this repository:
 MIT — see [LICENSE](LICENSE).
 
 中文许可说明见 [开源许可说明](docs/license.zh-CN.md)。原项目版权声明保留；Windows 移植及后续修改同样采用 MIT 许可证，第三方组件遵循各自许可证。
+
+</details>

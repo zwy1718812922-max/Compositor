@@ -1,4 +1,4 @@
-# Prism Photo Studio 0.18.33
+# Prism Photo Studio 0.18.34
 
 Windows x64 原生编辑器，使用 C++20 和 Qt Widgets。参考[用户指南](docs/native-user-guide.md)和[第三方声明](licenses/THIRD_PARTY_NOTICES.md)。
 
