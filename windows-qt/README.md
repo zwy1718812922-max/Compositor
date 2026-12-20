@@ -1,6 +1,6 @@
-# Prism Photo Studio · Qt 开发分支
+# Prism Photo Studio 0.18.35 · Windows x64
 
-本分支在 0.18.34 基础上新增[制作与交付工具](docs/native-user-guide.md)和 [v21 工程扩展](../docs/windows-format-v21.md)。不要使用 0.18.34 安装包打开 v21 工程。
+0.18.35 新增[制作与交付工具](docs/native-user-guide.md)和 [v21 工程扩展](../docs/windows-format-v21.md)。不要使用 0.18.34 安装包打开 v21 工程。
 
 Windows x64 原生编辑器，使用 C++20 和 Qt Widgets。参考[用户指南](docs/native-user-guide.md)和[第三方声明](licenses/THIRD_PARTY_NOTICES.md)。
 
