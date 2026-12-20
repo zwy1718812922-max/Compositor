@@ -3,6 +3,7 @@
 #include "render/compositor.h"
 #include "render/gpu-compositor.h"
 #include <QDialog>
+#include <QDir>
 #include <QGroupBox>
 #include <QGridLayout>
 #include <QProgressBar>
@@ -55,8 +56,19 @@ void MainWindow::cacheManager(){
         QStringLiteral("统计合成器的纹理和帧缓冲。CPU 绘制时可能为零。需要时自动重建。"),GpuCompositor::CacheBudget);
     const auto disk=meter(QStringLiteral("磁盘 · 临时分页"),QStringLiteral("disk"),QStringLiteral("清理闲置缓存"),
         QStringLiteral("回收闲置效果和无引用的临时页。正在使用的像素、撤销记录和恢复副本会保留。"),PagePool::DiskBudget);
+    auto *purge=new QPushButton(QStringLiteral("清除持久化首屏缓存（上限 256 MiB）"),dialog);
+    purge->setObjectName(QStringLiteral("purge-viewports"));layout->addWidget(purge);
     auto *status=new QLabel(QStringLiteral("每秒刷新，仅统计应用管理的缓存。"),dialog);
     status->setWordWrap(true);status->setObjectName(QStringLiteral("cache-status"));layout->addWidget(status);
+    connect(purge,&QPushButton::clicked,dialog,[this,status]{
+        QDir root(studioPath(QStringLiteral("viewports")));
+        qint64 bytes=0;
+        for(const auto &entry:root.entryInfoList({QStringLiteral("*.png")},QDir::Files|QDir::NoSymLinks)){
+            const auto size=entry.size();
+            if(entry.completeBaseName().size()==64&&QFile::remove(entry.absoluteFilePath()))bytes+=size;
+        }
+        status->setText(QStringLiteral("已清除 %1 首屏缓存。").arg(amount(bytes)));
+    });
     auto *closeButton=new QPushButton(QStringLiteral("关闭"),dialog);
     connect(closeButton,&QPushButton::clicked,dialog,&QDialog::close);layout->addWidget(closeButton,0,Qt::AlignRight);
     const auto refresh=[memory,gpu,disk]{

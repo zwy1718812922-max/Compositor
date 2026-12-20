@@ -127,6 +127,7 @@ CloudAiPayload cloudAiPayload(const CloudAiConfig &c,const CloudAiRequest &r){
     if(!r.quality.isEmpty()){if(!cloudAiQualities(c).contains(r.quality))fail(QStringLiteral("所选模型不支持此质量档位"));body[s("quality")]=r.quality;}
     if(!r.complexity.isEmpty()){if(!cloudAiSupportsComplexity(c)||!QStringList{s("low"),s("medium"),s("high")}.contains(r.complexity))fail(QStringLiteral("所选模型不支持此复杂度"));body[s("complexity")]=r.complexity;}
     if(imageFamily(c.model,s("gpt-image-2"))||extendedImage(c.model)){const auto limits=imageLimits(c);const qint64 pixels=qint64(r.size.width())*r.size.height();if(r.size.width()%16||r.size.height()%16||std::max(r.size.width(),r.size.height())>limits.edge||pixels<limits.minimumPixels||pixels>limits.maximumPixels||double(std::max(r.size.width(),r.size.height()))/std::min(r.size.width(),r.size.height())>3)fail(QStringLiteral("生成尺寸不符合当前 OpenAI 模型限制"));}
+    if(r.automaticSize)body[s("size")]=s("auto");
     if(!references.isEmpty()){QJsonArray images;for(const auto &reference:references)images.append(QJsonObject{{s("image_url"),reference}});body[s("images")]=images;return {s("/images/edits"),body};}
     return {s("/images/generations"),body};
 }

@@ -6,6 +6,10 @@
 
 Prism Photo Studio is a native Windows image editor based on [Compositor](https://github.com/robbietilton/Compositor). Built with C++20 and Qt 6, it supports layered editing, masks, painting and PSD import/export. The Windows interface is in Simplified Chinese.
 
+## Qt 开发分支新增功能
+
+以下功能尚未包含在上方 0.18.34 安装包中。按 [构建说明](windows-qt/README.md) 启动后，打开「文件 → 制作与交付」。[操作指南](windows-qt/docs/native-user-guide.md) 介绍了历史快照、可编辑展板排版、混合文字、链接素材、批量智能滤镜、PDF/X-4 输出和 AI 队列。使用混合文字或链接素材时，工程将写为 [v21](docs/windows-format-v21.md)，旧版本无法打开，请先保留原件。
+
 ## 开始使用
 
 1. 关闭正在运行的 Prism Photo Studio，运行上方安装包。已有原生版可安装到原目录。日常编辑无需安装 Qt、Node.js 或 Electron。

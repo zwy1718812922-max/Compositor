@@ -9,7 +9,7 @@
 
 namespace compositor {
 struct CloudAiConfig { QString provider, endpoint, model; };
-struct CloudAiRequest { QString prompt; QSize size; QByteArray png; QSize inputSize; QByteArray regionGuidePng; QString quality,complexity,background; std::vector<QByteArray> extraReferencePngs; };
+struct CloudAiRequest { QString prompt; QSize size; QByteArray png; QSize inputSize; QByteArray regionGuidePng; QString quality,complexity,background; std::vector<QByteArray> extraReferencePngs; bool automaticSize=false; };
 struct CloudAiPayload { QString path; QJsonObject body; };
 // Only the safe summary is exposed through what() and diagnostic logs. The
 // redacted provider explanation is delivered to the requesting panel in memory.

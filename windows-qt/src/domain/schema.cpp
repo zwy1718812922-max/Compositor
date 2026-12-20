@@ -36,6 +36,26 @@ void validateLayerDetails(const QJsonObject &l,int version){const auto type=l.va
     if(l.contains(s("parentId")))require(l.value(s("parentId")).isNull()||l.value(s("parentId")).isString(),"Invalid parent reference");
     if(version<4)for(auto key:{"styles","fillOpacity","textMode","textRasterCache"})require(!l.contains(s(key)),"Layer feature requires v4");if(l.contains(s("fillOpacity")))require(number(l.value(s("fillOpacity")),0,1),"Invalid fill opacity");
     if(l.contains(s("psdEffects")))require(QJsonDocument(l.value(s("psdEffects")).toObject()).toJson(QJsonDocument::Compact).size()<=(version>=18?1024*1024:65536),"PSD metadata too large");
+    if(l.contains(s("textRuns"))){
+        const auto runs=l.value(s("textRuns")).toArray();
+        require(type==s("text")&&l.value(s("textRuns")).isArray()&&runs.size()<=512,"Invalid typography");
+        int end=0;
+        for(auto value:runs){
+            const auto run=value.toObject();
+            const auto start=run.value(s("start")).toInt(-1),length=run.value(s("length")).toInt();
+            require(start>=end&&start<=10000&&length>0&&length<=10000&&start+length<=l.value(s("text")).toString().size(),"Invalid text range");
+            for(auto it=run.begin();it!=run.end();++it){
+                const auto key=it.key();
+                if(key==s("font")||key==s("psdFont"))require(it.value().isString()&&it.value().toString().size()<=256,"Invalid run font");
+                else if(key==s("bold")||key==s("italic")||key==s("underline")||key==s("strike"))require(it.value().isBool(),"Invalid run flag");
+                else if(key==s("fontWeight"))require(number(it.value(),1,1000),"Invalid run weight");
+                else if(key==s("color"))require(QRegularExpression(s("^#[0-9a-fA-F]{6}$")).match(it.value().toString()).hasMatch(),"Invalid run color");
+                else require(key==s("start")||key==s("length")||key==s("fontSize"),"Unknown run property");
+            }
+            if(run.contains(s("fontSize")))require(number(run.value(s("fontSize")),1,1000),"Invalid run size");
+            end=start+length;
+        }
+    }
     if(l.contains(s("textOptions"))){require(version>=17&&type==s("text")&&l.value(s("textOptions")).isObject(),"Language options require v17 text");const auto options=l.value(s("textOptions")).toObject();choices(options,"eastAsianSpacing",{s("standard"),s("proportional"),s("half")},true);choices(options,"digits",{s("latin"),s("arabic"),s("extended")},true);for(auto key:{"kerning","ligatures","contextual"})optionalBool(options,key);}
     if(l.contains(s("textWarp"))){require(type==s("text")&&l.value(s("textWarp")).isObject(),"Text warp requires text layer");const auto w=l.value(s("textWarp")).toObject();choices(w,"style",{s("none"),s("arc"),s("arch"),s("flag"),s("wave"),s("bulge")});require(number(w.value(s("bend")),-100,100)&&number(w.value(s("horizontal")),-100,100)&&number(w.value(s("vertical")),-100,100),"Invalid text warp parameters");}
     if(l.contains(s("smartObject"))){require(version>=17&&type==s("raster"),"Smart objects require v17 raster");const auto object=l.value(s("smartObject")).toObject();require(!object.value(s("id")).toString().isEmpty()&&object.value(s("id")).toString().size()<=255&&object.value(s("name")).toString().size()<=4096&&object.value(s("descriptor")).isObject()&&QJsonDocument(object).toJson(QJsonDocument::Compact).size()<=(version>=18?1024*1024:65536),"Invalid smart object metadata");const auto quad=object.value(s("quad")).toArray();require(quad.size()==8,"Invalid smart object quadrilateral");for(const auto &v:quad)require(number(v,-1000000,1000000),"Invalid smart object coordinates");if(object.contains(s("affineQuad"))){const auto affine=object.value(s("affineQuad")).toArray();require(affine.size()==8,"Invalid affine smart object placement");for(const auto &v:affine)require(number(v,-1000000,1000000),"Invalid affine smart object coordinate");}}

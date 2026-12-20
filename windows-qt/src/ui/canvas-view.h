@@ -210,6 +210,7 @@ public:
     QPlainTextEdit *textEditor()const{return textEditor_;}
     QTransform textEditorTransform()const;
     double zoom() const { return zoom_; }
+    void primeViewport();
     void setZoom(double scale,QPointF anchor);
     QRectF visibleDocumentRectF()const;
     void centerDocumentPoint(QPointF documentPoint);

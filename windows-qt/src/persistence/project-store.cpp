@@ -69,11 +69,11 @@ static TiledImage decode(QByteArray bytes, QSize size, const std::shared_ptr<Pag
 }
 qint64 ProjectStore::loadReservation(const QString &path){
     QFile file(path);require(file.open(QIODevice::ReadOnly),"Cannot open project");const auto signature=file.read(8);
-    if(signature=="CCOMP16\n"||signature=="CCOMP17\n"||signature=="CCOMP18\n"||signature=="CCOMP19\n"||signature=="CCOMP20\n"){
+    if(signature=="CCOMP16\n"||signature=="CCOMP17\n"||signature=="CCOMP18\n"||signature=="CCOMP19\n"||(signature=="CCOMP20\n"||signature=="CCOMP21\n")){
         require(file.size()>=56&&file.seek(file.size()-48),"Truncated container");const auto footer=file.read(48);require(footer.size()==48,"Truncated footer");const auto bytes=qFromLittleEndian<quint64>(footer.constData());require(bytes<=32LL*1024*1024,"Manifest exceeds workspace");
         // Up to 32 MiB of decoded rows, bounded PNG/I/O buffers and JSON copies.
         const auto normal=96LL*1024*1024+qint64(bytes)*6;
-        return signature=="CCOMP20\n"?std::min<qint64>(512LL*1024*1024,normal+256LL*1024*1024):normal;
+        return (signature=="CCOMP20\n"||signature=="CCOMP21\n")?std::min<qint64>(512LL*1024*1024,normal+256LL*1024*1024):normal;
     }
     require(file.size()<=1024LL*1024*1024,"Legacy project exceeds workspace");return 96LL*1024*1024+file.size()*6;
 }
@@ -81,8 +81,8 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool,
     const auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("Project load canceled");};check();
     QFile file(path); require(file.open(QIODevice::ReadOnly), "Cannot open project");
     const auto signature=file.read(8);
-    const bool container = signature == QByteArrayLiteral("CCOMP16\n") || signature == QByteArrayLiteral("CCOMP17\n") || signature == QByteArrayLiteral("CCOMP18\n") || signature == QByteArrayLiteral("CCOMP19\n") || signature == QByteArrayLiteral("CCOMP20\n");
-    const int containerVersion=signature==QByteArrayLiteral("CCOMP20\n")?20:signature==QByteArrayLiteral("CCOMP19\n")?19:signature==QByteArrayLiteral("CCOMP18\n")?18:signature==QByteArrayLiteral("CCOMP17\n")?17:16;
+    const bool container = signature == QByteArrayLiteral("CCOMP16\n") || signature == QByteArrayLiteral("CCOMP17\n") || signature == QByteArrayLiteral("CCOMP18\n") || signature == QByteArrayLiteral("CCOMP19\n") || signature == QByteArrayLiteral("CCOMP20\n") || signature == QByteArrayLiteral("CCOMP21\n");
+    const int containerVersion=signature=="CCOMP21\n"?21:signature==QByteArrayLiteral("CCOMP20\n")?20:signature==QByteArrayLiteral("CCOMP19\n")?19:signature==QByteArrayLiteral("CCOMP18\n")?18:signature==QByteArrayLiteral("CCOMP17\n")?17:16;
     QJsonObject project; QHash<QString, QJsonObject> assets;
     if (container) {
         require(file.size() >= 56 && file.seek(file.size() - 48), "Truncated container");
@@ -121,7 +121,9 @@ Snapshot ProjectStore::load(const QString &path, std::shared_ptr<PagePool> pool,
         QJsonParseError error; project = QJsonDocument::fromJson(file.readAll(), &error).object();
         require(error.error == QJsonParseError::NoError && project.value(s("version")).toInt() <= 15, "Invalid legacy JSON");
     }
-    if(container&&containerVersion==20){
+    const bool extended=container&&containerVersion==21;
+    if(extended)project[s("version")]=19;
+    if(container&&(containerVersion==20||(extended&&project.take(s("selectionAssets")).toBool()))){
         auto entries=project.value(s("savedSelections")).toArray();
         require(!entries.isEmpty()&&entries.size()<=64,"Invalid saved selection count");
         QHash<QString,QString> decoded;
@@ -203,7 +205,7 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
                 !(adjustment.value(s("kind"))==s("gradientMap")&&(values.contains(s("midColor"))||values.value(s("reverse")).toBool())),"高级文字或调色功能需要 .ccompx 工程。");
         }
     }
-    if(legacy)for(const auto &layer:snapshot.layers)require(layer.attachments.isEmpty()&&!layer.properties.contains(s("smartObject"))&&!layer.properties.contains(s("textBlendGamma"))&&!layer.properties.contains(s("textOptions")),"Smart objects and advanced text require .ccompx; rasterize them before saving legacy .ccomp");
+    if(legacy)for(const auto &layer:snapshot.layers)require(layer.attachments.isEmpty()&&!layer.properties.contains(s("smartObject"))&&!layer.properties.contains(s("textRuns"))&&!layer.properties.contains(s("textBlendGamma"))&&!layer.properties.contains(s("textOptions")),"Smart objects and advanced text require .ccompx; rasterize them before saving legacy .ccomp");
 
     if(legacy)for(const auto &layer:snapshot.layers)for(const auto &value:layer.properties.value(s("styles")).toObject()){const auto effect=value.toObject();require(!effect.contains(s("additional"))&&!effect.contains(s("_psd"))&&!effect.contains(s("fxContour"))&&!effect.contains(s("strokeFill"))&&!effect.contains(s("gradientScale"))&&!effect.contains(s("noise")),"Advanced layer effects require .ccompx; legacy .ccomp cannot retain their appearance");}
     if(legacy)for(const auto &layer:snapshot.layers){require(layer.properties.value(s("adjustment")).toObject().value(s("values")).toObject().value(s("interpolation"))!=s("smooth"),"Smooth curves require .ccompx; legacy .ccomp would change their appearance");for(const auto &filter:layer.properties.value(s("filters")).toArray())require(filter.toObject().value(s("values")).toObject().value(s("interpolation"))!=s("smooth"),"Smooth curves require .ccompx");}
@@ -215,7 +217,10 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
     for(const auto &item:selections)encodedSize+=item.toObject().value(s("png")).toString().size();
     // Preserve v19 compatibility for ordinary projects. Large masks live outside the bounded manifest.
     const bool assetSelections=!legacy&&encodedSize>8LL*1024*1024;
-    if (!legacy) write(assetSelections?QByteArrayLiteral("CCOMP20\n"):QByteArrayLiteral("CCOMP19\n"));
+    const bool extended=std::any_of(snapshot.layers.begin(),snapshot.layers.end(),[](const Layer &l){
+        return l.properties.contains(s("textRuns"))||l.properties.value(s("smartObject")).toObject().contains(s("linkedFile"));
+    });
+    if (!legacy) write(extended?QByteArrayLiteral("CCOMP21\n"):assetSelections?QByteArrayLiteral("CCOMP20\n"):QByteArrayLiteral("CCOMP19\n"));
     QJsonArray index, layers; QHash<QByteArray, QJsonObject> stored;
     for (const auto &layer : snapshot.layers) {
         auto props = layer.properties;
@@ -257,13 +262,14 @@ void ProjectStore::save(const QString &path, const Snapshot &snapshot, bool lega
         }
         project[s("savedSelections")]=selections;project[s("version")]=20;
     }
+    if(extended){project[s("version")]=21;if(assetSelections)project[s("selectionAssets")]=true;}
     if (legacy) write(QJsonDocument(project).toJson(QJsonDocument::Compact));
     else {
         const auto manifest = QJsonDocument(QJsonObject{{s("format"),s("com.compositor.container")},{s("version"),1},{s("project"),project},{s("assets"),index}}).toJson(QJsonDocument::Compact);
         require(manifest.size() <= 32 * 1024 * 1024, "Manifest exceeds workspace"); write(manifest);
         QByteArray footer(48, '\0'); qToLittleEndian(quint64(manifest.size()), footer.data());
         const auto hash = QCryptographicHash::hash(manifest,QCryptographicHash::Sha256); memcpy(footer.data() + 8, hash.constData(),32);
-        memcpy(footer.data() + 40,assetSelections?"CCEND20\n":"CCEND19\n",8); write(footer);
+        memcpy(footer.data() + 40,extended?"CCEND21\n":assetSelections?"CCEND20\n":"CCEND19\n",8); write(footer);
     }
     if (stopped()) throw std::runtime_error("Save cancelled");
     require(ticket.commit(output), "Atomic project replacement failed");

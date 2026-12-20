@@ -67,7 +67,7 @@ static void importText(Layer &layer,const QByteArray &bytes,QStringList &warning
     const auto warpName=enumValue(warp.value(s("warpStyle")));
     const auto mappedWarp=warpStyles.key(warpName);
     bool simple=enumValue(text.value(s("Ornt")))!=s("Vrtc")&&(warpName==s("warpNone")||!warp.contains(s("warpStyle"))||
-        (!mappedWarp.isEmpty()&&enumValue(warp.value(s("warpRotate")))!=s("Vrtc")));for(const auto &run:runs){const auto data=run.toObject().value(s("StyleSheet")).toObject().value(s("StyleSheetData")).toObject();if(style.isEmpty())style=data;else simple&=style==data;}const double a=matrix[0].toDouble(),b=matrix[1].toDouble(),c=matrix[2].toDouble(),d=matrix[3].toDouble();simple&=std::abs(a*d-b*c)>1e-9;
+        (!mappedWarp.isEmpty()&&enumValue(warp.value(s("warpRotate")))!=s("Vrtc")));for(const auto &run:runs){const auto data=run.toObject().value(s("StyleSheet")).toObject().value(s("StyleSheetData")).toObject();if(style.isEmpty())style=data;else if(style!=data&&runs.size()>512)simple=false;}const double a=matrix[0].toDouble(),b=matrix[1].toDouble(),c=matrix[2].toDouble(),d=matrix[3].toDouble();simple&=std::abs(a*d-b*c)>1e-9;
     if(!simple){warnings.append(QStringLiteral("「%1」的混合样式、变形或竖排文字已单独转为像素层。其他图层保留。").arg(layer.properties.value(s("name")).toString()));return;}
     const auto fonts=resources.value(s("FontSet")).toArray();const int fontIndex=style.value(s("Font")).toInt();require(fontIndex>=0&&fontIndex<fonts.size(),"PSD text font index outside its font set");const auto psFont=fonts[fontIndex].toObject().value(s("Name")).toString();const auto font=fontFamily(psFont);auto content=dict.value(s("Editor")).toObject().value(s("Text")).toString(text.value(s("Txt ")).toString());content.replace(QLatin1Char('\r'),QLatin1Char('\n'));while(content.endsWith(QLatin1Char('\n')))content.chop(1);require(content.size()<=10000,"PSD text exceeds the editor's text limit");
     const auto fill=style.value(s("FillColor")).toObject().value(s("Values")).toArray();const auto fillColor=fill.size()>=4?QColor::fromRgbF(std::clamp(fill[1].toDouble(),0.,1.),std::clamp(fill[2].toDouble(),0.,1.),std::clamp(fill[3].toDouble(),0.,1.)):QColor(Qt::black);const auto paragraphRuns=dict.value(s("ParagraphRun")).toObject().value(s("RunArray")).toArray();const auto paragraph=paragraphRuns.isEmpty()?QJsonObject():paragraphRuns[0].toObject().value(s("ParagraphSheet")).toObject().value(s("Properties")).toObject();const QStringList aligns{s("left"),s("right"),s("center"),s("justify-left"),s("justify-right"),s("justify-center"),s("justify-all")};const int align=std::clamp(paragraph.value(s("Justification")).toInt(),0,6);
@@ -80,6 +80,26 @@ static void importText(Layer &layer,const QByteArray &bytes,QStringList &warning
     }
     p[s("strike")]=style.value(s("Strikethrough")).toBool();p[s("letterSpacing")]=style.value(s("Tracking")).toDouble()*p.value(s("fontSize")).toDouble()/1000.;p[s("lineHeight")]=std::clamp(paragraph.value(s("AutoLeading")).toDouble(1.2),.5,5.);if(!style.value(s("AutoLeading")).toBool(true))p[s("lineHeight")]=std::clamp(style.value(s("Leading")).toDouble(style.value(s("FontSize")).toDouble()*1.35)/std::max(1.,style.value(s("FontSize")).toDouble()),.5,5.);
     QJsonObject paragraphSettings;for(const auto &[native,external]:std::vector<std::pair<QString,QString>>{{s("leftIndent"),s("StartIndent")},{s("rightIndent"),s("EndIndent")},{s("firstIndent"),s("FirstLineIndent")},{s("spaceBefore"),s("SpaceBefore")},{s("spaceAfter"),s("SpaceAfter")}}){const double value=paragraph.value(external).toDouble()*(uniform?std::abs(a):1.);if(value)paragraphSettings[native]=std::clamp(value,native==s("firstIndent")?-1000.:0.,10000.);}if(!paragraphSettings.isEmpty())p[s("paragraph")]=paragraphSettings;
+    if(runs.size()>1){
+        auto lengths=dict.value(s("StyleRun")).toObject().value(s("RunLengthArray")).toArray();
+        QJsonArray native;
+        int start=0;
+        for(int i=0;i<runs.size()&&start<content.size();++i){
+            auto st=runs.at(i).toObject().value(s("StyleSheet")).toObject().value(s("StyleSheetData")).toObject();
+            const int len=std::min(lengths.at(i).toInt(),int(content.size())-start);
+            if(len<1)break;
+            const auto ps=fonts.at(st.value(s("Font")).toInt(fontIndex)).toObject().value(s("Name")).toString(psFont);
+            auto rgb=st.value(s("FillColor")).toObject().value(s("Values")).toArray();
+            const auto ink=rgb.size()>=4?QColor::fromRgbF(std::clamp(rgb[1].toDouble(),0.,1.),std::clamp(rgb[2].toDouble(),0.,1.),std::clamp(rgb[3].toDouble(),0.,1.)):fillColor;
+            native.append(QJsonObject{{s("start"),start},{s("length"),len},{s("font"),fontFamily(ps)},{s("psdFont"),ps},
+                {s("fontSize"),std::clamp(st.value(s("FontSize")).toDouble(style.value(s("FontSize")).toDouble(64))*fontUnits,1.,1000.)},
+                {s("color"),ink.name()},{s("fontWeight"),fontWeight(ps)},{s("italic"),st.value(s("FauxItalic")).toBool()||ps.contains(s("Italic"),Qt::CaseInsensitive)},
+                {s("bold"),st.value(s("FauxBold")).toBool()},{s("underline"),st.value(s("Underline")).toBool()},{s("strike"),st.value(s("Strikethrough")).toBool()}});
+            start+=len;
+        }
+        if(start==content.size()&&!native.isEmpty())p[s("textRuns")]=native;
+        else warnings.append(QStringLiteral("文字样式范围不完整，已保留基础文字及原始像素。"));
+    }
     QJsonObject agStyle{{s("font"),QJsonObject{{s("name"),psFont}}},{s("fontSize"),style.value(s("FontSize"))},{s("fauxBold"),style.value(s("FauxBold"))},{s("fauxItalic"),style.value(s("FauxItalic"))},{s("underline"),style.value(s("Underline"))},{s("fillColor"),QJsonObject{{s("r"),fillColor.red()},{s("g"),fillColor.green()},{s("b"),fillColor.blue()}}}};p[s("psdTextSource")]=QJsonObject{{s("text"),content},{s("transform"),matrix},{s("style"),agStyle},{s("orientation"),s("horizontal")},{s("shapeType"),box?s("box"):s("point")},{s("boxBounds"),boxBounds},{s("paragraphStyle"),QJsonObject{{s("justification"),aligns[align]}}}};warnings.append(QStringLiteral("水平单样式文字保持可编辑；首次编辑会使用本机字体重新排版。"));
 }
 static QByteArray exportText(const Layer &layer,QStringList &warnings){const auto &p=layer.properties;const auto paragraph=p.value(s("textMode"))==s("paragraph");const auto align=p.value(s("align")).toString(s("left"));const auto paragraphValues=p.value(s("paragraph")).toObject(),language=p.value(s("textOptions")).toObject();if((paragraphValues.value(s("list")).toString()!=s("none")&&!paragraphValues.value(s("list")).toString().isEmpty())||paragraphValues.value(s("direction"))==s("rtl")||!language.isEmpty()){warnings.append(QStringLiteral("「%1」的语言或列表排版缓存为独立像素层；原生项目保留全部可编辑参数。").arg(p.value(s("name")).toString()));return {};}
@@ -97,6 +117,36 @@ static QByteArray exportText(const Layer &layer,QStringList &warnings){const aut
     const QJsonObject styleRun{{s("StyleSheet"),QJsonObject{{s("StyleSheetData"),style}}}};
     dict[s("StyleRun")]=QJsonObject{{s("DefaultRunData"),QJsonObject{{s("StyleSheet"),QJsonObject{{s("StyleSheetData"),QJsonObject()}}}}},{s("RunArray"),QJsonArray{styleRun}},{s("RunLengthArray"),QJsonArray{int(content.size()+1)}},{s("IsJoinable"),2}};
     QJsonObject paragraphRun;
+    if(p.contains(s("textRuns"))){
+        QJsonArray entries,lengths,fonts=resources.value(s("FontSet")).toArray();
+        int cursor=0;
+        const auto append=[&](QJsonObject data,int n){
+            if(n<=0)return;
+            entries.append(QJsonObject{{s("StyleSheet"),QJsonObject{{s("StyleSheetData"),data}}}});
+            lengths.append(n);cursor+=n;
+        };
+        for(auto entry:p.value(s("textRuns")).toArray()){
+            auto run=entry.toObject();int at=run.value(s("start")).toInt();
+            if(at<cursor||at>=content.size())continue;
+            append(style,at-cursor);
+            auto part=style;
+            auto spec=p;spec.remove(s("psdFont"));
+            for(auto it=run.begin();it!=run.end();++it)spec[it.key()]=it.value();
+            auto name=run.value(s("psdFont")).toString();
+            if(name.isEmpty())name=fontFace(spec).name;
+            part[s("Font")]=int(fonts.size());
+            fonts.append(QJsonObject{{s("Name"),name},{s("Script"),0},{s("FontType"),0},{s("Synthetic"),0}});
+            part[s("FontSize")]=spec.value(s("fontSize")).toDouble(64)/textUnitScale;
+            const auto ink=QColor(spec.value(s("color")).toString());
+            if(ink.isValid())part[s("FillColor")]=QJsonObject{{s("Type"),1},{s("Values"),QJsonArray{1,ink.redF(),ink.greenF(),ink.blueF()}}};
+            part[s("FauxBold")]=spec.value(s("bold")).toBool();part[s("FauxItalic")]=spec.value(s("italic")).toBool();
+            part[s("Underline")]=spec.value(s("underline")).toBool();part[s("Strikethrough")]=spec.value(s("strike")).toBool();
+            append(part,std::min(int(content.size())-at,run.value(s("length")).toInt()));
+        }
+        append(style,int(content.size())-cursor+1);
+        auto styles=dict.value(s("StyleRun")).toObject();styles[s("RunArray")]=entries;styles[s("RunLengthArray")]=lengths;
+        dict[s("StyleRun")]=styles;resources[s("FontSet")]=fonts;
+    }
     paragraphRun[s("ParagraphSheet")]=QJsonObject{{s("DefaultStyleSheet"),0},{s("Properties"),paragraphStyle}};
     paragraphRun[s("Adjustments")]=QJsonObject{{s("Axis"),QJsonArray{1,0,1}},{s("XY"),QJsonArray{0,0}}};
     const QJsonObject paragraphDefault{{s("ParagraphSheet"),QJsonObject{{s("DefaultStyleSheet"),0},{s("Properties"),QJsonObject()}}}};

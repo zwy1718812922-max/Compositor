@@ -34,6 +34,16 @@ private slots:
             QVERIFY(GpuCompositor::supports(doc->snapshot()));CanvasView gpu(doc);prepare(gpu);qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),gpu.devicePixelRatioF()==1?s("gpu"):s("cpu-presented"));
         }
     }
+    void incrementalNativePatch(){
+        auto pool=std::make_shared<PagePool>();auto state=blankDocument({300,200},pool);
+        QImage patch(50,45,QImage::Format_RGBA8888);patch.fill(Qt::red);
+        state.layers.push_back({baseLayer(s("raster"),s("patch")),TiledImage::fromImage(patch,pool),{}});
+        auto doc=std::make_shared<Document>(state);CanvasView gpu(doc);prepare(gpu);QTRY_COMPARE(gpu.renderBackend(),s("gpu"));
+        qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);
+        compare(gpu,cpu);doc->edit(s("Move"),[](Snapshot &next){next.layers.back().properties[QStringLiteral("x")]=30;});
+        compare(gpu,cpu);auto damage=gpu.findChild<QWidget *>(s("native-gpu-surface"))->property("gpuDamage").toRect();
+        QVERIFY(!damage.isEmpty()&&damage.width()<100);QVERIFY(doc->undo());compare(gpu,cpu);
+    }
     void hardwarePresentationFallbackAndOwnership(){
         QCOMPARE(QGuiApplication::platformName(),s("windows"));QCOMPARE(GpuCompositor::allocatedBytes(),qint64(0));
         {auto doc=document();CanvasView gpu(doc);prepare(gpu);QTRY_COMPARE(gpu.renderBackend(),s("gpu"));
