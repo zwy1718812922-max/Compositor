@@ -16,6 +16,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QInputDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -284,6 +285,40 @@ void MainWindow::exportDialog(){
     connect(maxEdgeSpin,&QSpinBox::valueChanged,&dialog,syncUi);
     syncUi();
 
+    auto *presets=new QComboBox(body);presets->setObjectName(s("export-presets"));
+    auto *savePreset=new QPushButton(QStringLiteral("保存预设"),body);
+    auto *deletePreset=new QPushButton(QStringLiteral("删除预设"),body);
+    auto *presetsRow=new QHBoxLayout;presetsRow->addWidget(presets,1);presetsRow->addWidget(savePreset);presetsRow->addWidget(deletePreset);
+    layout->insertLayout(0,presetsRow);
+    auto profiles=settings_->value(s("export/presets")).toMap();
+    presets->addItem(QStringLiteral("自定义"));presets->addItems(profiles.keys());
+    connect(savePreset,&QPushButton::clicked,&dialog,[&]{
+        auto name=QInputDialog::getText(&dialog,QStringLiteral("保存预设"),QStringLiteral("名称")).trimmed();
+        if(name.isEmpty()||name==presets->itemText(0))return;
+        QVariantMap spec{{s("format"),format->currentData()},{s("scope"),scope->currentData()},{s("quality"),quality->value()},
+            {s("sizeMode"),sizeMode->currentData()},{s("scale"),scaleCombo->currentData()},{s("width"),widthSpin->value()},
+            {s("height"),heightSpin->value()},{s("edge"),maxEdgeSpin->value()},{s("lock"),lockAspect->isChecked()},
+            {s("trim"),trimTransparent->isChecked()},{s("lossless"),webpLossless->isChecked()}};
+        if(!profiles.contains(name))presets->addItem(name);
+        profiles[name]=spec;presets->setCurrentText(name);settings_->setValue(s("export/presets"),profiles);
+    });
+    connect(deletePreset,&QPushButton::clicked,&dialog,[&]{
+        if(presets->currentIndex()<1)return;
+        profiles.remove(presets->currentText());presets->removeItem(presets->currentIndex());presets->setCurrentIndex(0);
+        settings_->setValue(s("export/presets"),profiles);
+    });
+    connect(presets,&QComboBox::activated,&dialog,[&](int index){
+        if(!index)return;
+        auto spec=profiles.value(presets->currentText()).toMap();
+        auto select=[&](QComboBox *box,const char *key){
+            int i=box->findData(spec.value(s(key)));if(i>=0)box->setCurrentIndex(i);
+        };
+        select(format,"format");select(scope,"scope");select(sizeMode,"sizeMode");select(scaleCombo,"scale");
+        quality->setValue(spec.value(s("quality")).toInt());webpLossless->setChecked(spec.value(s("lossless")).toBool());
+        trimTransparent->setChecked(spec.value(s("trim")).toBool());
+        lockAspect->setChecked(false);widthSpin->setValue(spec.value(s("width")).toInt());heightSpin->setValue(spec.value(s("height")).toInt());
+        maxEdgeSpin->setValue(spec.value(s("edge")).toInt());lockAspect->setChecked(spec.value(s("lock")).toBool());syncUi();
+    });
     prepareLegacyDialog(dialog);dialog.resize(540,680);
     if(dialog.exec()!=QDialog::Accepted)return;
 

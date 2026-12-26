@@ -54,6 +54,21 @@ private slots:
         QTemporaryFile file;QVERIFY(file.open());const QSize size(16384,513);QImage row(size.width(),1,QImage::Format_RGBA8888);row.fill(QColor(37,91,173,127));QCryptographicHash expected(QCryptographicHash::Sha256);for(int y=0;y<size.height();++y)expected.addData(QByteArrayView(reinterpret_cast<const char *>(row.constBits()),row.sizeInBytes()));writePng(file,size,[&](int){return row;});
         PngReadStats stats;const auto pixels=readPng(file,0,file.size(),size,std::make_shared<PagePool>(2LL*1024*1024,128LL*1024*1024),{},&stats);QCOMPARE(pixels.pixelHash(),expected.result());QVERIFY(stats.maxBandBytes<=32LL*1024*1024);QVERIFY(stats.maxReadBytes<=1024*1024);QCOMPARE(stats.rows,qint64(size.height()));
     }
+    void parallelLoadPreservesIntegrity(){
+        QTemporaryDir dir;auto path=dir.filePath(QStringLiteral("large.ccompx"));
+        auto pool=std::make_shared<PagePool>();
+        auto state=blankDocument({128,128},pool);
+        state.layers.front().pixels.setPixel(32,21,Qt::green);
+        Layer other{baseLayer(QStringLiteral("raster"),QStringLiteral("B")),TiledImage(128,128,pool),{}};
+        other.pixels.setPixel(61,13,Qt::red);state.layers.push_back(other);
+        setLayerAttachment(state.layers.back(),QStringLiteral("payload"),QByteArray(32*1024*1024,'x'));
+        ProjectStore::save(path,state);
+        auto loaded=ProjectStore::load(path,pool);
+        QCOMPARE(loaded.layers.front().pixels.pixel(32,21),QColor(Qt::green));
+        QCOMPARE(loaded.layers.back().pixels.pixel(61,13),QColor(Qt::red));
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadWrite));QVERIFY(file.seek(8));QCOMPARE(file.write("x"),1);file.close();
+        QVERIFY_THROWS_EXCEPTION(std::exception,ProjectStore::load(path,pool));
+    }
     void projectSharesAssetsAndStreamsAttachments(){
         QTemporaryDir directory;auto pool=std::make_shared<PagePool>();auto state=blankDocument({513,519},pool);QImage image(513,519,QImage::Format_RGBA8888);image.fill(QColor(23,91,173,127));state.layers[0].pixels=TiledImage::fromImage(image,pool);state.layers[0].mask=state.layers[0].pixels;state.layers[0].properties[QStringLiteral("mask")]=QJsonObject{{QStringLiteral("x"),0},{QStringLiteral("y"),0},{QStringLiteral("scale"),1},{QStringLiteral("rotation"),0},{QStringLiteral("enabled"),true},{QStringLiteral("linked"),true},{QStringLiteral("density"),1},{QStringLiteral("feather"),0},{QStringLiteral("defaultColor"),255}};
         const QByteArray attachment(5*1024*1024,'q');setLayerAttachment(state.layers[0],QStringLiteral("fixture"),attachment);auto copy=state.layers[0];copy.properties[QStringLiteral("id")]=QUuid::createUuid().toString(QUuid::WithoutBraces);state.layers.push_back(copy);

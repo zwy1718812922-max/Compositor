@@ -58,6 +58,9 @@ void MainWindow::restoreFamiliarWorkspace(){
     if(auto *redo=existing("redo"))redo->setShortcuts({QKeySequence(s("Ctrl+Y")),QKeySequence(s("Ctrl+Shift+Z"))});existing("toggleGuides")->setShortcut(QKeySequence(s("Ctrl+;")));
     menuBar()->clear();const auto populate=[&](const QString &title,std::initializer_list<const char *> commands){auto *menu=menuBar()->addMenu(title);for(const char *name:commands){if(!name){menu->addSeparator();continue;}if(auto *entry=existing(name))menu->addAction(entry);}return menu;};
     auto *file=populate(QStringLiteral("文件(&F)"),{"new","open","import",nullptr,"save","saveAs","export","batchExport","exportPsd",nullptr,"closeDocument","close"});file->insertMenu(existing("save"),recentMenu_);
+    file->addSeparator();
+    file->addAction(existing("cacheManager"));
+    productionMenu(file);
     populate(QStringLiteral("编辑(&E)"),{"undo","redo",nullptr,"copyMerged","pasteImage","fillSelection","contentAwareFill","clearSelection",nullptr,"preferences"});
     auto *image=populate(QStringLiteral("图像(&I)"),{"imageSize","canvasSize","cropSelection",nullptr,"autoLevels","autoContrast","autoWhiteBalance",nullptr,"adjust"});
     auto *layer=populate(QStringLiteral("图层(&L)"),{"newLayer","duplicate","deleteLayer","raise","lower",nullptr,"freeTransform","layerStyles","copyLayerStyle","pasteLayerStyle","clearStyles",nullptr,"group","ungroup","moveToGroup","clipping",nullptr,"addMask","hideMask","toggleMask","linkMask","invertMask","applyMask","deleteMask",nullptr,"rasterize","mergeDown","mergeVisible","stampVisible"});

@@ -1,5 +1,6 @@
 Unicode true
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 !ifndef VERSION
  !error "Use package.py to provide the frozen version and payload."
 !endif
@@ -24,6 +25,20 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Compositor contributors"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
+
+Function .onInit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/WAITPID=" $1
+  IfErrors no_wait
+  IntOp $1 $1 + 0
+  StrCmp $1 0 no_wait
+  System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r1) p.r2'
+  StrCmp $2 0 no_wait
+  System::Call 'kernel32::WaitForSingleObject(p r2, i 30000)'
+  System::Call 'kernel32::CloseHandle(p r2)'
+  no_wait:
+FunctionEnd
 
 Function .onVerifyInstDir
  StrCmp $INSTDIR "$LOCALAPPDATA\Programs\CompositorZH-Lite" refused

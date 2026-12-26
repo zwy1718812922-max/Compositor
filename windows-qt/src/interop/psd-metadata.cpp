@@ -1,5 +1,7 @@
 // PSD metadata mappings follow the existing MIT Compositor/ag-psd adapter.
 #include "psd-metadata.h"
+#include "domain/shapes.h"
+#include "render/studio-path.h"
 #include "psd-effects.h"
 #include "render/effects.h"
 #include "domain/generated/parameter-schema.h"
@@ -196,10 +198,114 @@ static QJsonObject effectDescriptor(const QString &kind,const QJsonObject &style
 // Adjustment block encoding is isolated from layer topology and channel decoding.
 void importAdjustment(Layer &layer,const Blocks &blocks,QStringList &warnings);
 Blocks exportAdjustment(const Layer &layer);
-void importMetadata(Layer &layer,const Blocks &blocks,QSize canvas,double resolution,QStringList &warnings,bool &confirmation){auto &p=layer.properties;if(blocks.contains("iOpa")&&!blocks.value("iOpa").isEmpty())p[s("fillOpacity")]=quint8(blocks.value("iOpa")[0])/255.;if(blocks.contains("lspf")){QBuffer b;b.setData(blocks.value("lspf"));b.open(QIODevice::ReadOnly);Reader r(b);p[s("locked")]=p.value(s("locked")).toBool()||bool(r.u32()&7);}for(auto key:{"TySh","lfx2","lmfx","SoCo","GdFl","artb"})if(blocks.contains(key)){try{if(QByteArray(key)=="TySh")importText(layer,blocks.value(key),warnings);else if(QByteArray(key)=="lfx2"||QByteArray(key)=="lmfx")importEffects(layer,readDescriptor(blocks.value(key),4),resolution,warnings);else if(QByteArray(key)=="SoCo"||QByteArray(key)=="GdFl"){if(blocks.contains("vmsk")||blocks.contains("vsms"))continue;const auto d=readDescriptor(blocks.value(key));QJsonObject fill{{s("kind"),s("solid")},{s("color"),hex(d.value(s("Clr ")))},{s("color2"),s("#ffffff")},{s("angle"),0},{s("scale"),100},{s("pattern"),s("checker")}};if(QByteArray(key)=="GdFl"){const auto stops=gradientStops(d.value(s("Grad")).toObject());if(stops.size()!=2||gradientType(d.value(s("Type")))!=s("linear")){warnings.append(QStringLiteral("复杂 PSD 渐变填充使用此图层的缓存像素。"));confirmation=true;continue;}fill[s("kind")]=s("gradient");fill[s("color")]=stops[0].toObject().value(s("color"));fill[s("color2")]=stops[1].toObject().value(s("color"));fill[s("angle")]=-numeric(d.value(s("Angl")));}p[s("type")]=s("fill");p[s("fill")]=fill;p[s("width")]=canvas.width();p[s("height")]=canvas.height();p[s("x")]=0;p[s("y")]=0;layer.pixels={};}else if(QByteArray(key)=="artb"){const auto d=readDescriptor(blocks.value(key)),rect=d.value(s("artboardRect")).toObject();if(p.value(s("parentId")).toString().isEmpty()){p[s("x")]=numeric(rect.value(s("Left")));p[s("y")]=numeric(rect.value(s("Top ")));p[s("artboard")]=QJsonObject{{s("width"),numeric(rect.value(s("Rght")))-numeric(rect.value(s("Left")))},{s("height"),numeric(rect.value(s("Btom")))-numeric(rect.value(s("Top ")))},{s("background"),numeric(d.value(s("artboardBackgroundType")))==3?s("transparent"):hex(d.value(s("Clr ")),Qt::white)}};}else{warnings.append(QStringLiteral("嵌套画板的外观可能不同。"));confirmation=true;}}}catch(const Unsupported &){warnings.append(QStringLiteral("「%1」包含暂未解析的 PSD 元数据，保留此层缓存像素。").arg(p.value(s("name")).toString()));confirmation=true;}}
-    importAdjustment(layer,blocks,warnings);for(auto key:{"vmsk","vsms","vstk","PtFl"})if(blocks.contains(key)){warnings.append(QStringLiteral("「%1」的矢量、图案或智能对象保留为独立缓存像素层。").arg(p.value(s("name")).toString()));confirmation=true;}
+// PSD vector masks use 8.24 fixed-point coordinates relative to the canvas,
+// with the vertical component first. Support closed, additive solid paths.
+struct Knot {QPointF before,at,after;};
+static QByteArray vectorMask(const Layer &layer,QSize canvas){
+    const auto shape=layer.properties.value(s("shape")).toObject();
+    if(layer.type()!=s("shape")||canvas.isEmpty()||!layer.mask.isNull()||shape.contains(s("meshColors"))||
+       shape.contains(s("paint"))||shape.contains(s("coloredPaths"))||shape.value(s("stroke"))!=s("none")||
+       !QColor(shape.value(s("fill")).toString()).isValid())return {};
+    auto path=layerTransform(layer.properties).map(shapePath(shape));
+    if(path.elementCount()>30000||path.isEmpty())return {};
+    auto b=path.controlPointRect();
+    if(!QRectF(-4.*canvas.width(),-4.*canvas.height(),8.*canvas.width(),8.*canvas.height()).contains(b))return {};
+    QList<QList<Knot>> contours;
+    for(int i=0;i<path.elementCount();++i){
+        auto e=path.elementAt(i);QPointF v(e.x,e.y);
+        if(e.isMoveTo())contours.emplaceBack();
+        if(contours.isEmpty())return {};
+        auto &knots=contours.last();
+        if(e.isCurveTo()){
+            auto control=path.elementAt(++i),end=path.elementAt(++i);
+            knots.last().after=v;QPointF p(end.x,end.y);
+            knots.append({QPointF(control.x,control.y),p,p});
+        }else knots.append({v,v,v});
+    }
+    // Compound even-odd paths use PSD's exclude-overlap operation. Winding
+    // paths can have either signed holes or overlaps, so preserve their pixels.
+    if(contours.size()>1&&path.fillRule()!=Qt::OddEvenFill)return {};
+    for(auto &knots:contours){
+        if(knots.size()<3)return {};
+        if(knots.first().at==knots.last().at){knots.first().before=knots.last().before;knots.removeLast();}
+    }
+    return packBlock([&](Writer &w){
+        w.u32(3);w.u32(0);
+        w.u16(6);w.zeros(24);w.u16(8);w.u16(0);w.zeros(22);
+        for(const auto &knots:contours){
+            w.u16(0);w.u16(quint16(knots.size()));w.i16(contours.size()>1?0:1);w.zeros(20);
+            for(const auto &k:knots){
+                w.u16(2);
+                for(auto p:{k.before,k.at,k.after}){
+                    w.i32(qRound(p.y()*16777216./canvas.height()));
+                    w.i32(qRound(p.x()*16777216./canvas.width()));
+                }
+            }
+        }
+    });
 }
-Blocks exportMetadata(const Layer &layer,double,QStringList &warnings){Blocks blocks=exportAdjustment(layer);const auto &p=layer.properties;if(p.contains(s("fillOpacity")))blocks["iOpa"]=QByteArray(1,char(std::round(p.value(s("fillOpacity")).toDouble(1)*255)));if(p.value(s("locked")).toBool())blocks["lspf"]=packBlock([](Writer &w){w.u32(7);});if(layer.type()==s("text")){const auto bytes=exportText(layer,warnings);if(!bytes.isEmpty())blocks["TySh"]=bytes;}
+static bool restoreShape(Layer &layer,const Blocks &blocks,QSize canvas){
+    if(!blocks.contains("SoCo")||blocks.contains("vstk")||blocks.contains("SoLd")||layer.type()!=s("raster"))return false;
+    QBuffer buf;buf.setData(blocks.value("vmsk",blocks.value("vsms")));
+    if(buf.size()<8||buf.size()>1024*1024||!buf.open(QIODevice::ReadOnly))return false;
+    Reader r(buf);if(r.u32()!=3||r.u32()!=0)return false;
+    const auto read=[&]{
+        double y=r.i32()/16777216.*canvas.height(),x=r.i32()/16777216.*canvas.width();
+        return QPointF(std::round(x*1000)/1000,std::round(y*1000)/1000);
+    };
+    QPainterPath path;
+    int total=0;
+    while(r.left()>=26){
+        auto code=r.u16();
+        if(code==6){r.skip(24);continue;}
+        if(code==8){if(r.u16()!=0)return false;r.skip(22);continue;}
+        if(code!=0)return false;
+        const int count=r.u16(),op=r.i16();r.skip(20);
+        if(count<2||count>30000-total||count*26>r.left()||op<0||op>3)return false;
+        total+=count;
+        QList<Knot> knots;
+        for(int i=0;i<count;++i){
+            auto type=r.u16();if(type!=1&&type!=2)return false;
+            knots.append({read(),read(),read()});
+        }
+        QPainterPath part;part.moveTo(knots.front().at);
+        for(int i=0;i<knots.size();++i){
+            auto &a=knots[i];auto &b=knots[(i+1)%knots.size()];
+            if(a.at==a.after&&b.at==b.before)part.lineTo(b.at);
+            else part.cubicTo(a.after,b.before,b.at);
+        }
+        part.closeSubpath();
+        if(op==0){path.setFillRule(Qt::OddEvenFill);path.addPath(part);}
+        else if(op==1)path=path.united(part);
+        else if(op==2)path=path.subtracted(part);
+        else path=path.intersected(part);
+        if(path.elementCount()>100000)return false;
+    }
+    if(path.isEmpty()||r.left())return false;
+    auto box=path.boundingRect();
+    if(box.isEmpty()||box.width()>16384||box.height()>16384)return false;
+    auto paint=readDescriptor(blocks.value("SoCo"));
+    if(!paint.contains(s("Clr ")))return false;
+    auto shape=shapeSettings(s("rect"),box.size(),hex(paint.value(s("Clr "))));
+    shape[s("geometry")]=encodePath(path.translated(-box.topLeft()));
+    auto &p=layer.properties;
+    p[s("type")]=s("shape");p[s("shape")]=shape;p[s("x")]=box.x();p[s("y")]=box.y();layer.pixels={};
+    return true;
+}
+void importMetadata(Layer &layer,const Blocks &blocks,QSize canvas,double resolution,QStringList &warnings,bool &confirmation){auto &p=layer.properties;if(blocks.contains("iOpa")&&!blocks.value("iOpa").isEmpty())p[s("fillOpacity")]=quint8(blocks.value("iOpa")[0])/255.;if(blocks.contains("lspf")){QBuffer b;b.setData(blocks.value("lspf"));b.open(QIODevice::ReadOnly);Reader r(b);p[s("locked")]=p.value(s("locked")).toBool()||bool(r.u32()&7);}for(auto key:{"TySh","lfx2","lmfx","SoCo","GdFl","artb"})if(blocks.contains(key)){try{if(QByteArray(key)=="TySh")importText(layer,blocks.value(key),warnings);else if(QByteArray(key)=="lfx2"||QByteArray(key)=="lmfx")importEffects(layer,readDescriptor(blocks.value(key),4),resolution,warnings);else if(QByteArray(key)=="SoCo"||QByteArray(key)=="GdFl"){if(blocks.contains("vmsk")||blocks.contains("vsms"))continue;const auto d=readDescriptor(blocks.value(key));QJsonObject fill{{s("kind"),s("solid")},{s("color"),hex(d.value(s("Clr ")))},{s("color2"),s("#ffffff")},{s("angle"),0},{s("scale"),100},{s("pattern"),s("checker")}};if(QByteArray(key)=="GdFl"){const auto stops=gradientStops(d.value(s("Grad")).toObject());if(stops.size()!=2||gradientType(d.value(s("Type")))!=s("linear")){warnings.append(QStringLiteral("复杂 PSD 渐变填充使用此图层的缓存像素。"));confirmation=true;continue;}fill[s("kind")]=s("gradient");fill[s("color")]=stops[0].toObject().value(s("color"));fill[s("color2")]=stops[1].toObject().value(s("color"));fill[s("angle")]=-numeric(d.value(s("Angl")));}p[s("type")]=s("fill");p[s("fill")]=fill;p[s("width")]=canvas.width();p[s("height")]=canvas.height();p[s("x")]=0;p[s("y")]=0;layer.pixels={};}else if(QByteArray(key)=="artb"){const auto d=readDescriptor(blocks.value(key)),rect=d.value(s("artboardRect")).toObject();if(p.value(s("parentId")).toString().isEmpty()){p[s("x")]=numeric(rect.value(s("Left")));p[s("y")]=numeric(rect.value(s("Top ")));p[s("artboard")]=QJsonObject{{s("width"),numeric(rect.value(s("Rght")))-numeric(rect.value(s("Left")))},{s("height"),numeric(rect.value(s("Btom")))-numeric(rect.value(s("Top ")))},{s("background"),numeric(d.value(s("artboardBackgroundType")))==3?s("transparent"):hex(d.value(s("Clr ")),Qt::white)}};}else{warnings.append(QStringLiteral("嵌套画板的外观可能不同。"));confirmation=true;}}}catch(const Unsupported &){warnings.append(QStringLiteral("「%1」包含暂未解析的 PSD 元数据，保留此层缓存像素。").arg(p.value(s("name")).toString()));confirmation=true;}}
+    importAdjustment(layer,blocks,warnings);
+    try{if(restoreShape(layer,blocks,canvas))return;}catch(const std::exception &){/* Preserve the raster preview below. */}
+    for(auto key:{"vmsk","vsms","vstk","PtFl"})if(blocks.contains(key)){warnings.append(QStringLiteral("「%1」的矢量、图案或智能对象保留为独立缓存像素层。").arg(p.value(s("name")).toString()));confirmation=true;}
+}
+Blocks exportMetadata(const Layer &layer,double,QStringList &warnings,QSize canvas){
+    Blocks blocks=exportAdjustment(layer);
+    auto vector=vectorMask(layer,canvas);
+    if(!vector.isEmpty()){
+        blocks["vmsk"]=vector;
+        auto fill=layer.properties.value(s("shape")).toObject().value(s("fill")).toString();
+        blocks["SoCo"]=writeDescriptor(QJsonObject{{s("_classID"),s("null")},{s("Clr "),rgb(fill)}});
+    }
+    const auto &p=layer.properties;if(p.contains(s("fillOpacity")))blocks["iOpa"]=QByteArray(1,char(std::round(p.value(s("fillOpacity")).toDouble(1)*255)));if(p.value(s("locked")).toBool())blocks["lspf"]=packBlock([](Writer &w){w.u32(7);});if(p.contains(s("flowPath")))warnings.append(QStringLiteral("路径文字保留像素外观"));else if(layer.type()==s("text")){const auto bytes=exportText(layer,warnings);if(!bytes.isEmpty())blocks["TySh"]=bytes;}
     if(layer.type()==s("fill")){const auto fill=p.value(s("fill")).toObject();if(fill.value(s("kind"))==s("solid"))blocks["SoCo"]=writeDescriptor(QJsonObject{{s("_classID"),s("null")},{s("Clr "),rgb(fill.value(s("color")).toString())}});else if(fill.value(s("kind"))==s("gradient"))blocks["GdFl"]=writeDescriptor(QJsonObject{{s("_classID"),s("null")},{s("Grad"),gradientDescriptor(twoStops(fill))},{s("Angl"),unit(-fill.value(s("angle")).toDouble(),"#Ang")},{s("Type"),enumeration("GrdT.Lnr ")},{s("Algn"),true},{s("Scl "),unit(100,"#Prc")}});else warnings.append(QStringLiteral("「%1」的图案填充作为独立像素层导出。").arg(p.value(s("name")).toString()));}
     if(p.contains(s("styles"))||p.contains(s("psdEffects"))){const auto original=p.value(s("psdEffects")).toObject();const bool originalUnchanged=!original.isEmpty()&&!p.value(s("stylesModified")).toBool();QJsonObject desc;
         if(originalUnchanged&&p.value(s("styles")).toObject().isEmpty())desc=effectDefinitionsDescriptor(original);

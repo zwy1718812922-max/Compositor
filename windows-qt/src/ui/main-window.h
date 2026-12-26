@@ -115,6 +115,12 @@ private:
     int checkerSize_=16,historySteps_=25,recentLimit_=20;
     void preferencesDialog(bool aiServices=false);
     void cacheManager();
+    void studioMenu(QMenu *menu);
+    void studioCommand(const QString &key);
+    void studioSetup();
+    void studioAutomation(const QString &key);
+    void studioDesign(const QString &key);
+    void studioVectors(const QString &key);
     void productionMenu(QMenu *file);
     void productionCommand(const QString &command);
     void aiQueue();

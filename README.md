@@ -2,13 +2,19 @@
 
 **Windows x64 中文图像编辑器**，适合修图、分层合成和海报排版。可以打开 PSD 继续编辑，把图层、蒙版和文字保存在本地工程中，再按交付需要导出图片或 PSD。
 
-[**下载安装包 · 0.18.35**](https://github.com/zwy1718812922-max/Compositor/releases/download/windows-v0.18.35/PrismPhotoStudio-0.18.35-x64-Native-Setup.exe)　·　[更新说明与校验文件](https://github.com/zwy1718812922-max/Compositor/releases/tag/windows-v0.18.35)　·　[使用指南](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.35/windows-qt/docs/native-user-guide.md)　·　[报告问题](https://github.com/zwy1718812922-max/Compositor/issues)
+[**下载安装包 · 0.27.1**](https://github.com/zwy1718812922-max/Compositor/releases/download/windows-v0.27.1/PrismPhotoStudio-0.27.1-x64-Native-Setup.exe)　·　[更新说明与校验文件](https://github.com/zwy1718812922-max/Compositor/releases/tag/windows-v0.27.1)　·　[使用指南](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.27.1/windows-qt/docs/native-user-guide.md)　·　[报告问题](https://github.com/zwy1718812922-max/Compositor/issues)
 
-Prism Photo Studio is a native Windows image editor based on [Compositor](https://github.com/robbietilton/Compositor). Built with C++20 and Qt 6, it supports layered editing, masks, painting and PSD import/export. The Windows interface is in Simplified Chinese.
+Prism Photo Studio is a native Windows image editor based on [Compositor](https://github.com/robbietilton/Compositor). Built with C++20 and Qt 6, it supports layered editing, masks, painting and PSD import/export. The Windows app includes Simplified Chinese and English interface options.
 
-## 0.18.35 新增功能
+## 0.27.1 新增功能
 
-安装后打开「文件 → 制作与交付」。[操作指南](windows-qt/docs/native-user-guide.md) 介绍了历史快照、可编辑展板排版、混合文字、链接素材、批量智能滤镜、PDF/X-4 输出和 AI 队列。使用混合文字或链接素材时，工程将写为 [v21](docs/windows-format-v21.md)，旧版本无法打开，请先保留原件。
+在「文件 → 制作与交付」中打开工作区、文字排版、共享画板、印刷预检、矢量工具和自动化。按 **Ctrl+Shift+P** 搜索命令。[操作指南](windows-qt/docs/native-user-guide.md) 介绍了快捷键和交付流程。
+
+- 大图优先显示当前视口，复用本地解码缓存。缩放、平移和切换图层时优先更新画布。
+- 路径文字、混排转轮廓、可再次编辑的局部液化和软滤镜蒙版。支持常见 PSD 实色矢量复合路径及 SVG 线性渐变。
+- 展板可共享页眉、页脚和背景，印前按成品裁切线检查安全区，选用印厂 CMYK ICC 输出多页 PDF。发送印厂前请按其标准预检。
+- 新增本地自学习放大、主体分割与贴图，支持任务历史、对比和独立结果层。外部服务需要自行配置并逐次确认。
+- 新功能按需写入 [v22](docs/windows-format-v22.md) 或 [v23](docs/windows-format-v23.md)，升级前请保留原件。Windows 包未签名，可对照发行页的 SHA256SUMS.txt 校验。
 
 ## 开始使用
 
@@ -27,20 +33,20 @@ Prism Photo Studio is a native Windows image editor based on [Compositor](https:
 
 **查看缓存**　打开「文件 → 内存、显存与磁盘缓存」，查看编辑器管理的像素分页、OpenGL 纹理和临时磁盘用量。释放内存可能增加磁盘占用。清理闲置缓存会保留当前编辑、撤销记录和恢复副本。
 
-**工程兼容性**　普通工程使用 [v19](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.35/docs/windows-format-v19.md)。命名选区的 PNG 经 Base64 编码后合计超过 8 MiB 时使用 [v20](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.35/docs/windows-format-v20.md)，需要 0.18.33 或更新版本。升级前请备份重要工程。
+**工程兼容性**　普通工程使用 [v19](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.27.1/docs/windows-format-v19.md)。命名选区的 PNG 经 Base64 编码后合计超过 8 MiB 时使用 [v20](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.27.1/docs/windows-format-v20.md)，需要 0.18.33 或更新版本。升级前请备份重要工程。
 
 ## 源码与贡献
 
-Windows 原生版在 [codex/qt-native-migration](https://github.com/zwy1718812922-max/Compositor/tree/codex/qt-native-migration/windows-qt) 分支持续开发。[本次发行源码](https://github.com/zwy1718812922-max/Compositor/tree/windows-v0.18.35/windows-qt) 与安装包对应。
+Windows 原生版在 [codex/qt-native-migration](https://github.com/zwy1718812922-max/Compositor/tree/codex/qt-native-migration/windows-qt) 分支持续开发。[本次发行源码](https://github.com/zwy1718812922-max/Compositor/tree/windows-v0.27.1/windows-qt) 与安装包对应。
 
 ```sh
 git clone --branch codex/qt-native-migration https://github.com/zwy1718812922-max/Compositor.git
 cd Compositor
 ```
 
-- [构建与测试](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.35/windows-qt/README.md) · [Qt 原生 CI](https://github.com/zwy1718812922-max/Compositor/actions/workflows/windows-native.yml?query=branch%3Acodex%2Fqt-native-migration) · [工程格式](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.35/docs/windows-format-v20.md)
+- [构建与测试](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.27.1/windows-qt/README.md) · [Qt 原生 CI](https://github.com/zwy1718812922-max/Compositor/actions/workflows/windows-native.yml?query=branch%3Acodex%2Fqt-native-migration) · [工程格式](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.27.1/docs/windows-format-v23.md)
 - 提交问题时请附上应用版本、Windows 版本、复现步骤和预期结果。遇到大图卡顿时，请补充画布尺寸、图层数和具体操作。请勿上传含隐私的原稿或密钥。
-- 项目沿用上游 [MIT 许可证](LICENSE)，保留原作者版权声明。第三方组件见[许可清单](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.18.35/windows-qt/licenses/THIRD_PARTY_NOTICES.md)。
+- 项目沿用上游 [MIT 许可证](LICENSE)，保留原作者版权声明。第三方组件见[许可清单](https://github.com/zwy1718812922-max/Compositor/blob/windows-v0.27.1/windows-qt/licenses/THIRD_PARTY_NOTICES.md)。
 
 ## 其他版本
 

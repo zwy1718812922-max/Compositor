@@ -22,6 +22,15 @@ private:
 };
 class ProjectStore {
 public:
+    // Scoped to a single worker. Nested reads restore their caller's progress.
+    struct Progress {
+        explicit Progress(std::shared_ptr<std::atomic_int> percent);
+        ~Progress();
+        Progress(const Progress &)=delete;
+        private: std::shared_ptr<std::atomic_int> previous;
+    };
+    static void clearSaveCache();
+    static int saveCacheBytes();
     static QString pathKey(const QString &path);
     static QByteArray diskVersion(const QString &path);
     static WriteTicket beginWrite(const QString &path);

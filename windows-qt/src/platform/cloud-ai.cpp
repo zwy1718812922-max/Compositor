@@ -186,11 +186,18 @@ static QByteArray request(const QUrl &url,const QByteArray &key,const QByteArray
     if(reply->error()!=QNetworkReply::NoError)fail(QStringLiteral("网络连接中断，未自动重试。"));return bytes;
 }
 void testCloudAiConnection(const CloudAiConfig &c,const QByteArray &key,const std::function<bool()> &cancelled,bool allowLoopback){validateCloudAiConfig(c,allowLoopback);if(key.isEmpty())fail(QStringLiteral("请先填写 API Key"));auto base=c.endpoint;while(base.endsWith(QLatin1Char('/')))base.chop(1);const auto bytes=request(QUrl(base+s("/models")),key,{},cancelled,2*1024*1024,15000);const auto json=QJsonDocument::fromJson(bytes);if(!json.isObject()||!json.object().value(s("data")).isArray())fail(QStringLiteral("接口返回了非标准模型列表，无法确认可用性。"));}
-QByteArray generateCloudAi(const CloudAiConfig &c,const QByteArray &key,const CloudAiRequest &r,const std::function<bool()> &cancelled,bool allowLoopback){
+QByteArray generateCloudAi(const CloudAiConfig &c,const QByteArray &key,const CloudAiRequest &r,const std::function<bool()> &cancelled,bool allowLoopback,QJsonObject *usage){
     validateCloudAiConfig(c,allowLoopback);if(key.isEmpty())fail(QStringLiteral("请先到首选项 → AI 服务配置 API Key"));const auto payload=cloudAiPayload(c,r);auto base=c.endpoint;while(base.endsWith(QLatin1Char('/')))base.chop(1);
     const auto requestBody=QJsonDocument(payload.body).toJson(QJsonDocument::Compact);
     auto bytes=request(QUrl(base+payload.path),key,requestBody,cancelled,48LL*1024*1024,300000);check(cancelled);auto json=QJsonDocument::fromJson(bytes);if(!json.isObject())fail(QStringLiteral("服务返回了无效数据"));const auto object=json.object();
     if(object.value(s("error")).isObject()||object.value(s("Response")).toObject().value(s("Error")).isObject())throw CloudAiServiceError(serviceFailure(200,bytes,key,requestBody));
+    if(usage){
+        *usage={};const auto counts=object.value(s("usage")).toObject();
+        for(auto name:{"input_tokens","output_tokens","total_tokens"}){
+            const qint64 count=counts.value(s(name)).toInteger(-1);
+            if(count>=0&&count<=1000000000)(*usage)[s(name)]=count;
+        }
+    }
     bytes.clear();
     const auto first=object.value(s("data")).toArray().at(0).toObject();const auto encoded=first.value(s("b64_json")).toString();if(!encoded.isEmpty()){const auto result=QByteArray::fromBase64Encoding(encoded.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);if(!result||result.decoded.size()>32*1024*1024)fail(QStringLiteral("服务返回的图片无效或过大"));return result.decoded;}
     auto url=first.value(s("url")).toString();if(c.provider==s("hunyuan")&&c.model==s("hy-image-v3.5-preview")){const auto choice=object.value(s("choices")).toArray().at(0).toObject();url=choice.value(s("delta")).toObject().value(s("image")).toObject().value(s("url")).toString();if(url.isEmpty())url=choice.value(s("message")).toObject().value(s("image")).toObject().value(s("url")).toString();}

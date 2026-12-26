@@ -20,7 +20,28 @@ void transformLayerProperties(Layer &layer,const QJsonObject &values){const auto
     if(!layer.mask.isNull()&&previous.value(s("mask")).toObject().value(s("linked")).toBool()){auto mask=previous.value(s("mask")).toObject();bool translation=true;for(auto it=values.begin();it!=values.end();++it)translation&=it.key()==s("x")||it.key()==s("y");
         if(translation){for(const auto *key:{"x","y"}){const double position=mask.value(s(key)).toDouble()+(next.value(s(key)).toDouble()-previous.value(s(key)).toDouble());require(std::isfinite(position)&&std::abs(position)<=100000,"Transform is outside the editable range");mask[s(key)]=position;}}
         else{bool valid;const auto inverse=layerTransform(previous).inverted(&valid);require(valid,"Original layer transform is singular");const auto transformed=layerTransform(mask)*inverse*layerTransform(next);const auto geometry=decomposeTransform(transformed);for(auto it=geometry.begin();it!=geometry.end();++it)mask[it.key()]=it.value();}next[s("mask")]=mask;}
-    if(layer.type()==s("shape")){const double sx=next.value(s("scale")).toDouble(1),sy=next.value(s("scaleY")).toDouble(sx);if(sx!=1||sy!=1){auto shape=next.value(s("shape")).toObject();const double width=shape.value(s("width")).toDouble()*sx,height=shape.value(s("height")).toDouble()*sy;shape[s("width")]=width;shape[s("height")]=height;for(auto key:{"radii","vertexRadii"})if(shape.contains(s(key))){auto radii=shape.value(s(key)).toArray();for(qsizetype i=0;i<radii.size();++i)radii[i]=std::min(radii[i].toDouble(),std::min(width,height)/2);shape[s(key)]=radii;}if(shape.value(s("kind"))==s("path")){auto points=shape.value(s("points")).toArray();for(qsizetype i=0;i<points.size();++i){auto point=points[i].toObject();point[s("x")]=point.value(s("x")).toDouble()*sx;point[s("y")]=point.value(s("y")).toDouble()*sy;points[i]=point;}shape[s("points")]=points;}next[s("shape")]=shape;next[s("scale")]=1;next[s("scaleY")]=1;}}
+    if(layer.type()==s("shape")){const double sx=next.value(s("scale")).toDouble(1),sy=next.value(s("scaleY")).toDouble(sx);if(sx!=1||sy!=1){auto shape=next.value(s("shape")).toObject();const double width=shape.value(s("width")).toDouble()*sx,height=shape.value(s("height")).toDouble()*sy;shape[s("width")]=width;shape[s("height")]=height;
+        if(shape.contains(s("geometry"))){
+            auto entries=shape.value(s("geometry")).toArray();
+            for(int i=1;i<entries.size();++i){
+                auto row=entries[i].toArray();if(row.size()!=3)throw std::runtime_error("Invalid path element");
+                row[1]=row[1].toDouble()*sx;row[2]=row[2].toDouble()*sy;entries[i]=row;
+            }
+            shape[s("geometry")]=entries;
+            if(shape.contains(s("coloredPaths"))){
+                auto parts=shape.value(s("coloredPaths")).toArray();
+                for(int k=0;k<parts.size();++k){
+                    auto part=parts[k].toObject();auto path=part.value(s("path")).toArray();
+                    for(int j=1;j<path.size();++j){
+                        auto row=path[j].toArray();if(row.size()!=3)throw std::runtime_error("Invalid path element");
+                        row[1]=row[1].toDouble()*sx;row[2]=row[2].toDouble()*sy;path[j]=row;
+                    }
+                    part[s("path")]=path;parts[k]=part;
+                }
+                shape[s("coloredPaths")]=parts;
+            }
+        }
+        for(auto key:{"radii","vertexRadii"})if(shape.contains(s(key))){auto radii=shape.value(s(key)).toArray();for(qsizetype i=0;i<radii.size();++i)radii[i]=std::min(radii[i].toDouble(),std::min(width,height)/2);shape[s(key)]=radii;}if(shape.value(s("kind"))==s("path")){auto points=shape.value(s("points")).toArray();for(qsizetype i=0;i<points.size();++i){auto point=points[i].toObject();point[s("x")]=point.value(s("x")).toDouble()*sx;point[s("y")]=point.value(s("y")).toDouble()*sy;points[i]=point;}shape[s("points")]=points;}next[s("shape")]=shape;next[s("scale")]=1;next[s("scaleY")]=1;}}
     layer.properties=std::move(next);
 }
 void translateSelection(Snapshot &snapshot,QPointF delta,bool maskOnly){require(std::isfinite(delta.x())&&std::isfinite(delta.y()),"Invalid movement");auto selected=snapshot.selectedLayers;if(!selected.contains(snapshot.activeId()))selected={snapshot.activeId()};if(maskOnly){auto *layer=snapshot.find(snapshot.activeId());require(layer&&!layerLocked(snapshot,*layer)&&!layer->mask.isNull(),"Choose an unlocked mask");auto mask=layer->properties.value(s("mask")).toObject();mask[s("x")]=mask.value(s("x")).toDouble()+delta.x();mask[s("y")]=mask.value(s("y")).toDouble()+delta.y();layer->properties[s("mask")]=mask;validateMetadata(ProjectStore::metadata(snapshot));return;}

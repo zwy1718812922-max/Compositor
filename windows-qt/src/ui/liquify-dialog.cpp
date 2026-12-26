@@ -119,13 +119,14 @@ private:
 };
 }
 
-std::optional<LiquifyField> editLiquify(QWidget *parent,const QImage &previewImage,QSize fullSize){
+std::optional<LiquifyField> editLiquify(QWidget *parent,const QImage &previewImage,QSize fullSize,const QByteArray &prior){
     QDialog dialog(parent);
     dialog.setObjectName(s("liquify-dialog"));
     dialog.setWindowTitle(QStringLiteral("液化"));
     dialog.resize(820,560);
 
     LiquifyField field(fullSize);
+    if(!prior.isEmpty())field.restore(prior);
     auto *root=new QVBoxLayout(&dialog);
     root->setContentsMargins(12,12,12,12);
     root->setSpacing(10);
@@ -147,6 +148,7 @@ std::optional<LiquifyField> editLiquify(QWidget *parent,const QImage &previewIma
 
     // Center live canvas
     auto *canvas=new LiquifyCanvas(previewImage,field,&dialog);
+    if(!prior.isEmpty())canvas->refreshDisplay();
     const double defaultRadius=std::clamp(std::max(fullSize.width(),fullSize.height())*0.12,24.,300.);
     canvas->radius=defaultRadius;
     mainRow->addWidget(canvas,1);
@@ -220,7 +222,7 @@ std::optional<LiquifyField> editLiquify(QWidget *parent,const QImage &previewIma
     QObject::connect(resetBtn,&QPushButton::clicked,&dialog,[&]{field.reset();canvas->refreshDisplay();});
 
     prepareLegacyDialog(dialog);
-    if(dialog.exec()!=QDialog::Accepted||!field.isModified())return std::nullopt;
+    if(dialog.exec()!=QDialog::Accepted||(prior.isEmpty()&&!field.isModified()))return std::nullopt;
     return field;
 }
 }

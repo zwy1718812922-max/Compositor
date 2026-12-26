@@ -36,6 +36,53 @@ void validateLayerDetails(const QJsonObject &l,int version){const auto type=l.va
     if(l.contains(s("parentId")))require(l.value(s("parentId")).isNull()||l.value(s("parentId")).isString(),"Invalid parent reference");
     if(version<4)for(auto key:{"styles","fillOpacity","textMode","textRasterCache"})require(!l.contains(s(key)),"Layer feature requires v4");if(l.contains(s("fillOpacity")))require(number(l.value(s("fillOpacity")),0,1),"Invalid fill opacity");
     if(l.contains(s("psdEffects")))require(QJsonDocument(l.value(s("psdEffects")).toObject()).toJson(QJsonDocument::Compact).size()<=(version>=18?1024*1024:65536),"PSD metadata too large");
+    const auto checkPath=[](const QJsonValue &path){
+        const auto rows=path.toArray();
+        require(rows.size()>=3&&rows.size()<=100001&&integer(rows.first(),0,1),"Invalid path");
+        int controls=0;
+        for(int i=1;i<rows.size();++i){
+            auto node=rows[i].toArray();
+            require(node.size()==3&&integer(node[0],0,3)&&number(node[1],-1e7,1e7)&&number(node[2],-1e7,1e7),"Invalid path node");
+            auto op=node[0].toInt();
+            require((i>1||op==0)&&(controls>0?op==3:op!=3),"Invalid path operation");
+            if(op==2)controls=2;else if(op==3)--controls;
+        }
+        require(!controls,"Incomplete curve");
+    };
+    if(l.contains(s("flowPath"))){
+        const auto spec=l.value(s("flowPath")).toObject();
+        require(type==s("text")&&!spec.isEmpty(),"Invalid flow path");
+        if(!spec.value(s("vertical")).toBool())checkPath(spec.value(s("curve")));
+        for(auto key:{"dx","dy"})if(spec.contains(s(key)))require(number(spec.value(s(key)),-1e7,1e7),"Invalid type origin");
+    }
+    if(l.contains(s("filterAlpha")))require(type==s("raster")&&l.value(s("filterAlpha")).toBool(),"Invalid soft filter mask");
+    if(l.contains(s("frameBox"))){
+        auto box=l.value(s("frameBox")).toArray();
+        require(box.size()==4&&integer(box[0],-100000,100000)&&integer(box[1],-100000,100000)&&
+            integer(box[2],1,16384)&&integer(box[3],1,16384),"Invalid frame");
+    }
+    if(l.contains(s("filterRegion"))){require(type==s("raster"),"Filter mask requires pixels");checkPath(l.value(s("filterRegion")));}
+    auto vectorShape=l.value(s("shape")).toObject();
+    if(vectorShape.contains(s("geometry")))checkPath(vectorShape.value(s("geometry")));
+    if(vectorShape.contains(s("coloredPaths"))){
+        const auto parts=vectorShape.value(s("coloredPaths")).toArray();
+        require(parts.size()>=1&&parts.size()<=10000,"Invalid outline colors");
+        for(auto v:parts){
+            auto part=v.toObject();checkPath(part.value(s("path")));
+            require(color(part.value(s("color"))),"Invalid outline color");
+        }
+    }
+    if(vectorShape.contains(s("meshColors"))){
+        auto colors=vectorShape.value(s("meshColors")).toArray();
+        const int n=qRound(std::sqrt(double(colors.size())));
+        require(n>=2&&n<=8&&n*n==colors.size(),"Invalid mesh");
+        for(auto key:{"meshX","meshY"})if(vectorShape.contains(s(key))){
+            auto knots=vectorShape.value(s(key)).toArray();
+            require(knots.size()==n&&knots.first()==0&&knots.last()==1,"Invalid mesh knots");
+            for(int i=1;i<n;++i)require(number(knots[i],0,1)&&knots[i].toDouble()>knots[i-1].toDouble(),"Unordered mesh knots");
+        }
+        for(auto value:colors)require(color(value),"Invalid mesh color");
+    }
     if(l.contains(s("textRuns"))){
         const auto runs=l.value(s("textRuns")).toArray();
         require(type==s("text")&&l.value(s("textRuns")).isArray()&&runs.size()<=512,"Invalid typography");

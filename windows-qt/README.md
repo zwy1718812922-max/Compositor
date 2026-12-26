@@ -1,6 +1,6 @@
-# Prism Photo Studio 0.18.35 · Windows x64
+# Prism Photo Studio 0.27.1 · Windows x64
 
-0.18.35 新增[制作与交付工具](docs/native-user-guide.md)和 [v21 工程扩展](../docs/windows-format-v21.md)。不要使用 0.18.34 安装包打开 v21 工程。
+[制作与交付工具](docs/native-user-guide.md)支持路径文字、多画板、印前检查、矢量编辑与批量设计。工程按需采用 [v22](../docs/windows-format-v22.md) 或 [v23](../docs/windows-format-v23.md)，请保留旧版可打开的备份。
 
 Windows x64 原生编辑器，使用 C++20 和 Qt Widgets。参考[用户指南](docs/native-user-guide.md)和[第三方声明](licenses/THIRD_PARTY_NOTICES.md)。
 

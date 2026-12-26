@@ -16,6 +16,7 @@ public:
     QByteArray toCmyk(QByteArrayView rgb) const;
     QByteArray toRgb(QByteArrayView cmyk) const;
     QImage proof(const QImage &image) const;
+    QImage gamutWarning(const QImage &image) const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

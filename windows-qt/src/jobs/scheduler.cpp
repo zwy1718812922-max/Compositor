@@ -18,10 +18,33 @@ void Scheduler::cancel(quint64 id){if(QThread::currentThread()!=thread())throw s
 void Scheduler::cancelOwner(const QString &owner){if(QThread::currentThread()!=thread())throw std::runtime_error("Scheduler cancellation must use its owning thread");for(auto &job:queue_)if(job->owner==owner)job->cancel->store(true);for(auto &[id,active]:active_){Q_UNUSED(id);if(active.job->owner==owner)active.job->cancel->store(true);}pump();if(changed)changed();}
 void Scheduler::deliver(const std::shared_ptr<Job> &job,const Result &result){
     if(!result.error.isEmpty())RuntimeDiagnostics::record(result.cancelled?"info":"error",result.cancelled?"task.cancelled":"task.failed",result.error,{{QStringLiteral("operation"),job->label},{QStringLiteral("job"),double(job->id)}});
+    if(auto it=tracked_.find(job->id);it!=tracked_.end()){
+        if(result.cancelled||!result.error.isEmpty()){
+            failed_.push_back({job->id,job->owner,job->label,false,result.cancelled,-1,it->second.command});
+            if(failed_.size()>16)failed_.pop_front();
+        }
+        tracked_.erase(it);
+    }
     // Finished watchers are deleted on a later event turn. Release captured
     // snapshots and candidate pages before reporting this task as idle.
     auto completion=std::move(job->completion);job->work={};
     try{if(completion)completion(result);}catch(const std::exception &error){RuntimeDiagnostics::record("error","task.completion_failed",QString::fromUtf8(error.what()),{{QStringLiteral("operation"),job->label}});if(completionError)completionError(QString::fromUtf8(error.what()));}catch(...){RuntimeDiagnostics::record("error","task.completion_failed",QStringLiteral("Unknown completion failure"),{{QStringLiteral("operation"),job->label}});if(completionError)completionError(QStringLiteral("Task completion failed"));}
+}
+void Scheduler::track(quint64 id,const QString &command,std::shared_ptr<std::atomic_int> progress){
+    if(active_.contains(id)||std::any_of(queue_.begin(),queue_.end(),[id](auto &j){return j->id==id;}))
+        tracked_[id]={command,std::move(progress)};
+}
+void Scheduler::dismiss(quint64 id){
+    std::erase_if(failed_,[id](const Status &task){return task.id==id;});
+}
+std::vector<Scheduler::Status> Scheduler::tasks()const{
+    std::vector<Status> result;
+    for(const auto &[id,a]:active_)result.push_back({id,a.job->owner,a.job->label,true,a.job->cancel->load()});
+    for(const auto &j:queue_)result.push_back({j->id,j->owner,j->label,false,j->cancel->load()});
+    for(auto &task:result)if(auto it=tracked_.find(task.id);it!=tracked_.end()&&it->second.progress)
+        task.progress=it->second.progress->load();
+    result.insert(result.end(),failed_.begin(),failed_.end());
+    return result;
 }
 void Scheduler::pump(){
     if(closing_||pumping_)return;

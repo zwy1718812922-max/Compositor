@@ -21,7 +21,35 @@ QString createArtboard(Snapshot &snapshot,QRect rectangle,const QString &backgro
     require(rectangle.width()>=1&&rectangle.height()>=1&&rectangle.width()<=16384&&rectangle.height()<=16384,"Invalid artboard dimensions");const auto original=snapshot;int count=0;for(const auto &layer:snapshot.layers)count+=isArtboard(layer);Layer board{baseLayer(s("group"),QStringLiteral("画板 %1").arg(count+1)),{}, {}};board.properties[s("x")]=rectangle.x();board.properties[s("y")]=rectangle.y();board.properties[s("blend")]=s("pass-through");board.properties[s("collapsed")]=false;board.properties[s("parentId")]=QJsonValue();board.properties[s("artboard")]=QJsonObject{{s("width"),rectangle.width()},{s("height"),rectangle.height()},{s("background"),background}};const auto id=board.id();
     if(!count)for(auto &layer:snapshot.layers)if(layer.properties.value(s("parentId")).toString().isEmpty())layer.properties[s("parentId")]=id;snapshot.layers.push_back(board);snapshot.properties[s("activeId")]=id;snapshot.selectedLayers={id};
     if(!copySource.isEmpty()){const auto *source=original.find(copySource);require(source&&isArtboard(*source),"Choose an unlocked source artboard");QHash<QString,QString> ids{{copySource,id}};for(const auto &layer:original.layers)if(descendant(original,layer,copySource)){ids[layer.id()]=QUuid::createUuid().toString(QUuid::WithoutBraces);}const QPointF delta=rectangle.topLeft()-QPointF(source->properties.value(s("x")).toDouble(),source->properties.value(s("y")).toDouble());for(const auto &layer:original.layers)if(descendant(original,layer,copySource)){auto copy=layer;copy.properties[s("id")]=ids[layer.id()];copy.properties[s("parentId")]=ids.value(layer.properties.value(s("parentId")).toString());copy.properties[s("locked")]=false;offset(copy,delta);snapshot.layers.push_back(std::move(copy));}}
-    canonicalizeLayers(snapshot);normalizeArtboards(snapshot);return id;
+    // Carry page furniture into new boards, preserving the distance from the footer to the bottom.
+    for(const auto &source:original.layers)if(isArtboard(source)&&source.properties.value(s("sharedBackground")).toBool()){
+        const auto spec=source.properties.value(s("artboard")).toObject();
+        auto &p=snapshot.find(id)->properties;
+        auto target=p.value(s("artboard")).toObject();
+        target[s("background")]=spec.value(s("background"));p[s("artboard")]=target;p[s("sharedBackground")]=true;
+        if(copySource.isEmpty())for(const auto &layer:original.layers){
+            if(layer.type()!=s("text")||!layer.properties.value(s("pageMaster")).toBool()||
+                layer.properties.value(s("parentId"))!=source.id())continue;
+            auto copy=layer;auto &fields=copy.properties;
+            fields[s("id")]=QUuid::createUuid().toString(QUuid::WithoutBraces);fields[s("parentId")]=id;
+            auto delta=QPointF(rectangle.topLeft())-QPointF(source.properties.value(s("x")).toDouble(),source.properties.value(s("y")).toDouble());
+            if(fields.value(s("masterRole"))==s("footer"))delta.ry()+=rectangle.height()-spec.value(s("height")).toDouble();
+            offset(copy,delta);snapshot.layers.push_back(std::move(copy));
+        }
+        break;
+    }
+    canonicalizeLayers(snapshot);
+    QMap<QString,int> numbers;int page=0;
+    for(auto &layer:snapshot.layers)if(isArtboard(layer))numbers[layer.id()]=++page;
+    for(auto &layer:snapshot.layers){
+        auto &p=layer.properties;
+        const auto parent=p.value(s("parentId")).toString();
+        if(layer.type()!=s("text")||!p.value(s("pageMaster")).toBool()||!numbers.contains(parent)||
+            !p.contains(s("pageTemplate"))||layerLocked(snapshot,layer))continue;
+        const auto text=p.value(s("pageTemplate")).toString().replace(s("{n}"),QString::number(numbers[parent]));
+        if(p.value(s("text"))!=text){p[s("text")]=text;p.remove(s("textRuns"));}
+    }
+    normalizeArtboards(snapshot);return id;
 }
 void resizeArtboard(Snapshot &snapshot,const QString &id,QRectF rectangle){auto *layer=snapshot.find(id);require(layer&&isArtboard(*layer)&&!layerLocked(snapshot,*layer),"Choose an unlocked artboard");require(rectangle.width()>=1&&rectangle.height()>=1&&rectangle.width()<=16384&&rectangle.height()<=16384&&rectangle.width()==std::floor(rectangle.width())&&rectangle.height()==std::floor(rectangle.height()),"Invalid artboard dimensions");layer->properties[s("x")]=rectangle.x();layer->properties[s("y")]=rectangle.y();auto board=layer->properties.value(s("artboard")).toObject();board[s("width")]=rectangle.width();board[s("height")]=rectangle.height();layer->properties[s("artboard")]=board;normalizeArtboards(snapshot);}
 void positionArtboard(Snapshot &snapshot,const QString &id,QPointF position){const auto *layer=snapshot.find(id);require(layer&&isArtboard(*layer),"Choose an artboard");const auto selected=snapshot.selectedLayers;const auto active=snapshot.activeId();snapshot.selectedLayers={id};snapshot.properties[s("activeId")]=id;translateSelection(snapshot,position-QPointF(layer->properties.value(s("x")).toDouble(),layer->properties.value(s("y")).toDouble()));snapshot.selectedLayers=selected;snapshot.properties[s("activeId")]=active;normalizeArtboards(snapshot);}

@@ -1,6 +1,7 @@
 #include "filtered-raster.h"
 #include "cancellation.h"
 #include "compositor.h"
+#include "studio-path.h"
 #include "raster/pixel-read-scope.h"
 #include "filters.h"
 #include "canvas-blur.h"
@@ -47,6 +48,7 @@ QPainter::CompositionMode blendMode(const QString &name) {
     return QPainter::CompositionMode_SourceOver;
 }
 QPainterPath shapePath(const QJsonObject &shape) {
+    if(shape.contains(s("geometry")))return decodePath(shape.value(s("geometry")).toArray());
     QPainterPath path; const auto kind = shape.value(s("kind")).toString();
     const double w = shape.value(s("width")).toDouble(100), h = shape.value(s("height")).toDouble(100);
     if (kind == s("rect")) {
@@ -83,7 +85,19 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
         if(type==s("raster")&&l.contains(s("cornerRadii"))){const auto corners=l.value(s("cornerRadii")).toArray();QJsonObject rounded{{s("kind"),s("rect")},{s("width"),layer.pixels.width()},{s("height"),layer.pixels.height()},{s("radii"),corners}};painter.setClipPath(shapePath(rounded),Qt::IntersectClip);}
         const auto deviceInverse=painter.combinedTransform().inverted();const int halo=std::min(16384,int(std::ceil(2*std::max(std::hypot(deviceInverse.m11(),deviceInverse.m12()),std::hypot(deviceInverse.m21(),deviceInverse.m22()))))+2);
         const auto device=painter.combinedTransform();const auto filters=l.value(s("filters")).toArray();const bool filtered=std::any_of(filters.begin(),filters.end(),[](const QJsonValue &value){const auto filter=value.toObject();return filter.value(s("enabled")).toBool(true)&&filter.value(s("strength")).toDouble(1)>0;});const bool tiled=!filtered&&halo<=1024&&device.m12()==0&&device.m21()==0;
-        if(filtered){drawFilteredRaster(painter,layer.pixels,filters);return;}
+        if(filtered){
+            if(l.contains(s("filterAlpha"))){
+                auto alpha=QImage::fromData(layer.attachments.value(s("filterAlpha")),"PNG");
+                if(alpha.size()!=layer.pixels.size())throw std::runtime_error("Invalid filter alpha mask");
+                drawFilteredRaster(painter,layer.pixels,filters,alpha.convertToFormat(QImage::Format_Grayscale8));return;
+            }
+            const auto region=decodePath(l.value(s("filterRegion")).toArray());
+            if(region.isEmpty()){drawFilteredRaster(painter,layer.pixels,filters);return;}
+            painter.save();painter.setClipPath(region,Qt::IntersectClip);
+            drawFilteredRaster(painter,layer.pixels,filters);painter.restore();
+            QPainterPath full;full.addRect(QRectF({},layer.pixels.size()));
+            painter.setClipPath(full.subtracted(region),Qt::IntersectClip);
+        }
         const auto uniform=uniformRasterColor(layer.pixels);
         // Exact integer translation needs neither a sampling halo nor repeated
         // padded subtiles. Retain the painter's existing clipping and opacity.
@@ -96,7 +110,7 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
         // Larger sources keep their paged, visible-region path.
         if(!source.isEmpty()&&!tiled&&!filtered&&qint64(layer.pixels.width())*layer.pixels.height()<=4LL*1024*1024)source=QRect({},layer.pixels.size());
         if (!source.isEmpty()) {
-            if(!tiled)painter.drawImage(source.topLeft(),filteredRegion(layer.pixels,source,filters));
+            if(!tiled)painter.drawImage(source.topLeft(),filtered?rasterRegion(layer.pixels,source,uniform):filteredRegion(layer.pixels,source,filters));
             else for(int y=stableTiles?source.top()/512*512:source.top();y<=source.bottom();y+=512)for(int x=stableTiles?source.left()/512*512:source.left();x<=source.right();x+=512){
                 const auto samplingBounds=stableTiles?QRect({},layer.pixels.size()):source;
                 const auto part=QRect(x,y,512,512).intersected(samplingBounds),padded=part.adjusted(-halo,-halo,halo,halo).intersected(samplingBounds);
@@ -110,7 +124,42 @@ static void drawLayer(QPainter &painter, const Layer &layer, QRect documentRect,
         const auto shape = l.value(s("shape")).toObject(); const auto path = shapePath(shape);
         const auto fill = shape.value(s("fill")).toString(s("#ffffff")), stroke = shape.value(s("stroke")).toString(s("none"));
         auto paint=shape.value(s("paint")).toObject();if(paint.isEmpty())paint={{s("kind"),fill==s("none")?s("none"):s("solid")},{s("color"),fill},{s("opacity"),1}};
-        if(shape.value(s("kind"))!=s("line"))paintFill(painter,path,paint,layerSize(layer),true);
+        const auto colors=shape.value(s("meshColors")).toArray();
+        if(shape.contains(s("coloredPaths"))){
+            auto ink=shape.value(s("coloredPaths")).toArray();
+            for(auto part:ink){
+                auto data=part.toObject();
+                painter.fillPath(decodePath(data.value(s("path")).toArray()),QColor(data.value(s("color")).toString()));
+            }
+        }else if(colors.size()>=4){
+            const int n=int(std::round(std::sqrt(double(colors.size()))));
+            if(n>8||n*n!=colors.size())throw std::runtime_error("Invalid gradient mesh");
+            // Coordinates can be non-uniform. Each cell interpolates its four
+            // corner colors; adjacent cells share both their position and color.
+            auto xKnots=shape.value(s("meshX")).toArray(),yKnots=shape.value(s("meshY")).toArray();
+            const auto segment=[&](const QJsonArray &knots,double t){
+                auto at=[&](int k){return knots.size()==n?knots[k].toDouble():double(k)/(n-1);};
+                int i=0;while(i<n-2&&t>at(i+1))++i;
+                return std::pair(i,std::clamp((t-at(i))/std::max(1e-6,at(i+1)-at(i)),0.,1.));
+            };
+            const auto mix=[](QColor a,QColor b,double t){
+                auto value=[t](int i,int j){return qRound(i+(j-i)*t);};
+                return QColor(value(a.red(),b.red()),value(a.green(),b.green()),value(a.blue(),b.blue()));
+            };
+            QList<QColor> palette;for(auto c:colors)palette<<QColor(c.toString());
+            QImage mesh(513,513,QImage::Format_RGB32);
+            std::array<std::pair<int,double>,513> columns;
+            for(int x=0;x<=512;++x)columns[x]=segment(xKnots,x/512.);
+            for(int y=0;y<=512;++y){
+                auto [row,v]=segment(yKnots,y/512.);
+                std::array<QColor,8> line;
+                for(int i=0;i<n;++i)line[i]=mix(palette[row*n+i],palette[(row+1)*n+i],v);
+                auto *pixels=reinterpret_cast<QRgb*>(mesh.scanLine(y));
+                for(int x=0;x<=512;++x){auto [i,u]=columns[x];pixels[x]=mix(line[i],line[i+1],u).rgb();}
+            }
+            painter.save();painter.setClipPath(path,Qt::IntersectClip);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);painter.drawImage(path.boundingRect(),mesh);painter.restore();
+        }else if(shape.value(s("kind"))!=s("line"))paintFill(painter,path,paint,layerSize(layer),true);
         painter.setBrush(Qt::NoBrush);
         if(stroke==s("none")||shape.value(s("strokeWidth")).toDouble(1)<=0)return;
         QPen pen(QColor(stroke),shape.value(s("strokeWidth")).toDouble(1));pen.setMiterLimit(10);

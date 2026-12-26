@@ -19,6 +19,8 @@ public:
     QSize fullSize()const{return fullSize_;}
     bool isModified()const{return modified_;}
     void reset();
+    QByteArray serialize()const;
+    void restore(const QByteArray &bytes);
     // All coordinates and radius are in full-image pixel space.
     void stroke(LiquifyTool tool,QPointF from,QPointF to,double radius,double pressure,double density=0.5);
     QImage renderPreview(const QImage &previewSource)const;

@@ -1,4 +1,6 @@
 #include "tiled-image.h"
+#include "interop/png-stream.h"
+#include <QtEndian>
 #include "pixel-read-scope.h"
 #include <QCryptographicHash>
 #include <QFile>
@@ -9,6 +11,7 @@
 #include <QPainter>
 #include <QSaveFile>
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <stdexcept>
 #include <atomic>
@@ -52,9 +55,15 @@ public:
 static constexpr qint64 DefaultResidentLimit=PagePool::MemoryBudget,DefaultDiskLimit=PagePool::DiskBudget;
 static QMutex defaultStorageMutex;
 static std::shared_ptr<PagePoolStorage> defaultStorage;
+static qint64 residentBudget=DefaultResidentLimit;
+qint64 pixelPageBudget(){return residentBudget;}
+void configurePixelBudget(qint64 requested){
+    QMutexLocker guard(&defaultStorageMutex);
+    if(!defaultStorage)residentBudget=std::clamp(requested,DefaultResidentLimit,512LL*1024*1024);
+}
 static std::shared_ptr<PagePoolStorage> productionStorage(){
     QMutexLocker guard(&defaultStorageMutex);if(defaultStorage)return defaultStorage;
-    auto storage=std::make_shared<PagePoolStorage>(DefaultResidentLimit,DefaultDiskLimit);defaultStorage=storage;return storage;
+    auto storage=std::make_shared<PagePoolStorage>(residentBudget,DefaultDiskLimit);defaultStorage=storage;return storage;
 }
 static void collectStorage(PagePoolStorage &storage){
     {
@@ -76,10 +85,31 @@ void PagePool::collect(){
 }
 // ioMutex serializes cold-page admission. Resident reads only take the short
 // metadata lock, never waiting for compression or disk traffic under that lock.
+// Incompressible photo pages otherwise spend most of their eviction time
+// under the I/O lock in deflate. Sample across the page before committing to it.
+// A zero decoded size cannot occur for a real page in Qt's compressed format.
+static QByteArray encodePage(const QByteArray &bytes,bool allowRaw){
+    if(allowRaw&&bytes.size()>=65536){
+        QByteArray probe;probe.reserve(8192);
+        for(int i=0;i<8;++i)probe.append(bytes.constData()+bytes.size()*i/8,1024);
+        if(qCompress(probe,1).size()>probe.size()/2){
+            QByteArray raw(8,0);qToBigEndian<quint32>(crc32Bytes(bytes),raw.data()+4);
+            raw.append(bytes);return raw;
+        }
+    }
+    return qCompress(bytes,1);
+}
+static QByteArray decodePage(const QByteArray &encoded,qint64 size){
+    if(encoded.size()<8)return {};
+    const auto n=qFromBigEndian<quint32>(encoded.constData());
+    if(n)return n==size?qUncompress(encoded):QByteArray{};
+    if(encoded.size()!=size+8||qFromBigEndian<quint32>(encoded.constData()+4)!=crc32Bytes(QByteArrayView(encoded).sliced(8)))return {};
+    return encoded.sliced(8);
+}
 void PagePool::spill(const std::shared_ptr<Page> &page,bool compact){
     QByteArray bytes,replica;QString backing;bool compressed=false;{QMutexLocker guard(&storage_->mutex);bytes=page->bytes;replica=page->encodedReplica;backing=page->backing;compressed=page->compressedResident;}if(bytes.isEmpty())return;
     qint64 diskBytes=0;if(backing.isEmpty()){
-        auto encoded=compressed?bytes:replica.isEmpty()?qCompress(bytes,1):replica;if(encoded.isEmpty())fail(QStringLiteral("像素分页压缩失败，当前图像保留。"));
+        auto encoded=compressed?bytes:replica.isEmpty()?encodePage(bytes,storage_->residentLimit==residentBudget&&storage_->diskLimit==DefaultDiskLimit&&storage_->physicalDisk.load()+bytes.size()*3<storage_->diskLimit):replica;if(encoded.isEmpty())fail(QStringLiteral("像素分页压缩失败，当前图像保留。"));
         // Retain compressible cold pages inside the same resident budget before
         // paying for temporary-file I/O.
         if(compact&&!compressed&&encoded.size()<=bytes.size()/4){
@@ -88,8 +118,13 @@ void PagePool::spill(const std::shared_ptr<Page> &page,bool compact){
             if(page->inLru)storage_->lru.splice(storage_->lru.end(),storage_->lru,page->lruPosition);return;
         }
         if(storage_->physicalDisk.load()+encoded.size()*2>storage_->diskLimit)throw PageQuotaExceeded();
-        backing=storage_->directory.filePath(QString::number(page->id)+QStringLiteral(".page"));QSaveFile file(backing);
-        if(!file.open(QIODevice::WriteOnly)||file.write(encoded)!=encoded.size()||!file.commit())fail(QStringLiteral("像素分页写入失败，当前图像保留。"));diskBytes=encoded.size();
+        backing=storage_->directory.filePath(QString::number(page->id)+QStringLiteral(".page"));QFile file(backing);
+        // Private scratch paths have a single writer and are published only
+        // after the complete page is closed. No durable rename is necessary.
+        if(!file.open(QIODevice::WriteOnly|QIODevice::NewOnly))fail(QStringLiteral("无法创建像素分页。"));
+        const bool written=file.write(encoded)==encoded.size()&&file.flush();file.close();
+        if(!written||file.error()!=QFileDevice::NoError){file.remove();fail(QStringLiteral("像素分页写入失败，当前图像保留。"));}
+        diskBytes=encoded.size();
     }
     QMutexLocker guard(&storage_->mutex);if(page->backing.isEmpty()){page->backing=backing;page->diskBytes=diskBytes;storage_->physicalDisk.fetch_add(diskBytes);}storage_->resident-=residentBytes(*page);page->bytes.clear();page->encodedReplica.clear();page->compressedResident=false;if(page->inLru){storage_->lru.erase(page->lruPosition);page->inLru=false;}
 }
@@ -129,12 +164,12 @@ QByteArray PagePool::read(const std::shared_ptr<Page> &page){
         // A held Page owns its immutable backing file. No admission or eviction
         // is needed for this bounded read-only workspace.
         if(encoded.isEmpty()){QFile file(backing);if(!file.open(QIODevice::ReadOnly))fail(QStringLiteral("无法读取像素分页。"));encoded=file.readAll();}
-        bytes=qUncompress(encoded);if(bytes.size()!=qint64(page->extent.width())*page->extent.height()*4)fail(QStringLiteral("像素分页损坏。"));scope->keep(page,bytes);return bytes;
+        bytes=decodePage(encoded,qint64(page->extent.width())*page->extent.height()*4);if(bytes.size()!=qint64(page->extent.width())*page->extent.height()*4)fail(QStringLiteral("像素分页损坏。"));scope->keep(page,bytes);return bytes;
     }
     const auto resident=[&](){QMutexLocker guard(&storage_->mutex);page->lastUse=++storage_->clock;if(page->inLru)storage_->lru.splice(storage_->lru.end(),storage_->lru,page->lruPosition);return page->compressedResident?QByteArray():page->bytes;};
     auto bytes=resident();if(!bytes.isEmpty())return bytes;QMutexLocker admission(&storage_->ioMutex);bytes=resident();if(!bytes.isEmpty())return bytes;
     QByteArray encoded;QString backing;qint64 retained=0;{QMutexLocker guard(&storage_->mutex);backing=page->backing;retained=residentBytes(*page);if(page->compressedResident)encoded=page->bytes;}
-    if(encoded.isEmpty()){QFile file(backing);if(!file.open(QIODevice::ReadOnly))fail(QStringLiteral("无法读取像素分页。"));encoded=file.readAll();}bytes=qUncompress(encoded);
+    if(encoded.isEmpty()){QFile file(backing);if(!file.open(QIODevice::ReadOnly))fail(QStringLiteral("无法读取像素分页。"));encoded=file.readAll();}bytes=decodePage(encoded,qint64(page->extent.width())*page->extent.height()*4);
     if(bytes.size()!=qint64(page->extent.width())*page->extent.height()*4)fail(QStringLiteral("像素分页损坏。"));
     // Pages are immutable: preserve their compact representation while hot so
     // another eviction can reuse it. Both allocations count against the budget.
@@ -236,7 +271,11 @@ void TiledImage::replaceRegion(QPoint origin, const QImage &input,const std::fun
                 memcpy(bytes.data() + ((y - ty * TileSize) * extent.width() + part.x() - tx * TileSize) * 4,
                        image.constScanLine(y - origin.y()) + (part.x() - origin.x()) * 4, size_t(part.width()) * 4);
             if (hasExisting && bytes == existing) continue;
-            if (std::all_of(bytes.cbegin(),bytes.cend(),[](char value) { return value == 0; })) { next.remove(index); continue; }
+            // Comparing against the first byte lets the CRT vectorize the
+            // common transparent-page check without discarding hidden RGB.
+            if(bytes.front()==0&&std::memcmp(bytes.constData(),bytes.constData()+1,size_t(bytes.size()-1))==0){
+                next.remove(index);continue;
+            }
             next[index] = pool_->create(bytes,extent);
         }
     check();if(next!=pages_){identity_=std::make_shared<Identity>();pages_=std::move(next);}

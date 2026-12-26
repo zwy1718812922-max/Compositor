@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CompositorNative VERSION 0.18.35 LANGUAGES C CXX)
+project(CompositorNative VERSION 0.27.1 LANGUAGES C CXX)
 configure_file(src/app/version.h.in generated/version.h @ONLY)
 configure_file(src/app/version.rc.in generated/version.rc @ONLY)
 set(CMAKE_CXX_STANDARD 20)
@@ -47,6 +47,7 @@ add_library(compositor_core
     src/domain/color-profile.cpp
     src/domain/color-values.cpp
     src/persistence/project-store.cpp
+    src/persistence/project-cache.cpp
     src/persistence/recovery-store.cpp
     src/jobs/scheduler.cpp
     src/platform/cloud-ai.cpp
@@ -63,12 +64,14 @@ add_library(compositor_core
     src/render/viewport-render.cpp
     src/render/filters.cpp
     src/render/filtered-raster.cpp
+    src/render/adaptive-upscale.cpp
     src/render/beauty.cpp
     src/render/fills.cpp
     src/render/effects.cpp
     src/render/effect-blend.cpp
     src/render/canvas-blur.cpp
     src/render/text-layout.cpp
+    src/render/studio-path.cpp
     src/render/gpu-compositor.cpp
     src/interop/brush-import.cpp
     src/interop/png-stream.cpp
@@ -91,7 +94,7 @@ target_include_directories(compositor_core PUBLIC src)
 target_link_libraries(compositor_core PUBLIC Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::OpenGL Qt6::Network)
 target_link_libraries(compositor_core PRIVATE compositor_mypaint compositor_lcms compositor_zlib compositor_skia Qt6::JpegPrivate Qt6::BundledLibjpeg Qt6::PngPrivate Qt6::BundledLibpng)
 if(WIN32)
-    target_link_libraries(compositor_core PRIVATE advapi32)
+    target_link_libraries(compositor_core PRIVATE advapi32 bcrypt)
 endif()
 target_compile_definitions(compositor_core PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
 if(MSVC)
@@ -118,6 +121,12 @@ add_library(compositor_ui STATIC
     src/ui/preferences-dialog.cpp
     src/ui/cache-manager.cpp
     src/ui/production.cpp
+    src/ui/studio.cpp
+    src/ui/studio-update.cpp
+    src/ui/studio-language.cpp
+    src/ui/studio-design.cpp
+    src/ui/studio-vectors.cpp
+    src/ui/studio-automation.cpp
     src/ui/print-delivery.cpp
     src/ui/ai-queue.cpp
     src/ui/new-document-dialog.cpp

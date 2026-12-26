@@ -1,8 +1,11 @@
 #include "text-layout.h"
+#include "studio-path.h"
 #include <QTextCharFormat>
 #include "compositor.h"
 #include <QJsonArray>
 #include <QFontMetricsF>
+#include <QRawFont>
+#include <QGlyphRun>
 #include <QRegularExpression>
 #include <QTextLayout>
 #include <cmath>
@@ -35,7 +38,7 @@ QFont textFont(const QJsonObject &p){const double pixels=sanitizedFontSize(p);QF
 
 double textBaseline(const QJsonObject &p){return QFontMetricsF(textFont(p)).ascent()*textFontScale(p);}
 
-bool textAppearanceKey(const QString &key){return QStringList{s("text"),s("textRuns"),s("font"),s("fontSize"),s("fontWeight"),s("color"),s("bold"),s("italic"),s("underline"),s("strike"),s("align"),s("letterSpacing"),s("lineHeight"),s("textMode"),s("boxWidth"),s("boxHeight"),s("paragraph"),s("textOptions"),s("textWarp"),s("textBlendGamma")}.contains(key)||key.startsWith(s("paragraph."))||key.startsWith(s("textOptions."))||key.startsWith(s("textWarp."));}
+bool textAppearanceKey(const QString &key){return QStringList{s("flowPath"),s("cjkRules"),s("text"),s("textRuns"),s("font"),s("fontSize"),s("fontWeight"),s("color"),s("bold"),s("italic"),s("underline"),s("strike"),s("align"),s("letterSpacing"),s("lineHeight"),s("textMode"),s("boxWidth"),s("boxHeight"),s("paragraph"),s("textOptions"),s("textWarp"),s("textBlendGamma")}.contains(key)||key.startsWith(s("paragraph."))||key.startsWith(s("textOptions."))||key.startsWith(s("textWarp."));}
 void clearTextCache(Layer &layer){auto &p=layer.properties;if(layer.type()!=s("text")||!p.value(s("textRasterCache")).toBool())return;const auto source=p.value(s("textGeometry")).toObject().value(s("matrix")).toArray();if(source.size()==6){const auto a=layerTransform(p);const double m0=a.m11()*source[0].toDouble()+a.m21()*source[1].toDouble(),m1=a.m12()*source[0].toDouble()+a.m22()*source[1].toDouble(),m2=a.m11()*source[2].toDouble()+a.m21()*source[3].toDouble(),m3=a.m12()*source[2].toDouble()+a.m22()*source[3].toDouble();const double scale=std::hypot(m0,m1),sy=(m0*m3-m1*m2)/scale,skew=(m0*m2+m1*m3)/(scale*sy);if(!std::isfinite(skew)||std::min(scale,std::abs(sy))<.01-1e-8||std::max(scale,std::abs(sy))>100+1e-8||std::abs(skew)>100)throw std::runtime_error("PSD text transform is outside the editable range");const auto origin=p.value(s("textCacheOrigin")).toObject();const double dx=source[4].toDouble()-origin.value(s("x")).toDouble(p.value(s("x")).toDouble()),dy=source[5].toDouble()-origin.value(s("y")).toDouble(p.value(s("y")).toDouble()),baseline=textBaseline(p);p[s("x")]=p.value(s("x")).toDouble()+a.m11()*dx+a.m21()*dy-m2*baseline;p[s("y")]=p.value(s("y")).toDouble()+a.m12()*dx+a.m22()*dy-m3*baseline;p[s("scale")]=std::clamp(scale,.01,100.);p[s("scaleY")]=std::clamp(std::abs(sy),.01,100.);p[s("skew")]=skew;p[s("rotation")]=std::atan2(m1,m0)*180/std::numbers::pi;p[s("flipX")]=false;p[s("flipY")]=sy<0;}
     layer.pixels={};p.remove(s("textRasterCache"));p.remove(s("textGeometry"));p.remove(s("psdTextSource"));p.remove(s("textCacheOrigin"));
 }
@@ -69,11 +72,22 @@ static double advance(const QString &text,const QFont &font,const QJsonObject &p
     layout.beginLayout();auto line=layout.createLine();layout.endLayout();
     return line.isValid()?line.horizontalAdvance():0.;
 }
-TextLayout layoutText(const QJsonObject &p){TextLayout result;result.font=textFont(p);result.fontScale=textFontScale(p);const auto paragraph=p.value(s("paragraph")).toObject();const bool box=p.value(s("textMode"))==s("paragraph");const double width=p.value(s("boxWidth")).toDouble(std::numeric_limits<double>::infinity()),left=paragraph.value(s("leftIndent")).toDouble(),right=paragraph.value(s("rightIndent")).toDouble(),first=paragraph.value(s("firstIndent")).toDouble(),leading=p.value(s("lineHeight")).toDouble(1.35);
+TextLayout layoutText(const QJsonObject &p){TextLayout result;result.font=textFont(p);result.fontScale=textFontScale(p);
+    if(p.contains(s("flowPath"))){
+        const auto bounds=typeOutline(p).boundingRect();
+        result.size={std::max(1.,bounds.right()),std::max(1.,bounds.bottom())};
+        return result;
+    }
+    const auto avoidBreak=[&](const QString &line,const QString &token){
+        return p.value(s("cjkRules")).toBool()&&!token.isEmpty()&&
+            (QStringLiteral("。！？，、；：》）】」”’").contains(token.front())||
+             QStringLiteral("《（【「“‘").contains(line.back()));
+    };
+    const auto paragraph=p.value(s("paragraph")).toObject();const bool box=p.value(s("textMode"))==s("paragraph");const double width=p.value(s("boxWidth")).toDouble(std::numeric_limits<double>::infinity()),left=paragraph.value(s("leftIndent")).toDouble(),right=paragraph.value(s("rightIndent")).toDouble(),first=paragraph.value(s("firstIndent")).toDouble(),leading=p.value(s("lineHeight")).toDouble(1.35);
     double lineHeight=sanitizedFontSize(p)*leading;
     for(auto item:p.value(s("textRuns")).toArray())lineHeight=std::max(lineHeight,std::clamp(item.toObject().value(s("fontSize")).toDouble(),0.,1000.)*leading);double y=0,maximum=12;int index=0,paragraphStart=0;
     static const QRegularExpression tokens(QStringLiteral("[\\p{Latin}\\p{N}\\p{M}'’-]+|[^\\p{Latin}\\p{N}\\p{M}'’-]"));
-    for(const auto &content:displayText(p).split(QLatin1Char('\n'))){y+=paragraph.value(s("spaceBefore")).toDouble();QString prefix;if(paragraph.value(s("list"))==s("bullet"))prefix=QStringLiteral("• ");else if(paragraph.value(s("list"))==s("number"))prefix=QString::number(index+1)+s(". ");QString line;int number=0,consumed=0;const auto push=[&](bool last){const double available=std::max(1.,width-left-right-(number==0?first:0)),x=left+(number==0?first:0);result.lines.push_back({line,x,y,available,index,last,paragraphStart+std::max(0,consumed-int(prefix.size())),std::max(0,int(prefix.size())-consumed)});consumed+=int(line.size());maximum=std::max(maximum,advance(line,result.font,p,paragraphStart+consumed-int(line.size()+prefix.size()))*result.fontScale+x);y+=lineHeight;++number;line.clear();};auto matches=tokens.globalMatch(prefix+content);while(matches.hasNext()){const auto token=matches.next().captured();double available=width-left-right-(number==0?first:0);if(box&&!line.isEmpty()&&advance(line+token,result.font,p,paragraphStart+consumed-int(prefix.size()))*result.fontScale>available)push(false);for(const auto character:token.toUcs4()){const auto letter=QString::fromUcs4(&character,1);available=width-left-right-(number==0?first:0);if(box&&!line.isEmpty()&&advance(line+letter,result.font,p,paragraphStart+consumed-int(prefix.size()))*result.fontScale>available)push(false);line+=letter;}}push(true);y+=paragraph.value(s("spaceAfter")).toDouble();paragraphStart+=int(content.size())+1;++index;}
+    for(const auto &content:displayText(p).split(QLatin1Char('\n'))){y+=paragraph.value(s("spaceBefore")).toDouble();QString prefix;if(paragraph.value(s("list"))==s("bullet"))prefix=QStringLiteral("• ");else if(paragraph.value(s("list"))==s("number"))prefix=QString::number(index+1)+s(". ");QString line;int number=0,consumed=0;const auto push=[&](bool last){const double available=std::max(1.,width-left-right-(number==0?first:0)),x=left+(number==0?first:0);result.lines.push_back({line,x,y,available,index,last,paragraphStart+std::max(0,consumed-int(prefix.size())),std::max(0,int(prefix.size())-consumed)});consumed+=int(line.size());maximum=std::max(maximum,advance(line,result.font,p,paragraphStart+consumed-int(line.size()+prefix.size()))*result.fontScale+x);y+=lineHeight;++number;line.clear();};auto matches=tokens.globalMatch(prefix+content);while(matches.hasNext()){const auto token=matches.next().captured();double available=width-left-right-(number==0?first:0);if(box&&!line.isEmpty()&&!avoidBreak(line,token)&&advance(line+token,result.font,p,paragraphStart+consumed-int(prefix.size()))*result.fontScale>available)push(false);for(const auto character:token.toUcs4()){const auto letter=QString::fromUcs4(&character,1);available=width-left-right-(number==0?first:0);if(box&&!line.isEmpty()&&!avoidBreak(line,letter)&&advance(line+letter,result.font,p,paragraphStart+consumed-int(prefix.size()))*result.fontScale>available)push(false);line+=letter;}}push(true);y+=paragraph.value(s("spaceAfter")).toDouble();paragraphStart+=int(content.size())+1;++index;}
     result.size=box?QSizeF(p.value(s("boxWidth")).toDouble(300),p.value(s("boxHeight")).toDouble(200)):QSizeF(maximum,y);return result;
 }
 static bool cjk(char32_t c){const auto script=QChar::script(c);return script==QChar::Script_Han||script==QChar::Script_Hiragana||script==QChar::Script_Katakana||script==QChar::Script_Hangul;}
@@ -83,7 +97,71 @@ static PlacedTextLine placeTextLine(const TextLine &line,const TextLayout &layou
         else fragments.emplace_back(line.text,0);
         const double offset=justified?0:lastAlign==s("center")?(available-paintedWidth)/2:lastAlign==s("right")?available-paintedWidth:0;
 return {std::move(fragments),origin+offset,paintedWidth};}
+bool typeOverflow(const QJsonObject &p){
+    if(p.contains(s("flowPath"))){bool overflow=false;typeOutline(p,&overflow);return overflow;}
+    if(p.value(s("textMode"))!=s("paragraph"))return false;
+    const auto layout=layoutText(p);
+    const auto runs=p.value(s("textRuns")).toArray();
+    for(const auto &line:layout.lines){
+        const auto placed=placeTextLine(line,layout,p);
+        double height=layout.font.pixelSize()*layout.fontScale;
+        for(const auto &v:runs){
+            const auto run=v.toObject();
+            const int from=run.value(s("start")).toInt(),to=from+run.value(s("length")).toInt();
+            if(from<line.start+line.text.size()-line.prefix&&to>line.start)
+                height=std::max(height,run.value(s("fontSize")).toDouble());
+        }
+        if(line.y+height>layout.size.height()+.01||placed.origin<-.01||
+            placed.width>line.width+.01||placed.origin+placed.width>layout.size.width()+.01)return true;
+    }
+    return false;
+}
+QList<InkPath> shapedOutlines(const QJsonObject &p){
+    const auto layout=layoutText(p);
+    const auto base=QColor(p.value(s("color")).toString());
+    const auto styles=p.value(s("textRuns")).toArray();
+    const bool rtl=p.value(s("paragraph")).toObject().value(s("direction"))==s("rtl");
+    QList<InkPath> result;
+    int elements=0;
+    for(auto &line:layout.lines){
+        auto placed=placeTextLine(line,layout,p);
+        int start=line.start-line.prefix;
+        for(auto &[text,x]:placed.fragments){
+            QTextLayout run(text,layout.font);formatRuns(run,p,start);
+            QTextOption option;option.setWrapMode(QTextOption::NoWrap);
+            option.setTextDirection(rtl?Qt::RightToLeft:Qt::LeftToRight);run.setTextOption(option);
+            run.beginLayout();auto item=run.createLine();
+            if(item.isValid())item.setLineWidth(std::max(1.,advance(text,layout.font,p,start)));
+            run.endLayout();
+            QTransform position;position.translate(placed.origin+x,line.y);position.scale(layout.fontScale,layout.fontScale);
+            for(auto &glyphs:run.glyphRuns(0,-1,QTextLayout::RetrieveAll)){
+                auto ids=glyphs.glyphIndexes();auto indices=glyphs.stringIndexes();auto positions=glyphs.positions();
+                for(int i=0;i<ids.size();++i){
+                    auto ink=base;auto index=start+int(indices.value(i));
+                    for(auto v:styles){
+                        auto st=v.toObject();auto a=st.value(s("start")).toInt();
+                        if(index>=a&&index<a+st.value(s("length")).toInt()&&st.contains(s("color")))ink=QColor(st.value(s("color")).toString());
+                    }
+                    auto path=position.map(glyphs.rawFont().pathForGlyph(ids[i]).translated(positions[i]));
+                    if(path.isEmpty())continue;
+                    if(result.isEmpty()||result.back().color!=ink)result.append(InkPath{{},ink});
+                    result.back().path.setFillRule(Qt::WindingFill);result.back().path.addPath(path);
+                    elements+=path.elementCount();
+                    if(elements>100000)throw std::runtime_error("Text outline exceeds path limit");
+                }
+            }
+            start+=int(text.size());
+        }
+        for(bool under:{false,true})if(p.value(s(under?"underline":"strike")).toBool()){
+            double em=sanitizedFontSize(p);QPainterPath path;
+            path.addRect(placed.origin,line.y+em*(under?1.:.55),placed.width,std::max(1.,em/18));
+            result.append(InkPath{path,base});
+        }
+    }
+    return result;
+}
 QList<QRectF> textCursorGeometry(const QJsonObject &p){
+    if(p.contains(s("flowPath"))){QList<QRectF> carets;typeOutline(p,nullptr,nullptr,&carets);return carets;}
     const auto layout=layoutText(p);QList<QRectF> result(p.value(s("text")).toString().size()+1);const auto direction=p.value(s("paragraph")).toObject().value(s("direction")).toString(s("ltr"));const double height=sanitizedFontSize(p)*p.value(s("lineHeight")).toDouble(1.35);
     for(const auto &line:layout.lines){const auto placed=placeTextLine(line,layout,p);int consumed=0;
         for(const auto &[text,x]:placed.fragments){QTextLayout run(text,layout.font);formatRuns(run,p,line.start+consumed-line.prefix);QTextOption option;option.setWrapMode(QTextOption::NoWrap);option.setTextDirection(direction==s("rtl")?Qt::RightToLeft:Qt::LeftToRight);run.setTextOption(option);run.beginLayout();auto item=run.createLine();if(item.isValid())item.setLineWidth(std::max(1.,advance(text,layout.font,p,line.start+consumed-line.prefix)));run.endLayout();
@@ -103,6 +181,7 @@ static void paintTextRaw(QPainter &painter,const QJsonObject &p,const TextLayout
     }painter.restore();
 }
 void paintText(QPainter &painter,const QJsonObject &p){
+    if(p.contains(s("flowPath"))){typeOutline(p,nullptr,&painter);return;}
     const auto layout=layoutText(p);
     const auto warp=p.value(s("textWarp")).toObject();
     const QString style=warp.value(s("style")).toString(s("none"));

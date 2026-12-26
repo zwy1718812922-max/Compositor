@@ -1,5 +1,15 @@
 #include "ui/panel-workspace.h"
 #include "ui/production.h"
+#include "ui/studio-update.h"
+#include "ui/studio-language.h"
+#include "domain/shapes.h"
+#include "persistence/project-cache.h"
+#include <QJsonDocument>
+#include <QBuffer>
+#include "render/studio-path.h"
+#include "render/adaptive-upscale.h"
+#include "domain/artboards.h"
+#include "raster/liquify.h"
 #include "platform/cloud-ai.h"
 #include "interop/psd-store.h"
 #include "render/text-layout.h"
@@ -79,6 +89,7 @@
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QComboBox>
+#include <QStyledItemDelegate>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QScreen>
@@ -1394,6 +1405,7 @@ private slots:
         const auto origHash=doc->snapshot().layers[0].pixels.pixelHash();
         auto *act=window.findChild<QAction *>(QStringLiteral("filterLiquify"));
         QVERIFY(act);
+        view->selection=Selection(QRect(20,20,65,65));
         bool dragged=false;
         QTimer::singleShot(40,&window,[&]{
             auto *dialog=window.findChild<QDialog *>(QStringLiteral("liquify-dialog"));
@@ -1416,8 +1428,24 @@ private slots:
         QVERIFY(dragged);
         QTRY_VERIFY_WITH_TIMEOUT(doc->snapshot().layers[0].pixels.pixelHash()!=origHash,5000);
         QVERIFY(doc->snapshot().layers[0].pixels.pixel(54,50).red()>120);
+        auto path=profile.filePath(QStringLiteral("liquify.ccompx"));
+        ProjectStore::save(path,doc->snapshot());
         QVERIFY(doc->undo());
         QCOMPARE(doc->snapshot().layers[0].pixels.pixelHash(),origHash);
+        auto restored=ProjectStore::load(path,pool);
+        QVERIFY(restored.layers[0].properties.contains(QStringLiteral("liveLiquify")));
+        QVERIFY(restored.layers[0].attachments.contains(QStringLiteral("liquifySelection")));
+        window.addDocument(restored,false);doc=window.canvas()->document();
+        bool reset=false;
+        QTimer::singleShot(40,&window,[&]{
+            auto *dialog=window.findChild<QDialog *>(QStringLiteral("liquify-dialog"));
+            if(!dialog){if(auto *unexpected=qobject_cast<QDialog*>(QApplication::activeModalWidget()))unexpected->reject();QFAIL("Liquify did not reopen");}
+            auto *button=dialog->findChild<QPushButton*>(QStringLiteral("liquify-reset"));
+            QVERIFY(button);button->click();reset=true;dialog->accept();
+        });
+        act->trigger();QVERIFY(reset);
+        QTRY_COMPARE_WITH_TIMEOUT(doc->snapshot().layers[0].pixels.pixelHash(),origHash,5000);
+        QVERIFY(!doc->snapshot().layers[0].properties.contains(QStringLiteral("liveLiquify")));
     }
     void symmetryBrushDrawsMirroredStrokeWithSingleUndo(){
         QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.resize(1200,800);window.show();
@@ -1803,6 +1831,30 @@ private slots:
         QCOMPARE(recovered->snapshot().layers.front().pixels.pixel(4,5),QColor(Qt::green));
         QCOMPARE(doc->snapshot().layers.front().pixels.pixel(4,5),QColor(Qt::red));
     }
+    void localQueueScale(){
+        QImage test(83,63,QImage::Format_RGBA8888);
+        for(int y=0;y<test.height();++y)for(int x=0;x<test.width();++x)
+            test.setPixelColor(x,y,(x+y)%11<5?Qt::white:Qt::black);
+        test.setPixelColor(1,1,Qt::transparent);
+        auto enhanced=adaptiveUpscale(test,100,{}),plain=adaptiveUpscale(test,0,{});
+        QVERIFY(enhanced!=plain);QCOMPARE(enhanced.size(),test.size()*2);
+        for(int y=0;y<plain.height();++y)for(int x=0;x<plain.width();++x)
+            QCOMPARE(qAlpha(enhanced.pixel(x,y)),qAlpha(plain.pixel(x,y)));
+        QVERIFY(adaptiveUpscale(test,100,[]{return true;}).isNull());
+        QTemporaryDir dir;MainWindow window(nullptr,dir.path());window.show();
+        auto pool=std::make_shared<PagePool>();auto snap=blankDocument({64,48},pool);
+        snap.layers.front().pixels.setPixel(24,18,Qt::black);
+        window.addDocument(snap,true);
+        window.findChild<QAction *>(QStringLiteral("aiQueue"))->trigger();
+        auto *dialog=window.findChild<QDialog *>(QStringLiteral("studio-ai-queue"));QVERIFY(dialog);
+        auto *mode=dialog->findChild<QComboBox*>(QStringLiteral("queue-mode"));QVERIFY(mode);mode->setCurrentIndex(4);
+        for(auto *b:dialog->findChildren<QPushButton*>())if(b->text()==QStringLiteral("加入队列"))b->click();
+        auto doc=window.canvas()->document();
+        QTRY_COMPARE_WITH_TIMEOUT(doc->snapshot().layers.size(),size_t(2),8000);
+        QCOMPARE(doc->snapshot().layers.back().pixels.size(),QSize(128,96));
+        QCOMPARE(doc->snapshot().layers.front().pixels.pixelHash(),snap.layers.front().pixels.pixelHash());
+        QVERIFY(doc->undo());QCOMPARE(doc->snapshot().layers.size(),size_t(1));
+    }
     void localQueueHistory(){
         if(!qEnvironmentVariableIsSet("PRISM_QUEUE_INFERENCE"))return;
         QTemporaryDir dir;MainWindow window(nullptr,dir.path());window.show();
@@ -1824,8 +1876,218 @@ private slots:
         QVERIFY2(history->count()==1,qPrintable(tasks->item(0)->text()));
         QTRY_VERIFY(tasks->item(1)->text().contains(QStringLiteral("已取消")));
         QVERIFY(!QImage(history->item(0)->data(Qt::UserRole).toString()+QStringLiteral(".png")).isNull());
-        QCOMPARE(window.canvas()->document()->revision(),quint64(0));
+        QTRY_COMPARE_WITH_TIMEOUT(window.canvas()->document()->revision(),quint64(1),5000);
+        QCOMPARE(window.canvas()->document()->snapshot().layers.size(),size_t(2));
+        QCOMPARE(window.canvas()->document()->snapshot().layers.front().pixels.pixelHash(),snap.layers.front().pixels.pixelHash());
     }
+    void studioFilterRegion(){
+        auto s=[](const char *v){return QString::fromLatin1(v);};
+        auto pool=std::make_shared<PagePool>();auto state=blankDocument({64,64},pool);
+        QImage sample(64,64,QImage::Format_RGBA8888);sample.fill(Qt::white);
+        for(int y=0;y<64;++y)for(int x=32;x<64;++x)sample.setPixelColor(x,y,Qt::black);
+        auto &l=state.layers.front();l.pixels=TiledImage::fromImage(sample,pool);
+        l.properties[s("filters")]=QJsonArray{QJsonObject{{s("kind"),s("gaussian")},{s("enabled"),true},
+            {s("strength"),1},{s("values"),QJsonObject{{s("radius"),3}}}}};
+        QPainterPath region;region.addRect(0,0,64,32);l.properties[s("filterRegion")]=encodePath(region);
+        auto rendered=render(state,{0,0,64,64});
+        QVERIFY(rendered.pixelColor(32,16).red()>5);QCOMPARE(rendered.pixelColor(32,48),QColor(Qt::black));
+        QCOMPARE(rendered.pixelColor(31,48),QColor(Qt::white));
+        l.properties.remove(s("filterRegion"));l.properties[s("filterAlpha")]=true;
+        QImage gray(64,64,QImage::Format_Grayscale8);gray.fill(QColor(128,128,128));
+        QBuffer buffer;QVERIFY(buffer.open(QIODevice::WriteOnly));QVERIFY(gray.save(&buffer,"PNG"));
+        setLayerAttachment(l,s("filterAlpha"),buffer.data());
+        auto half=render(state,{0,0,64,64});QVERIFY(std::abs(2*half.pixelColor(32,16).red()-rendered.pixelColor(32,16).red())<=2);
+    }
+    void studioEditableFeatures(){try{
+        QPainterPath left,right;left.addRect(0,0,20,20);right.addRect(10,0,20,20);
+        auto pieces=shapeRegions({left,right});QCOMPARE(pieces.size(),3);
+        for(int x:{5,15,25})QCOMPARE(std::count_if(pieces.begin(),pieces.end(),[&](const auto &part){
+            return part.contains(QPointF(x,10));}),1);
+        auto s=[](const char *v){return QString::fromLatin1(v);};
+        QTemporaryDir dir;auto pool=std::make_shared<PagePool>();auto state=blankDocument({200,160},pool);
+        Layer layer{baseLayer(s("shape"),s("curve"))};
+        auto shape=shapeSettings(s("ellipse"),{104,72},s("#ff0000"));
+        auto &p=layer.properties;p[s("x")]=13;p[s("y")]=18;p[s("shape")]=shape;
+        state.layers.push_back(layer);state.properties[s("activeId")]=layer.id();
+        auto psd=dir.filePath(s("solid.psd"));PsdStore::save(psd,state);
+        auto restored=PsdStore::load(psd,pool).snapshot;
+        auto &item=restored.layers.back();QCOMPARE(item.type(),s("shape"));
+        QCOMPARE(render(restored,{0,0,200,160}).pixelColor(60,40),QColor(Qt::red));
+        QCOMPARE(render(restored,{0,0,200,160}).pixelColor(12,18).alpha(),0);
+        auto shaded=state;
+        importSvgShapes(shaded,QByteArrayLiteral("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><defs><linearGradient id=\"a\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient></defs><rect width=\"120\" height=\"80\" fill=\"url(#a)\"/></svg>"),{});
+        auto gradient=shaded.layers.back().properties.value(s("shape")).toObject().value(s("paint")).toObject();
+        QCOMPARE(gradient.value(s("kind")),s("gradient"));
+        auto colorsPreview=render(shaded,{0,0,120,80});
+        QVERIFY(colorsPreview.pixelColor(6,8).red()>200);
+        QVERIFY(colorsPreview.pixelColor(114,8).blue()>200);
+        auto compound=state;
+        QPainterPath frame;frame.addRect(0,0,104,72);frame.addEllipse(30,20,44,32);
+        auto ring=shape;ring[s("geometry")]=encodePath(frame);
+        compound.layers.back().properties[s("shape")]=ring;
+        PsdStore::save(psd,compound);
+        auto reopened=PsdStore::load(psd,pool).snapshot;
+        QCOMPARE(reopened.layers.back().type(),s("shape"));
+        auto preview=render(reopened,{0,0,200,160});
+        QCOMPARE(preview.pixelColor(15,25),QColor(Qt::red));
+        QCOMPARE(preview.pixelColor(65,54).alpha(),0);
+        shape[s("meshColors")]=QJsonArray{s("#000000"),s("#000000"),s("#000000"),s("#000000"),s("#ff0000"),s("#000000"),s("#000000"),s("#000000"),s("#000000")};
+        shape[s("meshX")]=QJsonArray{0,.35,1};shape[s("meshY")]=QJsonArray{0,.5,1};
+        state.layers.back().properties[s("shape")]=shape;
+        auto path=dir.filePath(s("mesh.ccompx"));ProjectStore::save(path,state);
+        QFile savedMesh(path);QVERIFY(savedMesh.open(QIODevice::ReadOnly));QCOMPARE(savedMesh.read(8),QByteArrayLiteral("CCOMP23\n"));savedMesh.close();
+        auto mesh=ProjectStore::load(path,pool);
+        QVERIFY(render(mesh,{0,0,200,160}).pixelColor(49,54).red()>230);
+        auto op=QJsonObject{{s("op"),s("renameMany")},{s("pattern"),s("proof-{n}")}};
+        applyStudioStep(mesh,op);QCOMPARE(mesh.layers.back().properties.value(s("name")).toString(),s("proof-002"));
+        QVERIFY_THROWS_EXCEPTION(std::exception,applyStudioStep(mesh,{{s("op"),s("open")}}));
+        auto text=baseLayer(s("text"),s("caption"));
+        text[s("text")]=s("office fi");text[s("font")]=s("Arial");text[s("fontSize")]=28;
+        text[s("bold")]=false;text[s("color")]=s("#000000");text[s("textMode")]=s("paragraph");text[s("boxWidth")]=200;text[s("boxHeight")]=90;text[s("align")]=s("right");
+        styleRange(text,7,2,{{s("color"),s("#ff0000")}});
+        auto paper=blankDocument({600,450},pool);paper.properties[s("resolution")]=300;
+        Layer title{baseLayer(s("text"),s("Headline"))};
+        for(auto it=text.begin();it!=text.end();++it)title.properties[it.key()]=it.value();
+        title.properties[s("x")]=50;title.properties[s("y")]=50;paper.layers.push_back(title);
+        QVERIFY(!printWarnings(paper,0,true).join(u' ').contains(s("trim safety")));
+        QVERIFY(printWarnings(paper,3,true).join(u' ').contains(s("trim safety")));
+        auto ink=shapedOutlines(text);QVERIFY(ink.size()>=2);QCOMPARE(ink.back().color,QColor(Qt::red));QVERIFY(ink.front().path.boundingRect().left()>40);
+        QFile file(qEnvironmentVariable("PRISM_TEST_ICC"));
+        if(!file.fileName().isEmpty()){
+            QVERIFY(file.open(QIODevice::ReadOnly));auto profile=ColorProfile::create(file.readAll());
+            QImage colors(2,1,QImage::Format_RGB32);colors.setPixelColor(0,0,Qt::green);colors.setPixelColor(1,0,Qt::gray);
+            auto alarm=profile->gamutWarning(colors);QCOMPARE(alarm.pixelColor(0,0),QColor(Qt::magenta));QVERIFY(alarm.pixelColor(1,0)!=QColor(Qt::magenta));
+        }
+    }catch(const std::exception &e){QFAIL(e.what());}}
+    void studioCacheAndUpdates(){
+        auto s=[](const char *v){return QString::fromLatin1(v);};
+        QTemporaryDir dir;auto pool=std::make_shared<PagePool>();
+        auto counter=std::make_shared<std::atomic_int>(0);DecodeCache cache(dir.path(),counter);
+        QImage image(1000,800,QImage::Format_RGBA8888);image.fill(QColor(18,83,192,140));
+        QBuffer encoded;QVERIFY(encoded.open(QIODevice::ReadWrite));QVERIFY(image.save(&encoded,"PNG"));
+        auto entry=DecodeCache::entry(QString(64,u'a'),image.size());
+        auto load=[&]{return entry.decode(encoded,encoded.size(),image.size(),pool,[]{return false;});};
+        QCOMPARE(load().region(image.rect()),image);QCOMPARE(load().region(image.rect()),image);QCOMPARE(counter->load(),1);
+        QFile damaged(entry.path);QVERIFY(damaged.open(QIODevice::ReadWrite));QVERIFY(damaged.seek(500));QCOMPARE(damaged.write("xxx"),3);damaged.close();
+        QCOMPARE(load().region(image.rect()),image);QCOMPARE(counter->load(),1);
+        const auto name=s("PrismPhotoStudio-0.27.0-x64-Native-Setup.exe");
+        QJsonObject asset{{s("name"),name},{s("digest"),s("sha256:")+QString(64,u'f')},{s("browser_download_url"),s("https://github.com/zwy1718812922-max/Compositor/releases/download/windows-v0.27.0/")+name}};
+        QJsonObject release{{s("tag_name"),s("windows-v0.27.0")},{s("assets"),QJsonArray{asset}}};
+        QCOMPARE(studioRelease(release).version,QVersionNumber(0,27,0));
+        asset[s("browser_download_url")]=s("file:///other.exe");release[s("assets")]=QJsonArray{asset};QVERIFY(studioRelease(release).version.isNull());
+    }
+    void studioTaskCenter(){
+        Scheduler scheduler;auto progress=std::make_shared<std::atomic_int>(28);
+        auto id=scheduler.submit(QStringLiteral("test"),QStringLiteral("task"),1,[](auto)->QVariant{
+            throw std::runtime_error("Expected test failure");
+        },[](auto &){});
+        scheduler.track(id,QStringLiteral("batchImages"),progress);
+        QCOMPARE(scheduler.tasks().front().progress,28);
+        QTRY_COMPARE(scheduler.pending(),0);QCOMPARE(scheduler.tasks().size(),size_t(1));
+        QCOMPARE(scheduler.tasks().front().retryCommand,QStringLiteral("batchImages"));
+        scheduler.dismiss(id);QVERIFY(scheduler.tasks().empty());
+    }
+    void studioLanguageAndMaster(){
+        auto s=[](const char *v){return QString::fromLatin1(v);};
+        QTemporaryDir profile;MainWindow host(nullptr,profile.path());host.show();
+        auto *welcome=host.findChild<QPushButton*>(s("welcome-preferences"));QVERIFY(welcome);
+        QComboBox choices(&host);choices.setObjectName(s("queue-mode"));choices.addItem(QStringLiteral("本地抠图"));
+        installStudioLanguage(&host,true);QCOMPARE(welcome->text(),s("Preferences"));
+        auto *delegate=qobject_cast<QStyledItemDelegate*>(choices.itemDelegate());QVERIFY(delegate);
+        QCOMPARE(delegate->displayText(choices.currentText(),QLocale()),s("Local cutout"));
+        QCOMPARE(choices.currentText(),QStringLiteral("本地抠图"));
+        QCOMPARE(studioLabel(&choices,QStringLiteral("间距 %1 px")).arg(17),s("Gap 17 px"));
+        QCOMPARE(host.menuBar()->actions().front()->text(),s("&File"));
+        installStudioLanguage(&host,false);QCOMPARE(welcome->text(),QStringLiteral("首选项"));
+        auto state=blankDocument({400,300},std::make_shared<PagePool>());state.layers.clear();
+        auto a=createArtboard(state,{0,0,170,200},s("#ffffff"));
+        auto b=createArtboard(state,{180,0,170,200},s("#ffffff"));
+        QStringList ids;
+        for(auto parent:{a,b}){
+            auto p=baseLayer(s("text"),s("Title"));ids<<p.value(s("id")).toString();
+            p[s("text")]=s("A");p[s("font")]=s("Arial");p[s("fontSize")]=20;p[s("color")]=s("#000000");p[s("bold")]=false;
+            p[s("parentId")]=parent;p[s("pageMaster")]=true;p[s("masterRole")]=s("header");
+            state.layers.push_back(Layer{p});
+        }
+        for(auto id:{a,b})state.find(id)->properties[s("sharedBackground")]=true;
+        canonicalizeLayers(state);Document doc(state);doc.selectLayer(ids.first());
+        doc.edit(s("title"),[&](Snapshot &snap){snap.find(ids.first())->properties[s("text")]=s("Shared");});
+        QCOMPARE(doc.snapshot().find(ids.last())->properties.value(s("text")).toString(),s("Shared"));
+        QVERIFY(doc.undo());QCOMPARE(doc.snapshot().find(ids.last())->properties.value(s("text")).toString(),s("A"));
+        doc.selectLayer(a);
+        doc.edit(s("bg"),[&](Snapshot &snap){
+            auto &p=snap.find(a)->properties;auto spec=p.value(s("artboard")).toObject();
+            spec[s("background")]=s("#123456");p[s("artboard")]=spec;
+        });
+        auto next=doc.snapshot();
+        QCOMPARE(next.find(b)->properties.value(s("artboard")).toObject().value(s("background")),s("#123456"));
+        auto third=createArtboard(next,{360,0,170,200},s("#ffffff"));
+        QCOMPARE(next.find(third)->properties.value(s("artboard")).toObject().value(s("background")),s("#123456"));
+        QCOMPARE(std::count_if(next.layers.begin(),next.layers.end(),[&](const auto &l){
+            return l.properties.value(s("parentId"))==third&&l.properties.value(s("masterRole"))==s("header");
+        }),1);
+    }
+    void studioWorkspace(){
+        QTemporaryDir profile;MainWindow window(nullptr,profile.path());window.show();
+        auto s=[](const char *v){return QString::fromLatin1(v);};
+        auto state=blankDocument({320,240},std::make_shared<PagePool>());
+        Layer l{baseLayer(s("text"),s("sample"))};
+        auto &p=l.properties;p[s("text")]=QStringLiteral("中文ABC");p[s("font")]=s("Arial");p[s("fontSize")]=20;
+        p[s("bold")]=false;p[s("color")]=s("#ff0000");p[s("align")]=s("left");p[s("textMode")]=s("point");
+        state.layers.push_back(l);state.properties[s("activeId")]=l.id();state.selectedLayers={l.id()};window.addDocument(state);
+        auto *file=window.menuBar()->actions().front()->menu();QVERIFY(file);
+        QMenu *delivery=nullptr;
+        for(auto *item:file->actions())if(item->menu()&&item->text()==QStringLiteral("制作与交付"))delivery=item->menu();
+        QVERIFY(delivery);
+        auto *cjk=window.findChild<QAction*>(s("cjk"));QVERIFY(cjk);
+        bool reachable=false;for(auto *a:delivery->actions())if(a->menu()&&a->menu()->actions().contains(cjk))reachable=true;
+        QVERIFY(reachable);
+        for(auto key:{"studioBar","commandPalette","shortcuts","tasks","watchLinks","mesh","batchImages","csvDesign","checkPrint","aiQueue"})
+            QVERIFY(window.findChild<QObject*>(s(key)));
+        cjk->trigger();
+        auto doc=window.canvas()->document();QCOMPARE(doc->snapshot().layers.back().properties.value(s("text")).toString(),QStringLiteral("中文\u2009ABC"));
+        window.findChild<QAction*>(s("outline"))->trigger();
+        QCOMPARE(doc->snapshot().layers.back().type(),s("shape"));
+        QVERIFY(doc->undo());QCOMPARE(doc->snapshot().layers.back().type(),s("text"));
+    }
+    void studioRoundtrip(){try{
+        QTemporaryDir dir;const auto s=[](const char *v){return QString::fromLatin1(v);};
+        auto pool=std::make_shared<PagePool>();auto state=blankDocument({320,270},pool);
+        state.layers.front().pixels.setPixel(4,3,Qt::red);
+        QPainterPath c;c.moveTo(0,50);c.cubicTo(60,0,170,100,200,40);
+        QCOMPARE(decodePath(encodePath(c)),c);
+        QVERIFY(decodePath(QJsonArray{0,QJsonArray{2,10,5}}).isEmpty());
+        Layer text{baseLayer(s("text"),s("Flow"))};
+        auto &p=text.properties;p[s("font")]=s("Arial");p[s("fontSize")]=24;p[s("text")]=s("ABC DE");
+        p[s("bold")]=false;p[s("textMode")]=s("point");p[s("align")]=s("left");p[s("color")]=s("#0000ff");p[s("flowPath")]=QJsonObject{{s("curve"),encodePath(c)}};
+        styleRange(p,4,2,{{s("fontSize"),28}});
+        replaceTypeText(text,s("ABC"),s("A"));
+        QCOMPARE(p.value(s("textRuns")).toArray().last().toObject().value(s("start")).toInt(),2);
+        QVERIFY(!typeOutline(p).isEmpty());QVERIFY(!typeOverflow(p));
+        auto box=p;box.remove(s("flowPath"));box[s("textMode")]=s("paragraph");
+        box[s("text")]=s("W");box.remove(s("textRuns"));box[s("boxWidth")]=2;box[s("boxHeight")]=90;
+        QVERIFY(typeOverflow(box));box[s("boxWidth")]=150;QVERIFY(!typeOverflow(box));
+        auto vertical=p;vertical[s("flowPath")]=QJsonObject{{s("vertical"),true}};
+        QVERIFY(layoutText(vertical).size.height()>50);
+        state.layers.push_back(text);
+        importSvgShapes(state,QByteArrayLiteral("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"30\" height=\"20\"><path fill=\"red\" d=\"M2 2 L25 2 L25 15 Z\"/></svg>"),{});
+        QVERIFY(state.layers.back().properties.value(s("shape")).toObject().contains(s("geometry")));
+        QCOMPARE(render(state,QRect({},state.size())).pixelColor(18,5),QColor(Qt::red));
+        LiquifyField field({320,270});field.stroke(LiquifyTool::Push,{30,30},{40,30},35,.8);
+        LiquifyField copy({320,270});copy.restore(field.serialize());QCOMPARE(copy.serialize(),field.serialize());
+        QVERIFY_THROWS_EXCEPTION(std::exception,copy.restore(QByteArrayLiteral("bad")));
+        setLayerAttachment(state.layers.front(),s("liquifyGrid"),field.serialize());
+        auto path=dir.filePath(s("design.ccompx"));ProjectStore::save(path,state);
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.read(8),QByteArrayLiteral("CCOMP22\n"));file.close();
+        auto loaded=ProjectStore::load(path,pool);QCOMPARE(loaded.layers.size(),state.layers.size());
+        QCOMPARE(loaded.layers.front().attachments.value(s("liquifyGrid")),field.serialize());
+        QCOMPARE(render(loaded,QRect({},state.size())),render(state,QRect({},state.size())));
+        ProjectStore::save(path,state);state.layers.front().pixels.setPixel(4,3,Qt::green);ProjectStore::save(path,state);
+        QCOMPARE(ProjectStore::load(path,pool).layers.front().pixels.region(QRect(4,3,1,1)).pixelColor(0,0),QColor(Qt::green));
+        auto rows=designRows(s("Title,Notes\r\n\"hello, world\",\"one\nline\"\r\n"));QCOMPARE(rows.size(),2);
+        QCOMPARE(rows[1][0],s("hello, world"));QCOMPARE(rows[1][1],s("one\nline"));
+        QVERIFY_THROWS_EXCEPTION(std::exception,designRows(s("A,A\n1,2")));
+    }catch(const std::exception &e){QFAIL(e.what());}}
     void publishingTools(){
         QTemporaryDir dir;
         const auto s=[](const char *x){return QString::fromLatin1(x);};
@@ -1888,7 +2150,7 @@ private slots:
         QCOMPARE(runs.first().toObject().value(s("color")).toString(),s("#ff0000"));
         QCOMPARE(runs[1].toObject().value(s("fontSize")).toInt(),22);
     }
-    void printOutputIntent(){
+    void printOutputIntent(){try{
         const auto iccFile=qEnvironmentVariable("PRISM_TEST_ICC");
         QTemporaryDir dir;const auto dest=dir.filePath(QStringLiteral("test.pdf"));
         auto snap=blankDocument({600,450},std::make_shared<PagePool>());
@@ -1899,11 +2161,20 @@ private slots:
         QFile file(iccFile);QVERIFY(file.open(QIODevice::ReadOnly));const auto icc=file.readAll();
         writePrintPdf(snap,icc,dest,[]{return false;});
         QFile pdf(dest);QVERIFY(pdf.open(QIODevice::ReadOnly));const auto bytes=pdf.readAll();
+        auto pages=snap;pages.layers.clear();
+        createArtboard(pages,{0,0,300,300},QStringLiteral("#ffffff"));
+        createArtboard(pages,{330,0,200,400},QStringLiteral("#ffffff"));
+        QFile multi(dir.filePath(QStringLiteral("boards.pdf")));
+        writePrintPages(pages,icc,multi.fileName(),{},true,5);
+        QVERIFY(multi.open(QIODevice::ReadOnly));auto printed=multi.readAll();
+        QCOMPARE(printed.count("/TrimBox"),2);QCOMPARE(printed.count("/BleedBox"),2);
+        QCOMPARE(printed.count("/TrimBox [1.200000 1.200000 "),2);QVERIFY(printed.contains("/GTS_PDFX"));
+        if(auto folder=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");!folder.isEmpty())QFile::copy(multi.fileName(),folder+QStringLiteral("/boards.pdf"));
         QVERIFY(bytes.contains("/GTS_PDFX"));QVERIFY(bytes.contains("PDF/X-4"));QVERIFY(bytes.contains("/TrimBox"));
         QVERIFY(bytes.contains("/DeviceCMYK"));QVERIFY(bytes.contains("/DestOutputProfile"));
         const auto evidence=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");
         if(!evidence.isEmpty())QFile::copy(dest,evidence+QStringLiteral("/print.pdf"));
-    }
+    }catch(const std::exception &e){QFAIL(e.what());}}
     void cacheManagerPreservesEdits(){
         QTemporaryDir dir;MainWindow window(nullptr,dir.path());window.show();
         auto pool=std::make_shared<PagePool>();auto state=blankDocument({128,128},pool);

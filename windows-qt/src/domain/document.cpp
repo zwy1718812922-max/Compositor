@@ -1,4 +1,5 @@
 #include "document.h"
+#include "layer-commands.h"
 #include "schema.h"
 #include <QJsonArray>
 #include <QSet>
@@ -96,6 +97,49 @@ void Document::preview(const std::function<void(Snapshot &)> &change) {
     require(bool(before_), "Transaction required");
     auto candidate = current_;
     change(candidate);
+    // Shared page furniture is synchronized in the same undo entry as the
+    // edit. Never transfer page-specific positions, IDs, locks or attachments.
+    const auto &masterId=current_.activeId();
+    auto *original=current_.find(masterId);
+    auto *changed=candidate.find(masterId);
+    if(original&&changed&&changed->properties.value(s("sharedBackground")).toBool()){
+        const auto background=changed->properties.value(s("artboard")).toObject().value(s("background"));
+        if(background.isString()&&background!=original->properties.value(s("artboard")).toObject().value(s("background"))){
+            for(auto &other:candidate.layers){
+                auto &p=other.properties;
+                if(other.id()==masterId||!p.value(s("sharedBackground")).toBool()||!p.contains(s("artboard"))||layerLocked(candidate,other))continue;
+                auto spec=p.value(s("artboard")).toObject();
+                spec[s("background")]=background;p[s("artboard")]=spec;
+            }
+        }
+    }
+    if(original&&changed&&changed->type()==s("text")&&changed->properties.value(s("pageMaster")).toBool()){
+        const auto role=changed->properties.value(s("masterRole")).toString();
+        auto &props=changed->properties;const auto &before=original->properties;
+        const bool textChanged=props.value(s("text"))!=before.value(s("text"));
+        if(textChanged){
+            auto text=props.value(s("text")).toString();auto pattern=before.value(s("pageTemplate")).toString();
+            int page=0;
+            for(auto &l:candidate.layers)if(l.properties.contains(s("artboard"))){++page;if(l.id()==props.value(s("parentId")).toString())break;}
+            if(pattern.contains(s("{n}"))&&text.endsWith(QString::number(page)))
+                text=text.chopped(QString::number(page).size())+s("{n}");
+            props[s("pageTemplate")]=text;
+        }
+        QMap<QString,int> pages;int page=0;
+        for(auto &l:candidate.layers)if(l.properties.contains(s("artboard")))pages[l.id()]=++page;
+        if(!role.isEmpty())for(auto &other:candidate.layers){
+            auto &p=other.properties;const auto parent=p.value(s("parentId")).toString();
+            if(!pages.contains(parent)||other.id()==masterId||other.type()!=s("text")||!p.value(s("pageMaster")).toBool()||
+               p.value(s("masterRole"))!=role||layerLocked(candidate,other))continue;
+            if(textChanged){
+                p[s("pageTemplate")]=props.value(s("pageTemplate"));
+                p[s("text")]=props.value(s("pageTemplate")).toString().replace(s("{n}"),QString::number(pages[parent]));
+                p.remove(s("textRuns"));
+            }
+            for(auto key:{"font","color","fontSize","bold","italic","letterSpacing","align","lineHeight"})
+                if(props.value(s(key))!=before.value(s(key)))p[s(key)]=props.value(s(key));
+        }
+    }
     const auto equal=[](const Snapshot &a,const Snapshot &b){if(a.properties!=b.properties||a.layers.size()!=b.layers.size()||a.colorProfile!=b.colorProfile)return false;for(size_t i=0;i<a.layers.size();++i){const auto &x=a.layers[i],&y=b.layers[i];if(x.properties!=y.properties||!x.pixels.sameContent(y.pixels)||!x.mask.sameContent(y.mask)||x.attachments!=y.attachments)return false;}return true;};
     if(equal(candidate,current_))return;
     current_ = std::move(candidate);++visualRevision_;

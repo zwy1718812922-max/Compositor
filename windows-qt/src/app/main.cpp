@@ -19,7 +19,18 @@
 #include <QSaveFile>
 #include <cstdio>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+#include "raster/pixel-budget.h"
 int main(int argc, char *argv[]) {
+#ifdef Q_OS_WIN
+    MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
+    if(GlobalMemoryStatusEx(&memory)){
+        // Bound the entire process's image-page cache by available headroom.
+        compositor::configurePixelBudget(qint64(memory.ullAvailPhys/12));
+    }
+#endif
     QApplication application(argc,argv);application.setWindowIcon(compositor::applicationIcon());application.setApplicationName(QStringLiteral("CompositorNative"));application.setApplicationDisplayName(QStringLiteral("Prism Photo Studio"));application.setOrganizationName(QStringLiteral("Compositor"));application.setApplicationVersion(QStringLiteral(COMPOSITOR_PRODUCT_VERSION));const auto translator=compositor::installChineseQtTranslations();
 #ifdef Q_OS_WIN
     if(QGuiApplication::platformName()==QStringLiteral("offscreen")){const QDir fonts(QDir(qEnvironmentVariable("WINDIR",QStringLiteral("C:/Windows"))).filePath(QStringLiteral("Fonts")));for(const auto &file:{QStringLiteral("msyh.ttc"),QStringLiteral("segoeui.ttf"),QStringLiteral("arial.ttf")})QFontDatabase::addApplicationFont(fonts.filePath(file));application.setFont(QFont(QStringLiteral("Microsoft YaHei"),9));}

@@ -64,7 +64,7 @@ int filterProjectionFactor(const QTransform &matrix){
 QJsonArray projectedFilters(const QJsonArray &filters,int factor){
     QJsonArray scaled;for(const auto &entry:filters){auto filter=entry.toObject();if(!filter.value(s("enabled")).toBool(true)||filter.value(s("strength")).toDouble(1)<=0)continue;const auto kind=filter.value(s("kind")).toString();auto values=filter.value(s("values")).toObject();if(kind==s("gaussian")||kind==s("box")||kind==s("surface")||kind==s("motion")||kind==s("usm")||kind==s("highpass")||kind==s("median")){const double radius=values.value(s("radius")).toDouble()/factor;values[s("radius")]=kind==s("median")?std::max(1.,std::round(radius)):radius;filter[s("values")]=values;}scaled.append(filter);}return scaled;
 }
-void drawFilteredRaster(QPainter &painter,const TiledImage &source,const QJsonArray &filters){
+void drawFilteredRaster(QPainter &painter,const TiledImage &source,const QJsonArray &filters,const QImage &alpha){
     checkRenderCancellation();const auto original=painter.combinedTransform();const QTransform matrix(float(original.m11()),float(original.m12()),float(original.m21()),float(original.m22()),float(original.dx()),float(original.dy()));bool valid=false;const auto inverse=matrix.inverted(&valid);if(!valid)return;
     const int factor=filterProjectionFactor(matrix);const auto scaled=projectedFilters(filters,factor);int padding=0;for(const auto &entry:filters){const auto filter=entry.toObject();const auto kind=filter.value(s("kind")).toString();if(filter.value(s("enabled")).toBool(true)&&filter.value(s("strength")).toDouble(1)>0&&(kind==s("gaussian")||kind==s("box")||kind==s("motion")))padding+=filterHalo(filter);}
     if(filterWorkspaceReservation(scaled)+qint64(painter.device()->width())*painter.device()->height()*4+40LL*1024*1024>512LL*1024*1024)throw std::runtime_error("Filter workspace exceeds budget");
@@ -90,7 +90,21 @@ void drawFilteredRaster(QPainter &painter,const TiledImage &source,const QJsonAr
     const auto visible=inverse.mapRect(QRectF(output.rect())).intersected(local);const int left=int(std::floor(visible.left()/factor/Tile)),top=int(std::floor(visible.top()/factor/Tile)),right=int(std::ceil(visible.right()/factor/Tile)),bottom=int(std::ceil(visible.bottom()/factor/Tile));
     // Process one bounded image at a time; Skia copies only this 256-pixel tile.
     // Cancellation is checked between tiles, including narrow export strips.
-    for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){checkRenderCancellation();const QPointF origin(double(tx)*Tile*factor,double(ty)*Tile*factor);QRectF tile(origin,QSizeF(Tile*factor,Tile*factor));if(crop)tile=tile.intersected(local);if(tile.isEmpty()||!matrix.mapRect(tile).intersects(QRectF(output.rect())))continue;const auto &pixels=field.tile(tx,ty);
+    for(int ty=top;ty<bottom;++ty)for(int tx=left;tx<right;++tx){checkRenderCancellation();const QPointF origin(double(tx)*Tile*factor,double(ty)*Tile*factor);QRectF tile(origin,QSizeF(Tile*factor,Tile*factor));if(crop)tile=tile.intersected(local);if(tile.isEmpty()||!matrix.mapRect(tile).intersects(QRectF(output.rect())))continue;auto pixels=field.tile(tx,ty);
+        if(!alpha.isNull()){
+            // Mix premultiplied pixels before compositing. Drawing two layers
+            // with complementary opacity would darken semitransparent edges.
+            auto base=reduced.region(QRect(tx*Tile,ty*Tile,pixels.width(),pixels.height())).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            for(int y=0;y<pixels.height();++y){
+                auto *dst=pixels.scanLine(y);const auto *src=base.constScanLine(y);
+                const int ay=(ty*Tile+y)*factor+factor/2;
+                for(int x=0;x<pixels.width();++x){
+                    const int ax=(tx*Tile+x)*factor+factor/2;
+                    int a=alpha.rect().contains(ax,ay)?alpha.constScanLine(ay)[ax]:0;
+                    for(int k=x*4;k<x*4+4;++k)dst[k]=uchar((int(dst[k])*a+src[k]*(255-a)+127)/255);
+                }
+            }
+        }
         const sk_imageinfo_t tileInfo{nullptr,pixels.width(),pixels.height(),BGRA_8888_SK_COLORTYPE,PREMUL_SK_ALPHATYPE};
         const auto image=std::unique_ptr<sk_image_t,decltype(&sk_image_unref)>(sk_image_new_raster_copy(&tileInfo,pixels.constBits(),size_t(pixels.bytesPerLine())),sk_image_unref);
         if(!image)throw std::runtime_error("Cannot allocate native filter tile");

@@ -11,16 +11,8 @@ static QByteArray be32(quint32 value) {
     QByteArray bytes(4, '\0'); qToBigEndian(value, bytes.data()); return bytes;
 }
 quint32 crc32Bytes(QByteArrayView bytes, quint32 previous) {
-    static const auto table = [] {
-        std::array<quint32, 256> values{};
-        for (quint32 i = 0; i < 256; ++i) {
-            auto c = i; for (int bit = 0; bit < 8; ++bit) c = c & 1 ? 0xedb88320U ^ (c >> 1) : c >> 1;
-            values[i] = c;
-        } return values;
-    }();
-    auto c = previous ^ 0xffffffffU;
-    for (const auto byte : bytes) c = table[(c ^ quint8(byte)) & 255] ^ (c >> 8);
-    return c ^ 0xffffffffU;
+    if(bytes.isEmpty())return previous;
+    return quint32(crc32_z(previous,reinterpret_cast<const Bytef*>(bytes.data()),size_t(bytes.size())));
 }
 static void write(QIODevice &device, QByteArrayView bytes) {
     qsizetype at = 0;

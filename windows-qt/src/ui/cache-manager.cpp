@@ -1,4 +1,7 @@
+#include "studio-language.h"
 #include "main-window.h"
+#include "raster/pixel-budget.h"
+#include "persistence/project-store.h"
 #include "dialog-layout.h"
 #include "render/compositor.h"
 #include "render/gpu-compositor.h"
@@ -51,27 +54,29 @@ void MainWindow::cacheManager(){
         return Meter{value,bar,button,budget};
     };
     const auto memory=meter(QStringLiteral("内存 · 像素分页"),QStringLiteral("memory"),QStringLiteral("释放内存"),
-        QStringLiteral("将驻留像素转存到临时磁盘，并释放效果缓存。再次访问时可能需要重新读取。"),PagePool::MemoryBudget);
+        QStringLiteral("将驻留像素转存到临时磁盘，并释放效果缓存。再次访问时可能需要重新读取。"),pixelPageBudget());
     const auto gpu=meter(QStringLiteral("显存 · OpenGL 合成"),QStringLiteral("gpu"),QStringLiteral("释放显存"),
         QStringLiteral("统计合成器的纹理和帧缓冲。CPU 绘制时可能为零。需要时自动重建。"),GpuCompositor::CacheBudget);
     const auto disk=meter(QStringLiteral("磁盘 · 临时分页"),QStringLiteral("disk"),QStringLiteral("清理闲置缓存"),
         QStringLiteral("回收闲置效果和无引用的临时页。正在使用的像素、撤销记录和恢复副本会保留。"),PagePool::DiskBudget);
-    auto *purge=new QPushButton(QStringLiteral("清除持久化首屏缓存（上限 256 MiB）"),dialog);
+    auto *purge=new QPushButton(QStringLiteral("清除首屏和解码缓存（256 + 512 MiB）"),dialog);
     purge->setObjectName(QStringLiteral("purge-viewports"));layout->addWidget(purge);
     auto *status=new QLabel(QStringLiteral("每秒刷新，仅统计应用管理的缓存。"),dialog);
     status->setWordWrap(true);status->setObjectName(QStringLiteral("cache-status"));layout->addWidget(status);
     connect(purge,&QPushButton::clicked,dialog,[this,status]{
         QDir root(studioPath(QStringLiteral("viewports")));
         qint64 bytes=0;
-        for(const auto &entry:root.entryInfoList({QStringLiteral("*.png")},QDir::Files|QDir::NoSymLinks)){
+        for(const auto &entry:root.entryInfoList({QStringLiteral("*.png"),QStringLiteral("*.rgba")},QDir::Files|QDir::NoSymLinks)){
             const auto size=entry.size();
             if(entry.completeBaseName().size()==64&&QFile::remove(entry.absoluteFilePath()))bytes+=size;
         }
-        status->setText(QStringLiteral("已清除 %1 首屏缓存。").arg(amount(bytes)));
+        status->setText(studioLabel(status,QStringLiteral("已清除 %1 首屏和解码缓存。")).arg(amount(bytes)));
     });
     auto *closeButton=new QPushButton(QStringLiteral("关闭"),dialog);
     connect(closeButton,&QPushButton::clicked,dialog,&QDialog::close);layout->addWidget(closeButton,0,Qt::AlignRight);
-    const auto refresh=[memory,gpu,disk]{
+    auto *saveUsage=new QLabel(dialog);layout->addWidget(saveUsage);
+    const auto refresh=[memory,gpu,disk,saveUsage]{
+        saveUsage->setText(studioLabel(saveUsage,QStringLiteral("保存用压缩图层缓存  %1 / 64 MiB")).arg(ProjectStore::saveCacheBytes()/1048576.,0,'f',1));
         const auto stats=PagePool::cachedStats();
         memory.update(stats.resident);disk.update(stats.disk);
         const auto bytes=GpuCompositor::allocatedBytes();gpu.update(bytes);gpu.button->setEnabled(bytes>0);
@@ -91,6 +96,7 @@ void MainWindow::cacheManager(){
             jobs_.submit(QStringLiteral("workspace"),QStringLiteral("整理缓存"),8LL*1024*1024,
                 [pool=pool_,spill](const Scheduler::Cancellation &cancel)->QVariant{
                     clearEffectCache();
+                    if(spill)ProjectStore::clearSaveCache();
                     if(spill)pool->trimShared([cancel]{return cancel->load();});
                     PagePool::globalStats();return true;
                 },[guard,memory,disk,status,refresh,before,spill](const Scheduler::Result &result){
@@ -100,7 +106,7 @@ void MainWindow::cacheManager(){
                     if(!result.error.isEmpty()){status->setText(result.error);return;}
                     const auto after=PagePool::cachedStats();
                     const auto saved=spill?before.resident-after.resident:before.disk-after.disk;
-                    status->setText(saved>0?QStringLiteral("已释放 %1 %2。").arg(amount(saved),spill?QStringLiteral("内存"):QStringLiteral("磁盘空间")):
+                    status->setText(saved>0?studioLabel(status,QStringLiteral("已释放 %1 %2。")).arg(amount(saved),spill?QStringLiteral("内存"):QStringLiteral("磁盘空间")):
                         QStringLiteral("整理完成，当前没有可释放的空间。"));
                 },Scheduler::Priority::Background);
         }catch(const std::exception &error){

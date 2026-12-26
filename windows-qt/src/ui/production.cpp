@@ -21,6 +21,7 @@
 #include <QDateTime>
 #include <QStatusBar>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <cmath>
 
 namespace compositor {
@@ -51,6 +52,7 @@ void MainWindow::productionMenu(QMenu *file){
     menu->addSeparator();
     add("printPdf",QStringLiteral("印刷预检与 PDF/X-4…"));
     add("aiQueue",QStringLiteral("AI 任务队列与生成历史…"));
+    studioMenu(menu);
 }
 void arrangeBoard(Snapshot &state,int columns,int margin,int gap,bool hero){
     std::vector<QString> ids;
@@ -229,7 +231,11 @@ void MainWindow::productionCommand(const QString &key){
         form.addRow(&hero);form.addRow(QStringLiteral("网格列数"),&columns);form.addRow(QStringLiteral("页边距 / px"),&margin);form.addRow(QStringLiteral("间距 / px"),&gap);
         if(!confirm(d,form))return;
         check(rev==doc->revision()&&snap.selectedLayers==doc->snapshot().selectedLayers,QStringLiteral("选择或文档已变化。"));
-        doc->edit(d.windowTitle(),[&](Snapshot &state){arrangeBoard(state,columns.value(),margin.value(),gap.value(),hero.isChecked());});return;
+        QJsonObject op{{s("op"),s("arrange")},{s("columns"),columns.value()},{s("margin"),margin.value()},{s("gap"),gap.value()},{s("hero"),hero.isChecked()}};
+        doc->edit(d.windowTitle(),[&](Snapshot &state){applyStudioStep(state,op);});
+        auto steps=property("steps").toStringList();
+        if(property("record").toBool()&&steps.size()<128){steps<<QString::fromUtf8(QJsonDocument(op).toJson(QJsonDocument::Compact));setProperty("steps",steps);}
+        return;
     }
     const bool sync=key==s("syncLinks");
     QStringList ids,paths,labels;

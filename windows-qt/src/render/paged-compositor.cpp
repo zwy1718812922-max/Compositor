@@ -148,7 +148,12 @@ TiledImage renderPresentationSource(const Snapshot &snapshot,std::shared_ptr<Pag
                 if(reusable){
                     patch=TiledImage(dirty.width(),dirty.height(),pool);const int halo=maskHalo(snapshot);const QSize expanded(512+2*halo,512+2*halo);const qint64 allowance=renderReservation(snapshot)+std::min(qint64(snapshot.size().width())*snapshot.size().height(),24LL*1024*1024)*6;const bool parallel=2*renderReservation(snapshot,expanded,expanded)+8LL*1024*1024<=allowance;const PresentationPlan plan(snapshot);
                     composeSourcePages(patch,parallel,cancelled,[&](QRect part){const auto region=part.translated(dirty.topLeft()).adjusted(-halo,-halo,halo,halo);return render(plan.tile(region),region,1,true,false,true,{},true,&preparedSurfaces).copy(halo,halo,part.width(),part.height());});measured.reused=true;
-                }else patch=renderTiled(snapshot,dirty,pool,true,cancelled);
+                }else {
+                    // Discard off-page siblings before preparing style surfaces.
+                    // The plan retains masks, groups and non-local dependencies.
+                    const auto subset=PresentationPlan(snapshot).tile(dirty.adjusted(-2,-2,2,2));
+                    patch=renderTiled(subset,dirty,pool,true,cancelled);
+                }
                 for(int y=0;y<dirty.height();y+=512){checkRenderCancellation();output.replaceRegion(dirty.topLeft()+QPoint(0,y),patch.region(QRect(0,y,dirty.width(),std::min(512,dirty.height()-y))),cancelled);}
             }
             measured.incremental=true;measured.damage=dirty;measured.composeMs=elapsed.nsecsElapsed()/1e6;if(stats)*stats=measured;return output;

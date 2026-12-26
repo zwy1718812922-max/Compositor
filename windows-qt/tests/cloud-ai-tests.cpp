@@ -65,6 +65,23 @@ private slots:
         hunyuan.model=s("hy-image-v3");QVERIFY_EXCEPTION_THROWN(cloudAiPayload(hunyuan,request),std::runtime_error);request.size={1024,1024};payload=cloudAiPayload(hunyuan,request);QCOMPARE(payload.path,s("/wand/hunyuan-image/v3-generation"));QCOMPARE(payload.body.value(s("images")).toArray().size(),1);
         const auto original=cloudAiCredentialTarget(s("profile-a"),ark);ark.endpoint+=s("/");QCOMPARE(cloudAiCredentialTarget(s("profile-a"),ark),original);ark.endpoint=s("https://another.example/v3");QVERIFY(cloudAiCredentialTarget(s("profile-a"),ark)!=original);QVERIFY(cloudAiCredentialTarget(s("profile-b"),ark)!=cloudAiCredentialTarget(s("profile-a"),ark));ark.endpoint=s("http://127.0.0.1:54321");QVERIFY_EXCEPTION_THROWN(validateCloudAiConfig(ark),std::runtime_error);validateCloudAiConfig(ark,true);ark.endpoint=s("https://127.0.0.1:54321");QVERIFY_EXCEPTION_THROWN(validateCloudAiConfig(ark),std::runtime_error);ark.endpoint=s("https://192.168.1.1/v1");QVERIFY_EXCEPTION_THROWN(validateCloudAiConfig(ark),std::runtime_error);ark.endpoint=s("https://localhost/v1");QVERIFY_EXCEPTION_THROWN(validateCloudAiConfig(ark),std::runtime_error);ark.endpoint=s("https://user:password@example.org");QVERIFY_EXCEPTION_THROWN(validateCloudAiConfig(ark),std::runtime_error);
     }
+    void usageFromMockResponse(){
+        MockServer server;QVERIFY(server.isListening());
+        const auto image=png();
+        auto conf=defaultCloudAiConfig(s("openai"));conf.endpoint=server.base();
+        const QJsonObject usage{{s("input_tokens"),123},{s("output_tokens"),42},{s("total_tokens"),165}};
+        server.response=[&](const QByteArray &){
+            QJsonObject body{{s("usage"),usage},{s("data"),QJsonArray{QJsonObject{{s("b64_json"),QString::fromLatin1(image.toBase64())}}}}};
+            return MockServer::ok(QJsonDocument(body).toJson());
+        };
+        for(bool edit:{false,true}){
+            QJsonObject got;
+            CloudAiRequest request{s("test"),{1024,1024},edit?image:QByteArray(),edit?QSize(32,24):QSize()};
+            QCOMPARE(generateCloudAi(conf,QByteArray("test-only"),request,{},true,&got),image);
+            QCOMPARE(got,usage);
+        }
+        QCOMPARE(server.requests.size(),2);
+    }
     void realHttpAdapters(){
         MockServer server;QVERIFY(server.isListening());const auto image=png();server.response=[&](const QByteArray &request){if(request.startsWith("GET /image")){return MockServer::ok(image);}if(request.startsWith("GET /models"))return MockServer::ok(QByteArray("{\"data\":[]}"));if(request.startsWith("POST /wand/hunyuan-image/v35-generation"))return MockServer::ok(QJsonDocument(QJsonObject{{s("choices"),QJsonArray{QJsonObject{{s("delta"),QJsonObject{{s("image"),QJsonObject{{s("url"),server.base()+s("/image")}}}}}}}}}).toJson());return MockServer::ok(QJsonDocument(QJsonObject{{s("data"),QJsonArray{QJsonObject{{s("b64_json"),QString::fromLatin1(image.toBase64())}}}}}).toJson());};
         for(const auto &provider:{s("ark"),s("hunyuan"),s("openai")}){auto c=defaultCloudAiConfig(provider);c.endpoint=server.base();for(bool edit:{false,true}){QCOMPARE(generateCloudAi(c,QByteArray("mock-key"),{QStringLiteral("测试"),{2048,2048},edit?image:QByteArray(),edit?QSize(32,24):QSize()},{},true),image);}}

@@ -214,7 +214,11 @@ protected:
             const auto &snapshot=owner->document_->snapshot();const auto physicalPan=owner->pan_*ratio;const bool aligned=std::abs(physicalPan.x()-std::round(physicalPan.x()))<1e-6&&std::abs(physicalPan.y()-std::round(physicalPan.y()))<1e-6;
             const bool managed=owner->managedPreviewNeeded();
             bool eligible=!owner->viewTransformed()&&owner->tool!=s("brush")&&owner->tool!=s("eraser")&&!owner->retouchTool()&&!owner->toneBrushTool()&&!owner->smudgeTool()&&!owner->zoomPresentation_&&!owner->interacting()&&owner->zoom_>=.5&&(ratio==1||(aligned&&!managed))&&GpuCompositor::supports(snapshot,owner->zoom_);
-            if(eligible)for(const auto &layer:snapshot.layers){const auto t=layerTransform(layer.properties);eligible&=t.m11()==1&&t.m22()==1&&t.m12()==0&&t.m21()==0&&t.dx()==std::floor(t.dx())&&t.dy()==std::floor(t.dy());}
+            if(eligible)for(const auto &layer:snapshot.layers){const auto t=layerTransform(layer.properties);const auto integral=[](double n){return std::abs(n-std::round(n))<1e-8;};
+                const bool lattice=integral(t.m11())&&integral(t.m12())&&integral(t.m21())&&integral(t.m22())&&
+                    std::abs(std::abs(t.determinant())-1)<1e-8&&std::abs(t.m11())+std::abs(t.m12())<1.01&&std::abs(t.m21())+std::abs(t.m22())<1.01;
+                eligible&=integral(t.dx())&&integral(t.dy())&&
+                    ((t.m11()==1&&t.m22()==1&&t.m12()==0&&t.m21()==0)||(owner->zoom_==1&&lattice));}
             QPainter content(&scene);owner->paintCanvas(content,!eligible,false);backend=s("cpu-presented");
             if(eligible){const auto visible=owner->visibleDocumentRegion();try{if(!visible.isEmpty())content.drawImage(owner->pan_+QPointF(visible.topLeft())*owner->zoom_,gpuImage(snapshot,visible,owner->zoom_));backend=s("gpu");}catch(const std::exception &error){setProperty("gpuFailure",QString::fromUtf8(error.what()));owner->paintCanvas(content,true,false);}}
             sceneInteractive=owner->interacting();sceneRevision=visual;scenePan=owner->pan_;sceneZoom=owner->zoom_;sceneRotation=owner->viewRotation_;sceneFlipped=owner->viewFlipped_;sceneBackground=owner->workspaceBackground;sceneChecker=owner->checkerSize;sceneReady=owner->effectsReady();scenePreviewSerial=owner->property("previewSerial").toULongLong();setProperty("sceneRenders",property("sceneRenders").toULongLong()+1);
@@ -471,6 +475,10 @@ void CanvasView::requestSharpCamera(double zoom,QPointF pan){
 }
 void CanvasView::paintSharpCamera(QPainter &painter){
     if(property("sourcePresentationPending").toBool()&&!zoomPresentation_&&!sharpCameraVisual_)return;
+    if(zoomPresentation_&&effectsJob_&&property("visibilityEdit").isValid()&&
+       property("visibilityEdit").toULongLong()==document_->visualRevision()){
+        paintZoomPresentation(painter);return;
+    }
     const auto rectangle=visibleDocumentRegion();const auto density=std::min(1.,zoom_*painter.device()->devicePixelRatioF());const auto visual=document_->visualRevision();
     if((!sharpCameraVisual_||*sharpCameraVisual_!=visual||(!rectangle.isEmpty()&&!sharpCameraRectangle_.contains(rectangle))||sharpCameraScale_+1e-6<density)&&!cameraTarget_)requestSharpCamera(zoom_,pan_);
     const auto &frame=framePreviews_[0];
@@ -515,8 +523,17 @@ void CanvasView::requestEffects(QRect rectangle,double scale){
     // canvas. Switching to a viewport-sized render shifts untouched details.
     const bool brushPresentation=sourcePresentation&&(tool==s("brush")||tool==s("eraser")||retouchTool()||toneBrushTool()||smudgeTool());
     if(sourcePresentation&&effectsVisual_&&*effectsVisual_==document_->visualRevision()&&zoomPresentation_)return;
+    bool visibilityEdit=false;
+    if(zoomPresentation_&&effectsSnapshot_&&!document_->inTransaction()&&!dragging_){
+        const auto &old=effectsSnapshot_->layers;const auto &now=document_->snapshot().layers;
+        if(old.size()==now.size())for(size_t i=0;i<old.size();++i){
+            if(old[i].id()!=now[i].id()){visibilityEdit=false;break;}
+            if(old[i].properties.value(s("visible"))!=now[i].properties.value(s("visible")))visibilityEdit=true;
+        }
+    }
+    if(visibilityEdit)setProperty("visibilityEdit",qulonglong(document_->visualRevision()));
     const bool committedMove=property("committedMoveVisual").isValid()&&property("committedMoveVisual").toULongLong()==document_->visualRevision();
-    if(scheduler&&!brushPresentation&&(document_->inTransaction()||dragging_||(zoomPresentation_&&!committedMove&&(interacting()||sourceSettleTimer_.isActive())))){cancelEffects();if(dragging_||document_->inTransaction()){if(!moveSceneValid()&&!moveSceneJob_)requestFramePreview(0,visibleDocumentRegion(),zoom_);}else for(auto &state:framePreviews_)if(state&&state->job){++state->serial;const auto job=state->job;state->job=0;state->requestedVisual.reset();scheduler->cancel(job);}return;}
+    if(scheduler&&!brushPresentation&&(document_->inTransaction()||dragging_||(zoomPresentation_&&!committedMove&&!visibilityEdit&&(interacting()||sourceSettleTimer_.isActive())))){cancelEffects();if(dragging_||document_->inTransaction()){if(!moveSceneValid()&&!moveSceneJob_)requestFramePreview(0,visibleDocumentRegion(),zoom_);}else for(auto &state:framePreviews_)if(state&&state->job){++state->serial;const auto job=state->job;state->job=0;state->requestedVisual.reset();scheduler->cancel(job);}return;}
     if(!managedPreviewNeeded()){cancelFramePreviews();cancelEffects();zoomPresentation_.reset();zoomTiles_.clear();sourceLayerSurfaces_.clear();effectsCache_={};effectsRegion_={};effectsVisual_.reset();effectsError_.clear();return;}
     if(!sourcePresentation&&!hasLayerEffects(document_->snapshot())){cancelEffects();effectsCache_={};effectsRegion_={};effectsVisual_.reset();effectsError_.clear();const auto visible=visibleDocumentRegion();requestFramePreview(0,visible,zoom_);if(framePreviews_[0])effectsError_=framePreviews_[0]->error;if(!rectangle.isNull()&&(rectangle!=visible||scale!=zoom_))requestFramePreview(1,rectangle,scale);return;}
     if(brushPresentation&&effectsJob_)return;
@@ -542,7 +559,7 @@ void CanvasView::requestEffects(QRect rectangle,double scale){
             owner->setProperty("sourcePublishMs",publishClock.nsecsElapsed()/1e6);}
         owner->setProperty("previewSerial",owner->property("previewSerial").toULongLong()+1);
         if(brushPresentation&&owner->document_->inTransaction())owner->refreshPreview();else owner->update();
-    },brushPresentation?Scheduler::Priority::Interactive:Scheduler::Priority::Normal);}catch(const std::exception &error){effectsError_=QString::fromUtf8(error.what());setProperty("sourcePresentationPending",false);setProperty("sourcePresentationError",effectsError_);}
+    },(brushPresentation||visibilityEdit)?Scheduler::Priority::Interactive:Scheduler::Priority::Normal);}catch(const std::exception &error){effectsError_=QString::fromUtf8(error.what());setProperty("sourcePresentationPending",false);setProperty("sourcePresentationError",effectsError_);}
 }
 QImage CanvasView::cachedEffectsPreview(QRect rectangle,double scale)const{
     Snapshot display;display.properties=document_->snapshot().properties;display.properties[s("colorMode")]=s("RGB");auto properties=baseLayer(s("raster"),s("Display"));properties[s("x")]=effectsRegion_.x();properties[s("y")]=effectsRegion_.y();display.layers={Layer{properties,effectsCache_,{}}};return compositor::render(display,rectangle,scale,false);

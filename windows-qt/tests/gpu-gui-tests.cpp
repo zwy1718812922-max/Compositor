@@ -34,6 +34,26 @@ private slots:
             QVERIFY(GpuCompositor::supports(doc->snapshot()));CanvasView gpu(doc);prepare(gpu);qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),gpu.devicePixelRatioF()==1?s("gpu"):s("cpu-presented"));
         }
     }
+    void maskAndRotation(){
+        auto pool=std::make_shared<PagePool>();auto state=blankDocument({256,192},pool);
+        auto &layer=state.layers.front();
+        QImage image(120,90,QImage::Format_RGBA8888);image.fill(Qt::blue);
+        layer.pixels=TiledImage::fromImage(image,pool);
+        image.fill(Qt::black);QPainter painter(&image);painter.fillRect(8,6,61,59,Qt::white);painter.end();
+        layer.mask=TiledImage::fromImage(image,pool);
+        layer.properties[s("mask")]=QJsonObject{{s("x"),0},{s("y"),0},{s("scale"),1},{s("rotation"),0},
+            {s("density"),1},{s("feather"),0},{s("defaultColor"),0},{s("enabled"),true},{s("linked"),false}};
+        auto doc=std::make_shared<Document>(state);
+        CanvasView gpu(doc);prepare(gpu);qputenv("COMPOSITOR_DISABLE_GPU","1");CanvasView cpu(doc);qunsetenv("COMPOSITOR_DISABLE_GPU");prepare(cpu);
+        compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
+        for(double zoom:{.5,1.5,2.}){
+            gpu.setZoom(zoom,{320,240});cpu.setZoom(zoom,{320,240});compare(gpu,cpu,5);
+            QCOMPARE(gpu.renderBackend(),s("gpu"));
+        }
+        gpu.actualSize();cpu.actualSize();
+        doc->edit(s("Quarter turn"),[](Snapshot &snap){auto &p=snap.layers.front().properties;p[s("x")]=90;p[s("rotation")]=90;});
+        compare(gpu,cpu);QCOMPARE(gpu.renderBackend(),s("gpu"));
+    }
     void incrementalNativePatch(){
         auto pool=std::make_shared<PagePool>();auto state=blankDocument({300,200},pool);
         QImage patch(50,45,QImage::Format_RGBA8888);patch.fill(Qt::red);

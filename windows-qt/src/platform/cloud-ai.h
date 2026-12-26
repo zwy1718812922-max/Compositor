@@ -35,7 +35,7 @@ void validateCloudAiConfig(const CloudAiConfig &config,bool allowLoopback=false)
 CloudAiPayload cloudAiPayload(const CloudAiConfig &config,const CloudAiRequest &request);
 // Blocking worker-only API. No retries, redirects, cookies or disk cache.
 QByteArray generateCloudAi(const CloudAiConfig &config,const QByteArray &key,const CloudAiRequest &request,
-    const std::function<bool()> &cancelled={},bool allowLoopback=false);
+    const std::function<bool()> &cancelled={},bool allowLoopback=false,QJsonObject *usage=nullptr);
 void testCloudAiConnection(const CloudAiConfig &config,const QByteArray &key,
     const std::function<bool()> &cancelled={},bool allowLoopback=false);
 }

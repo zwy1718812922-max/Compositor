@@ -1,5 +1,7 @@
 #include "liquify.h"
 #include <QLineF>
+#include <QDataStream>
+#include <QIODevice>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -40,6 +42,27 @@ LiquifyField::LiquifyField(QSize fullSize,int maxGrid):fullSize_(fullSize){
     dy_.assign(size_t(gridW_)*gridH_,0.f);
 }
 
+QByteArray LiquifyField::serialize()const{
+    QByteArray bytes;
+    QDataStream out(&bytes,QIODevice::WriteOnly);
+    out.setFloatingPointPrecision(QDataStream::SinglePrecision);
+    out<<quint32(1)<<fullSize_<<gridW_<<gridH_;
+    for(size_t i=0;i<dx_.size();++i)out<<dx_[i]<<dy_[i];
+    return bytes;
+}
+void LiquifyField::restore(const QByteArray &bytes){
+    QDataStream in(bytes);in.setFloatingPointPrecision(QDataStream::SinglePrecision);
+    quint32 version;QSize size;int w,h;
+    in>>version>>size>>w>>h;
+    if(!isValid()||version!=1||size!=fullSize_||w!=gridW_||h!=gridH_)throw std::runtime_error("Invalid liquify grid");
+    auto x=dx_,y=dy_;
+    for(size_t i=0;i<x.size();++i){
+        in>>x[i]>>y[i];
+        if(!std::isfinite(x[i])||!std::isfinite(y[i])||std::abs(x[i])>65536||std::abs(y[i])>65536)throw std::runtime_error("Invalid liquify offset");
+    }
+    if(in.status()!=QDataStream::Ok||!in.atEnd())throw std::runtime_error("Invalid liquify data");
+    dx_=std::move(x);dy_=std::move(y);modified_=true;
+}
 void LiquifyField::reset(){
     std::fill(dx_.begin(),dx_.end(),0.f);
     std::fill(dy_.begin(),dy_.end(),0.f);
