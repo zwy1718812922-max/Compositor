@@ -247,6 +247,24 @@ QImage TiledImage::region(QRect rectangle) const {
         }
     return result;
 }
+// Presentation patches have already been rendered into immutable pages.
+// Only whole, identically sized destination tiles can share their backing.
+bool TiledImage::shareAlignedTiles(QPoint origin,const TiledImage &source){
+    if(isNull()||source.isNull()||pool_->storageIdentity()!=source.pool_->storageIdentity()||
+       origin.x()<0||origin.y()<0||origin.x()%TileSize||origin.y()%TileSize||
+       source.width()>width_-origin.x()||source.height()>height_-origin.y()||
+       (source.width()%TileSize&&origin.x()+source.width()!=width_)||
+       (source.height()%TileSize&&origin.y()+source.height()!=height_))return false;
+    auto next=pages_;
+    for(int y=0;y<source.height();y+=TileSize)for(int x=0;x<source.width();x+=TileSize){
+        const auto tile=source.pages_.value(source.key(x/TileSize,y/TileSize));
+        const int destination=key((x+origin.x())/TileSize,(y+origin.y())/TileSize);
+        if(tile)next.insert(destination,tile);
+        else next.remove(destination);
+    }
+    if(next!=pages_){identity_=std::make_shared<Identity>();pages_=std::move(next);}
+    return true;
+}
 void TiledImage::replaceRegion(QPoint origin, const QImage &input,const std::function<bool()> &cancelled) {
     const auto check=[&]{if(cancelled&&cancelled())throw std::runtime_error("Pixel copy canceled");};check();
     const auto image = input.convertToFormat(QImage::Format_RGBA8888);

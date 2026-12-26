@@ -70,7 +70,7 @@ QStringList printWarnings(const Snapshot &snapshot,double bleedMm,bool english){
 // Qt 6.11 always emits TrimBox == MediaBox. Read only direct page
 // dictionaries identified by the writer's classic xref table. Rebuild offsets
 // while streaming the unchanged objects, including all compressed image data.
-static void writeTrimmed(QTemporaryFile &file,QSaveFile &out,int expected,double inset,const std::function<bool()> &stop){
+static void finalizePrintPdf(QTemporaryFile &file,QSaveFile &out,int expected,double inset,const std::function<bool()> &stop){
     const auto check=[](bool ok){if(!ok)throw std::runtime_error("Cannot set PDF page boxes");};
     const auto emitBytes=[&](const QByteArray &bytes){check(out.write(bytes)==bytes.size());};
     check(file.flush()&&file.seek(std::max<qint64>(0,file.size()-128)));
@@ -91,14 +91,24 @@ static void writeTrimmed(QTemporaryFile &file,QSaveFile &out,int expected,double
     auto trailer=file.read(65536);marker=trailer.lastIndexOf("startxref\n");
     check(trailer.startsWith("trailer\n")&&marker>0);trailer.truncate(marker);
     check(file.seek(0));emitBytes(file.read(objects.firstKey()));
-    int pages=0;
+    int pages=0,resources=0;
     for(auto it=objects.cbegin();it!=objects.cend();++it){
         const auto next=std::next(it);
         const auto end=next==objects.cend()?table:next.key();
         check(file.pos()==it.key());offsets[it.value()]=out.pos();
         auto prefix=file.read(std::min<qint64>(4096,end-it.key()));
         check(prefix.startsWith(QByteArray::number(it.value())+" 0 obj\n"));
-        if(prefix.startsWith(QByteArray::number(it.value())+" 0 obj\n<<\n/Type /Page\n")){
+        const auto header=QByteArray::number(it.value())+" 0 obj\n";
+        // Qt emits an RGB default even for the CMYK-only raster writer. Only
+        // rewrite the known resource dictionaries, never search binary streams.
+        if(prefix.startsWith(header+"<<\n/ColorSpace <<\n")){
+            check(prefix.contains("\n/CSp /DeviceRGB\n")&&prefix.contains("\n/CSpcmyk /DeviceCMYK\n"));
+            prefix.replace("\n/CSp /DeviceRGB\n","\n/CSp /DeviceCMYK\n");++resources;
+        }else if(prefix.startsWith(header+"[/Pattern /DeviceRGB]\n")){
+            prefix.replace("[/Pattern /DeviceRGB]","[/Pattern /DeviceCMYK]");
+        }else if(prefix.startsWith(header+"<<\n/Type /XObject\n/Subtype /Image\n")){
+            check(prefix.left(prefix.indexOf("\nstream\n")).contains("/ColorSpace /DeviceCMYK"));
+        }else if(prefix.startsWith(header+"<<\n/Type /Page\n")){
             const int media=int(prefix.indexOf("/MediaBox [")),trim=int(prefix.indexOf("/TrimBox ["));
             check(media>0&&trim>media&&prefix.contains("/UserUnit 1.000000"));
             auto rect=prefix.mid(media+10).split(']').first()+"]";
@@ -116,7 +126,7 @@ static void writeTrimmed(QTemporaryFile &file,QSaveFile &out,int expected,double
             const auto chunk=file.read(std::min<qint64>(1024*1024,end-file.pos()));check(!chunk.isEmpty());emitBytes(chunk);
         }
     }
-    check(pages==expected);
+    check(pages==expected&&resources==expected);
     const auto start=out.pos();
     emitBytes("xref\n0 "+QByteArray::number(count)+"\n0000000000 65535 f \n");
     for(int i=1;i<count;++i){
@@ -138,9 +148,9 @@ void writePrintPages(const Snapshot &project,const QByteArray &icc,const QString
     QSaveFile output(path);
     if(!output.open(QIODevice::WriteOnly))throw std::runtime_error("Cannot write PDF");
     QTemporaryFile staging;
-    if(trim<0||(trim>0&&!staging.open()))throw std::runtime_error("Cannot stage PDF");
+    if(trim<0||!staging.open())throw std::runtime_error("Cannot stage PDF");
     {
-        QPdfWriter pdf(trim>0?static_cast<QIODevice*>(&staging):static_cast<QIODevice*>(&output));
+        QPdfWriter pdf(&staging);
         pdf.setPdfVersion(QPagedPaintDevice::PdfVersion_X4);
         pdf.setTitle(QStringLiteral("Prism Photo Studio"));pdf.setCreator(QStringLiteral("Prism Photo Studio"));
         pdf.setColorModel(QPdfWriter::ColorModel::CMYK);
@@ -194,7 +204,7 @@ void writePrintPages(const Snapshot &project,const QByteArray &icc,const QString
         }
         if(!painter.end())throw std::runtime_error("Failed to finalize PDF");
     }
-    if(trim>0)writeTrimmed(staging,output,int(ids.size()),trim*72./dpi,cancelled);
+    finalizePrintPdf(staging,output,int(ids.size()),trim*72./dpi,cancelled);
     if((cancelled&&cancelled())||!output.commit())throw std::runtime_error("PDF not committed");
 }
 void writePrintPdf(const Snapshot &snapshot,const QByteArray &icc,const QString &path,const std::function<bool()> &cancelled){

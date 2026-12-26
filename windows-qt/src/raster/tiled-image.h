@@ -71,6 +71,7 @@ public:
     QColor pixel(int x, int y) const;
     void setPixel(int x, int y, QColor color);
     QImage region(QRect rectangle) const;
+    bool shareAlignedTiles(QPoint origin,const TiledImage &source);
     void replaceRegion(QPoint origin, const QImage &image,const std::function<bool()> &cancelled={});
     void paintSegment(QPointF from, QPointF to, double diameter, double hardness,
                       QColor color, double opacity, bool erase, const QImage &selection = {});

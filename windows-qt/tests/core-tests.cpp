@@ -736,6 +736,29 @@ Start-Sleep -Seconds 120
     }
     void canvasBlurReference_data(){QTest::addColumn<QJsonObject>("reference");QFile f(QStringLiteral(COMPOSITOR_FIXTURES "/blur-oracles.json"));QVERIFY(f.open(QIODevice::ReadOnly));const auto object=QJsonDocument::fromJson(f.readAll()).object();for(const auto &v:object.value(QStringLiteral("cases")).toArray()){auto entry=v.toObject();entry[QStringLiteral("input")]=object.value(QStringLiteral("input"));QTest::newRow(QByteArray::number(entry.value(QStringLiteral("sigma")).toDouble()).constData())<<entry;}}
     void canvasBlurReference(){QFETCH(QJsonObject,reference);const auto bytes=QByteArray::fromBase64(reference.value(QStringLiteral("input")).toString().toLatin1()),expected=QByteArray::fromBase64(reference.value(QStringLiteral("output")).toString().toLatin1());QImage input(reinterpret_cast<const uchar *>(bytes.constData()),96,80,QImage::Format_RGBA8888);const auto output=canvasBlur(input,reference.value(QStringLiteral("sigma")).toDouble());double rgb=0;int alpha=0;for(int y=0;y<80;++y)for(int x=0;x<96;++x){const auto *actual=output.constScanLine(y)+x*4;const auto *target=reinterpret_cast<const uchar *>(expected.constData())+(y*96+x)*4;alpha=std::max(alpha,std::abs(int(actual[3])-target[3]));for(int c=0;c<3;++c)rgb=std::max(rgb,std::abs(actual[c]*actual[3]/255.-target[c]*target[3]/255.));}QVERIFY2(alpha<=reference.value(QStringLiteral("maxAlphaDifference")).toInt(),qPrintable(QStringLiteral("Alpha max %1").arg(alpha)));QVERIFY2(rgb<=reference.value(QStringLiteral("maxPremultipliedDifference")).toDouble(),qPrintable(QStringLiteral("Premultiplied RGB max %1").arg(rgb)));}
+    void shareAlignedPresentationTiles(){
+        auto pool=std::make_shared<PagePool>();
+        TiledImage display(1030,518,pool);
+        display.setPixel(12,12,Qt::red);display.setPixel(555,50,Qt::magenta);
+        auto before=display;
+        TiledImage patch(518,518,std::make_shared<PagePool>());
+        patch.setPixel(517,517,Qt::blue);
+        auto id=display.contentIdentity();
+        QVERIFY(!display.shareAlignedTiles({1,0},patch));
+        QVERIFY(!display.shareAlignedTiles({},patch));
+        QVERIFY(!display.shareAlignedTiles({},TiledImage(512,512,std::make_shared<PagePool>(1024*1024))));
+        QCOMPARE(display.contentIdentity(),id);
+        QVERIFY(display.shareAlignedTiles({512,0},patch));
+        QVERIFY(display.contentIdentity()!=id);
+        QCOMPARE(display.pixel(1029,517),QColor(Qt::blue));
+        QCOMPARE(display.pixel(555,50).alpha(),0);
+        QCOMPARE(display.pixel(12,12),QColor(Qt::red));
+        QCOMPARE(before.pixel(555,50),QColor(Qt::magenta));
+        patch.setPixel(517,517,Qt::yellow);
+        QCOMPARE(display.pixel(1029,517),QColor(Qt::blue));
+        display.pool()->trimShared({});
+        QCOMPARE(display.pixel(1029,517),QColor(Qt::blue));
+    }
     void crossPageCopyOnWrite() {
         auto pool = std::make_shared<PagePool>(); TiledImage pixels(1030,1030,pool);
         pixels.setPixel(511,511,QColor(23,45,67,89)); const auto snapshot = pixels;
@@ -1135,6 +1158,15 @@ Start-Sleep -Seconds 120
         patternFill.properties[QStringLiteral("width")]=64;patternFill.properties[QStringLiteral("height")]=48;
         patternFill.properties[QStringLiteral("fill")]=QJsonObject{{QStringLiteral("kind"),QStringLiteral("pattern")},{QStringLiteral("color"),QStringLiteral("#222222")},{QStringLiteral("color2"),QStringLiteral("#eeeeee")},{QStringLiteral("angle"),0},{QStringLiteral("pattern"),QStringLiteral("checker")},{QStringLiteral("scale"),100},{QStringLiteral("alpha"),1.}};
         const auto fillId=patternFill.id();clean.layers.push_back(patternFill);
+        // A solid shape is editable in PSD. A stroked shape still needs
+        // the fallback warning, in the original layer order.
+        const auto solidIssues=PsdStore::exportIssues(clean);
+        QCOMPARE(solidIssues.size(),size_t(2));
+        QCOMPARE(solidIssues[0].layerId,fillId);QCOMPARE(solidIssues[1].layerId,filteredId);
+        auto &button=clean.find(shapeId)->properties;
+        auto props=button.value(QStringLiteral("shape")).toObject();
+        props[QStringLiteral("stroke")]=QStringLiteral("#222222");
+        button[QStringLiteral("shape")]=props;
         const auto issues=PsdStore::exportIssues(clean);
         QCOMPARE(issues.size(),size_t(3));
         // Top-to-bottom order matches the Layers panel.

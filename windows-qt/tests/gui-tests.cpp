@@ -2167,6 +2167,8 @@ private slots:
         QFile multi(dir.filePath(QStringLiteral("boards.pdf")));
         writePrintPages(pages,icc,multi.fileName(),{},true,5);
         QVERIFY(multi.open(QIODevice::ReadOnly));auto printed=multi.readAll();
+        QVERIFY(!printed.contains("/CSp /DeviceRGB"));QVERIFY(!bytes.contains("/CSp /DeviceRGB"));
+        QCOMPARE(printed.count("/CSp /DeviceCMYK"),2);QCOMPARE(bytes.count("/CSp /DeviceCMYK"),1);
         QCOMPARE(printed.count("/TrimBox"),2);QCOMPARE(printed.count("/BleedBox"),2);
         QCOMPARE(printed.count("/TrimBox [1.200000 1.200000 "),2);QVERIFY(printed.contains("/GTS_PDFX"));
         if(auto folder=qEnvironmentVariable("COMPOSITOR_TEST_EVIDENCE");!folder.isEmpty())QFile::copy(multi.fileName(),folder+QStringLiteral("/boards.pdf"));
